@@ -28,12 +28,12 @@ clamp = [am.Fixed(am.where(x=0))]                      # hold every node of the 
 res = am.modal(model, fixed=clamp, n_modes=4,
                film=am.SqueezeFilm(am.where(z=0), "z-", gap=2e-6))
 print(res.frequencies.round())
-print(round(res.q_film[0], 1), res.device)
+print(round(res.q_film[0], 1))
 ```
 
 ```text
 [  67216.  335093.  421218. 1179651.]
-14.6 cpu (128 threads)
+14.6
 ```
 
 `am.where(x=0)` is a region: every node whose coordinates match. Regions

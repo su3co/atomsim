@@ -37,8 +37,18 @@ def style(t):
 
 
 def save(fig, name, theme, ext="svg"):
-    fig.savefig(OUT / f"{name}{'_dark' if theme == 'dark' else ''}.{ext}", bbox_inches="tight", dpi=200)
+    path = OUT / f"{name}{'_dark' if theme == 'dark' else ''}.{ext}"
+    fig.savefig(path, bbox_inches="tight", dpi=200)
     plt.close(fig)
+    if ext == "png":
+        # three-dimensional axes leave wide empty margins: crop to the drawing
+        from PIL import Image, ImageChops
+
+        im = Image.open(path).convert("RGB")
+        box = ImageChops.difference(im, Image.new("RGB", im.size, im.getpixel((0, 0)))).getbbox()
+        if box:
+            pad = 24
+            im.crop((max(box[0] - pad, 0), max(box[1] - pad, 0), min(box[2] + pad, im.width), min(box[3] + pad, im.height))).save(path)
 
 
 def compute():
