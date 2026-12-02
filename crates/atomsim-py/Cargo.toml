@@ -1,0 +1,24 @@
+[package]
+name = "atomsim-py"
+description = "Python bindings for atomsim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+cuda = ["dep:atomsim-cuda"]
+
+[dependencies]
+atomsim-core = { path = "../atomsim-core" }
+atomsim-cuda = { path = "../atomsim-cuda", optional = true }
+anyhow.workspace = true
+serde_json.workspace = true
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+numpy = "0.30"

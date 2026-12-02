@@ -4,6 +4,7 @@ members = [
     "crates/atomsim-core",
     "crates/atomsim-cuda",
     "crates/atomsim-cli",
+    "crates/atomsim-py",
 ]
 # The GPU kernel crate under kernels/ (cuda-oxide) is a separate standalone
 # project: it is compiled to PTX by scripts/build_kernels.sh, never as part of

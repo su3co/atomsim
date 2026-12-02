@@ -1,0 +1,200 @@
+"""Studies: the analyses atomsim runs on a model.
+
+Each function takes a `Model` (or its spec), runs in the Rust core on the
+requested device (`"cpu"`, `"cuda:0"`, `"auto"`) and returns a `Result`.
+"""
+
+from __future__ import annotations
+
+import json
+
+from . import _core
+from .model import Model, Region
+from .result import Result
+
+
+# --- constraints, loads, terminals -----------------------------------------
+
+def Fixed(region=None, dofs="xyz", value=(0.0, 0.0, 0.0)):
+    """Hold the displacement components `dofs` of the nodes of a region (the
+    whole model when no region is given) at `value`."""
+    return {"region": region or Region(), "dofs": dofs, "value": [float(v) for v in value]}
+
+
+def Force(region, force):
+    """A total force (N) spread evenly over the nodes of a region."""
+    return {"type": "force", "region": region, "force": [float(v) for v in force]}
+
+
+def Pressure(region, face, pressure):
+    """A pressure (Pa) on the free faces of the solid facing `face` ("z+",
+    "x-", ...) whose centres lie in the region; positive pushes into the solid."""
+    return {"type": "pressure", "region": region, "face": face, "pressure": float(pressure)}
+
+
+def Acceleration(accel):
+    """A uniform acceleration field (m/s^2), e.g. gravity (0, 0, -9.81)."""
+    return {"type": "acceleration", "accel": [float(v) for v in accel]}
+
+
+def Thermal(delta_t):
+    """A uniform temperature change (K) from the stress-free state."""
+    return {"type": "thermal", "delta_t": float(delta_t)}
+
+
+def ResidualStress():
+    """The residual stresses of the materials."""
+    return {"type": "residual_stress"}
+
+
+def Terminal(name, region, voltage=0.0, floating=False):
+    """An electrode: the nodes of a region at one potential (driven at
+    `voltage`, or floating with zero net charge)."""
+    return {"name": name, "region": region, "voltage": float(voltage), "floating": bool(floating)}
+
+
+def SqueezeFilm(region, face, gap, pressure=101325.0, viscosity=1.81e-5, mean_free_path=68e-9):
+    """The gas film between the faces of the structure facing `face` (in
+    the region) and a fixed wall at distance `gap`."""
+    return {"region": region, "face": face, "gap": float(gap), "pressure": float(pressure), "viscosity": float(viscosity), "mean_free_path": float(mean_free_path)}
+
+
+def _probes(probes):
+    return [{"name": k, "region": v} for k, v in (probes or {}).items()]
+
+
+# --- running ----------------------------------------------------------------
+
+def run(model, study, device="auto"):
+    """Run a study (a dict as in the JSON specification) on a model."""
+    spec = {"model": model.spec() if isinstance(model, Model) else model, "study": study}
+    meta, arrays = _core.run(json.dumps(spec), device)
+    return Result(json.loads(meta), dict(arrays), study)
+
+
+def static(model, fixed, loads, method="auto", tol=1e-8, max_iter=100000, device="auto"):
+    """Static equilibrium. Returns displacement, stress, von Mises stress,
+    reactions and strain energy. `method`: "direct" (sparse factorisation on
+    the CPU), "iterative" (matrix-free conjugate gradients on the device) or
+    "auto" (direct on a CPU, iterative on a GPU)."""
+    return run(model, {"type": "static", "fixed": fixed, "loads": loads, "method": method, "tol": tol, "max_iter": max_iter}, device)
+
+
+def modal(model, fixed=(), n_modes=6, shift_hz=None, prestress=(), method="auto", tol=1e-8, max_iter=100000,
+          thermoelastic=False, temperature=293.15, film=None, pml=None, device="auto"):
+    """Eigenfrequencies and mode shapes (unit modal mass).
+
+    `prestress` is a list of static loads (residual stress, temperature,
+    forces) whose stress stiffens or softens the modes. `thermoelastic`,
+    `film` (a `SqueezeFilm`) and `pml` (absorbing layers: `{"thickness":
+    [[lo, hi]] * 3, "strength": 6}`) add the quality factors of those losses.
+    """
+    study = {"type": "modal", "fixed": list(fixed), "n_modes": n_modes, "shift_hz": shift_hz, "prestress": list(prestress), "method": method,
+             "tol": tol, "max_iter": max_iter, "thermoelastic": thermoelastic, "temperature": temperature, "film": film, "pml": pml}
+    return run(model, study, device)
+
+
+def harmonic(model, fixed, loads, freqs, alpha=0.0, beta=0.0, n_modes=None, q=None, probes=None, fields=(), device="auto"):
+    """Frequency response to harmonic loads at `freqs` (Hz): the complex
+    displacement at each probe (`probes`: name -> region; arrays `probe_<name>`
+    of shape (frequencies, 3)). Solved directly with the material loss factors
+    and Rayleigh damping (`alpha`, `beta`), or by superposition of `n_modes`
+    modes with quality factor `q`."""
+    study = {"type": "harmonic", "fixed": fixed, "loads": loads, "freqs": [float(f) for f in freqs], "damping": {"alpha": alpha, "beta": beta},
+             "n_modes": n_modes, "q": q, "probes": _probes(probes), "fields": list(fields)}
+    return run(model, study, device)
+
+
+def transient(model, fixed, loads, signal, steps=0, duration=None, cfl=0.9, dt=None, absorbing=None, probes=None, snapshots=(), device="auto"):
+    """Explicit time-domain response: `loads` scaled in time by `signal`, a
+    dict such as `{"type": "tone_burst", "freq": 20e6, "cycles": 5}` (also
+    `step`, `sine`, `gaussian`, `ricker`, `samples`). `absorbing` damps waves
+    at the outer faces: `{"thickness": [[lo, hi]] * 3, "peak": rate}`."""
+    study = {"type": "transient", "fixed": fixed, "loads": loads, "signal": signal, "steps": steps, "duration": duration, "cfl": cfl, "dt": dt,
+             "absorbing": absorbing, "probes": _probes(probes), "snapshots": list(snapshots)}
+    return run(model, study, device)
+
+
+def electrostatics(model, terminals, domain=None, device="auto"):
+    """Potential, field, charges, energy and the capacitance matrix between
+    the terminals. `domain` limits the region where the field is solved."""
+    return run(model, {"type": "electrostatics", "terminals": terminals, "domain": domain or Region()}, device)
+
+
+def pull_in(model, fixed, terminals, travel, domain=None, steps=30, control=None, loads=(), device="auto"):
+    """Pull-in of an electrostatic actuator. The terminal voltages are a
+    pattern (for example 1 V on the actuation electrode); the result gives
+    the factor on it (`voltage_factor`) at which the equilibrium is lost, and
+    the equilibrium curve. `travel` is the largest displacement to explore
+    (a good choice: 60 % of the gap)."""
+    study = {"type": "pull_in", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "travel": travel, "steps": steps, "control": control, "loads": list(loads)}
+    return run(model, study, device)
+
+
+def bias(model, fixed, terminals, scales, domain=None, n_modes=0, motional=None, q=None, loads=(), device="auto"):
+    """Equilibrium at each factor of `scales` on the terminal voltages:
+    displacement, capacitance matrix and, with `n_modes`, the modes softened
+    by the field. `motional=(mode, terminal)` adds the equivalent circuit
+    (Rm, Lm, Cm, C0) of that mode seen from that terminal, with quality
+    factor `q`."""
+    study = {"type": "bias", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "scales": [float(s) for s in scales], "n_modes": n_modes,
+             "motional": list(motional) if motional else None, "q": q, "loads": list(loads)}
+    return run(model, study, device)
+
+
+def piezo_static(model, terminals, fixed=(), loads=(), device="auto"):
+    """Static piezoelectric response: actuation by the terminal voltages,
+    sensing of the loads (charges, open-circuit voltages of floating
+    terminals)."""
+    return run(model, {"type": "piezo", "analysis": "static", "fixed": list(fixed), "terminals": terminals, "loads": list(loads)}, device)
+
+
+def piezo_modal(model, terminals, fixed=(), n_modes=6, port=0, shift_hz=None, device="auto"):
+    """Resonances (all terminals shorted) and anti-resonances (terminal
+    `port` open) of a piezoelectric resonator, and the effective coupling
+    `k2_eff` of each resonance."""
+    return run(model, {"type": "piezo", "analysis": "modal", "fixed": list(fixed), "terminals": terminals, "n_modes": n_modes, "port": port, "shift_hz": shift_hz}, device)
+
+
+def piezo_admittance(model, terminals, freqs, fixed=(), port=0, alpha=0.0, beta=0.0, device="auto"):
+    """Electrical admittance (S) at terminal `port` over `freqs` (Hz)."""
+    study = {"type": "piezo", "analysis": "admittance", "fixed": list(fixed), "terminals": terminals, "port": port, "freqs": [float(f) for f in freqs], "damping": {"alpha": alpha, "beta": beta}}
+    return run(model, study, device)
+
+
+def thermal(model, bcs, dt=None, steps=0, probes=None, device="auto"):
+    """Temperature field: steady, or transient from a uniform start with
+    time step `dt`. `bcs` is a list of dicts with `type` one of
+    `temperature`, `flux`, `convection`, `source`."""
+    return run(model, {"type": "thermal", "bcs": bcs, "dt": dt, "steps": steps, "probes": _probes(probes)}, device)
+
+
+def joule(model, terminals, bcs, fixed=(), device="auto"):
+    """Thermal actuator chain: current between the terminals, Joule heat,
+    temperature and, with `fixed`, thermal expansion and stress."""
+    return run(model, {"type": "joule", "terminals": terminals, "bcs": bcs, "fixed": list(fixed)}, device)
+
+
+def acoustic_modal(model, n_modes=6, bcs=(), device="auto"):
+    """Eigenmodes of the fluid of the model with rigid walls."""
+    return run(model, {"type": "acoustic", "analysis": "modal", "n_modes": n_modes, "bcs": list(bcs)}, device)
+
+
+def acoustic_harmonic(model, freqs, bcs=(), structure=False, fixed=(), loads=(), alpha=0.0, beta=0.0, probes=None, fields=(), device="auto"):
+    """Pressure response of the fluid at `freqs` (Hz), alone or coupled to
+    the structure (`structure=True` with its constraints and loads). `bcs`:
+    dicts with `type` one of `radiation`, `impedance`, `pressure`,
+    `acceleration`."""
+    study = {"type": "acoustic", "analysis": "harmonic", "freqs": [float(f) for f in freqs], "bcs": list(bcs), "structure": structure, "fixed": list(fixed), "loads": list(loads),
+             "damping": {"alpha": alpha, "beta": beta}, "probes": _probes(probes), "fields": list(fields)}
+    return run(model, study, device)
+
+
+def validate(device="auto", case=None, verbose=True):
+    """Run the closed-form validation cases on a device. Returns a list of
+    dicts (name, unit, value, reference, error, passed)."""
+    rows = [dict(name=n, unit=u, value=v, reference=r, error=e, passed=p) for n, u, v, r, e, p in _core.validate(device, case)]
+    if verbose:
+        for r in rows:
+            print(f"{r['name'] + (' [' + r['unit'] + ']' if r['unit'] else ''):<62} {r['value']:>14.6e} {r['reference']:>14.6e} {100 * r['error']:>8.3f}%  {'ok' if r['passed'] else 'FAILED'}")
+    return rows

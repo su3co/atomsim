@@ -1,0 +1,60 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "atomsim"
+# The version is set in one place, [workspace.package] in Cargo.toml; maturin
+# copies it here.
+dynamic = ["version"]
+description = "Rust-native simulation engine for MEMS: structural mechanics, electrostatics and pull-in, piezoelectricity, heat, acoustics and damping on GPUs, with a Python API"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "SU3 Labs" }]
+keywords = [
+    "mems",
+    "finite-elements",
+    "structural-mechanics",
+    "acoustics",
+    "piezoelectric",
+    "electrostatics",
+    "multiphysics",
+    "simulation",
+    "gpu",
+    "cuda",
+    "gdsfactory",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Environment :: GPU :: NVIDIA CUDA :: 13",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+gds = ["gdsfactory>=8"]
+plot = ["matplotlib>=3.7"]
+circuits = ["electronsim"]
+test = ["pytest>=7", "matplotlib>=3.7"]
+
+[project.urls]
+Homepage = "https://developer.su3labs.com/atomsim/"
+Documentation = "https://developer.su3labs.com/atomsim/docs/"
+Repository = "https://github.com/su3co/atomsim"
+
+[tool.maturin]
+python-source = "python"
+module-name = "atomsim._core"
+manifest-path = "crates/atomsim-py/Cargo.toml"
+strip = true
+# the CUDA crate is an optional path dependency that cargo must still find;
+# its kernels are the committed PTX, so no kernel compiler is needed
+include = [{ path = "crates/atomsim-cuda/**/*", format = "sdist" }]

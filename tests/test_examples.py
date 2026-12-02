@@ -1,0 +1,69 @@
+"""The examples as tests: every quantity with a reference must match it."""
+
+import importlib
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import atomsim as am
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
+
+# example -> accepted relative deviation from its references
+EXAMPLES = {
+    "cantilever_resonator": 0.05,
+    "pressure_sensor": 0.01,
+    "comb_drive": 0.35,        # reference is the parallel-plate estimate, without fringing fields
+    "fbar": 0.01,
+    "thermal_actuator": 0.05,  # reference neglects the link and the current spreading
+    "pull_in_beam": 0.10,      # reference is a closed-form estimate
+    "accelerometer": 0.06,     # reference neglects the compliance of the beam roots
+    "ultrasound_pulse": 0.02,  # numerical dispersion at 16 cells per wavelength
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXAMPLES))
+def test_example(name):
+    _, rows = importlib.import_module(name).run("cpu")
+    checked = 0
+    for quantity, value, ref, _unit in rows:
+        assert np.isfinite(value), quantity
+        if ref is not None:
+            checked += 1
+            assert abs(value - ref) <= EXAMPLES[name] * abs(ref), f"{quantity}: {value} against {ref}"
+    assert checked > 0
+
+
+def test_validation_suite():
+    rows = am.validate("cpu", verbose=False)
+    assert len(rows) >= 20
+    assert all(r["passed"] for r in rows), [r for r in rows if not r["passed"]]
+
+
+def test_result_files(tmp_path):
+    model = am.Model(cell=2e-6)
+    model.add(am.Box([0, 0, 0], [20e-6, 4e-6, 4e-6]), "si_iso")
+    res = am.static(model, [am.Fixed(am.where(x=0))], [am.Force(am.where(x=20e-6), [0, 0, -1e-6])], device="cpu")
+    assert res.displacement.shape == (11, 3, 3, 3)
+    assert res.stress.shape == (10, 2, 2, 6)
+    assert res.at("displacement", [20e-6, 2e-6, 2e-6])[2] < 0
+    folder = res.save(tmp_path / "out")
+    assert np.load(folder / "displacement.npy").shape == (11, 3, 3, 3)
+    vtk = res.to_vtk(tmp_path / "out.vtk")
+    assert Path(vtk).stat().st_size > 1000
+
+
+def test_materials():
+    si = am.materials.library("silicon")
+    assert si["stiffness"][0][0] == pytest.approx(165.6e9)
+    rot = am.materials.rotate_z(si, 45.0)
+    lib = am.materials.library("si_110")
+    assert np.allclose(rot["stiffness"], lib["stiffness"], rtol=1e-9, atol=1.0)
+    custom = am.Material("glass", density=2500, young=70e9, poisson=0.2, permittivity=4.6)
+    model = am.Model(cell=1e-6).add(am.Box([0, 0, 0], [4e-6, 2e-6, 2e-6]), custom)
+    res = am.modal(model, [am.Fixed(am.where(x=0))], n_modes=2, device="cpu")
+    assert res.frequencies[0] > 0
+    with pytest.raises(RuntimeError, match="unknown material"):
+        am.modal(am.Model(cell=1e-6).add(am.Box([0, 0, 0], [1e-6, 1e-6, 1e-6]), "unobtainium"), device="cpu")
