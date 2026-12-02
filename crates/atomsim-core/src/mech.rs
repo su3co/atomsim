@@ -1,0 +1,773 @@
+//! Solid mechanics: linear elasticity of anisotropic solids on the voxel
+//! model. Static, eigenfrequency (with prestress) and frequency-domain
+//! analyses; loads, constraints, stresses and reactions.
+
+use crate::blockop::{BlockOp, SizeClasses, active_nodes, build_table, number_free, real_sizes};
+use crate::eigen::{EigOptions, lanczos};
+use crate::element::{area_vector, center_strain, elastic_brick, mass_brick, scalar_brick, voigt_to_tensor};
+use crate::linsolve::{Direct, IterInfo, pcg};
+use crate::model::{FaceDir, Model, Region, face_area, face_center, neighbour};
+use crate::sparse::Csr;
+use anyhow::{Result, anyhow, bail};
+use num_complex::Complex64;
+use serde::{Deserialize, Serialize};
+
+fn xyz() -> String {
+    "xyz".into()
+}
+
+/// A displacement constraint on the nodes of a region.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Fixed {
+    #[serde(default)]
+    pub region: Region,
+    /// The constrained components: any of `x`, `y`, `z`.
+    #[serde(default = "xyz")]
+    pub dofs: String,
+    /// Prescribed displacement (m) of those components.
+    #[serde(default)]
+    pub value: [f64; 3],
+}
+
+impl Fixed {
+    pub fn clamp(region: Region) -> Fixed {
+        Fixed { region, dofs: "xyz".into(), value: [0.0; 3] }
+    }
+    pub fn along(region: Region, dofs: &str) -> Fixed {
+        Fixed { region, dofs: dofs.into(), value: [0.0; 3] }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Load {
+    /// A total force (N) spread evenly over the nodes of a region.
+    Force { region: Region, force: [f64; 3] },
+    /// A pressure (Pa) on the free faces of the solid that face `face`
+    /// (`x+`, `z-`, ...) and whose centres lie in the region. Positive
+    /// pressure pushes into the solid.
+    Pressure { region: Region, face: String, pressure: f64 },
+    /// A uniform acceleration field (m/s^2): the body force `-rho a` of a
+    /// frame accelerating with `a` is `Acceleration { accel: -a }`; gravity
+    /// is `accel = g`.
+    Acceleration { accel: [f64; 3] },
+    /// A uniform temperature change (K) from the stress-free state.
+    Thermal { delta_t: f64 },
+    /// The residual stresses of the materials.
+    ResidualStress,
+}
+
+/// How a linear system is solved.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Solver {
+    /// Sparse direct factorisation: robust for thin, stiff structures.
+    Direct,
+    /// Matrix-free conjugate gradients with a Jacobi preconditioner.
+    Cg { tol: f64, max_iter: usize },
+}
+
+impl Default for Solver {
+    fn default() -> Self {
+        Solver::Direct
+    }
+}
+
+/// Rayleigh damping `C = alpha M + beta K`; the loss factors of the
+/// materials are always applied in frequency-domain analyses.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct Damping {
+    #[serde(default)]
+    pub alpha: f64,
+    #[serde(default)]
+    pub beta: f64,
+}
+
+/// The mechanical problem of a model: operators, unknowns and constraints.
+pub struct Mech<'m> {
+    pub model: &'m Model,
+    /// Stiffness (3 x 3 blocks).
+    pub k: BlockOp<f64>,
+    /// Consistent mass.
+    pub m: BlockOp<f64>,
+    /// Nodes of the solid.
+    pub active: Vec<bool>,
+    /// Unknown entries of the lattice displacement vector.
+    pub free: Vec<bool>,
+    pub map: Vec<i32>,
+    pub nfree: usize,
+    /// Prescribed displacements (lattice vector; zero elsewhere).
+    pub prescribed: Vec<f64>,
+    pub incompatible: bool,
+    classes: SizeClasses<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StaticResult {
+    /// Displacements (lattice vector, 3 per node).
+    pub u: Vec<f64>,
+    /// Reaction forces at the constrained entries (lattice vector).
+    pub reactions: Vec<f64>,
+    /// `u^T K u / 2`
+    pub strain_energy: f64,
+    pub info: Option<IterInfo>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModalResult {
+    /// Eigenfrequencies (Hz), ascending.
+    pub freqs: Vec<f64>,
+    /// `omega^2` of each mode (negative values mark instability, as in buckling).
+    pub lambda: Vec<f64>,
+    /// Mode shapes (lattice vectors), normalised to unit modal mass.
+    pub shapes: Vec<Vec<f64>>,
+    /// Effective modal mass along x, y, z per mode (kg).
+    pub effective_mass: Vec<[f64; 3]>,
+}
+
+impl<'m> Mech<'m> {
+    pub fn new(model: &'m Model, fixed: &[Fixed], incompatible: bool) -> Result<Mech<'m>> {
+        let grid = &model.grid;
+        let classes = SizeClasses::new(&real_sizes(grid));
+        let solid = |e: usize| if model.is_solid(e) { Some(model.mat[e] as u32) } else { None };
+        let (eidx, ktable) = build_table(grid, &classes, solid, |h, m| elastic_brick::<f64>(h, model.materials[m as usize - 1].stiffness.as_ref().unwrap(), incompatible));
+        if eidx.iter().all(|i| *i == 0) {
+            bail!("the model has no solid material: nothing to solve in mechanics");
+        }
+        let escale: Vec<f64> = model.fill.iter().map(|f| *f as f64).collect();
+        let (midx, mtable) = build_table(grid, &classes, solid, |h, m| mass_brick::<f64>(h).iter().map(|v| v * model.materials[m as usize - 1].density).collect());
+        let k = BlockOp { nn: grid.nn(), dr: 3, dc: 3, kron: false, eidx, escale: escale.clone(), table: ktable };
+        let m = BlockOp { nn: grid.nn(), dr: 3, dc: 3, kron: true, eidx: midx, escale, table: mtable };
+        let active = active_nodes(grid, &k.eidx);
+        let mut free: Vec<bool> = (0..grid.n_nodes() * 3).map(|d| active[d / 3]).collect();
+        let mut prescribed = vec![0.0; grid.n_nodes() * 3];
+        for f in fixed {
+            let nodes = f.region.nodes(model, Some(&active))?;
+            if nodes.is_empty() {
+                bail!("a displacement constraint selects no node of the solid: check its region");
+            }
+            for c in f.dofs.chars() {
+                let ci = match c {
+                    'x' | 'X' => 0,
+                    'y' | 'Y' => 1,
+                    'z' | 'Z' => 2,
+                    _ => bail!("constraint dofs {:?}: use x, y and z", f.dofs),
+                };
+                for &n in &nodes {
+                    free[3 * n + ci] = false;
+                    prescribed[3 * n + ci] = f.value[ci];
+                }
+            }
+        }
+        let (map, nfree) = number_free(&free);
+        if nfree == 0 {
+            bail!("every degree of freedom is constrained");
+        }
+        Ok(Mech { model, k, m, active, free, map, nfree, prescribed, incompatible, classes })
+    }
+
+    pub fn n_lattice(&self) -> usize {
+        self.model.grid.n_nodes() * 3
+    }
+
+    /// Whether any displacement is constrained.
+    pub fn is_constrained(&self) -> bool {
+        (0..self.n_lattice()).any(|d| self.active[d / 3] && !self.free[d])
+    }
+
+    fn gather(&self, lattice: &[f64]) -> Vec<f64> {
+        (0..lattice.len()).filter(|d| self.free[*d]).map(|d| lattice[d]).collect()
+    }
+
+    fn scatter(&self, x: &[f64], lattice: &mut [f64]) {
+        let mut q = 0;
+        for d in 0..lattice.len() {
+            if self.free[d] {
+                lattice[d] += x[q];
+                q += 1;
+            }
+        }
+    }
+
+    /// Temperature change of each element from a nodal field (the mean of
+    /// its eight nodes).
+    pub fn element_delta_t(&self, nodal: &[f64]) -> Vec<f64> {
+        let g = &self.model.grid;
+        (0..g.n_elems()).map(|e| if self.k.eidx[e] == 0 { 0.0 } else { g.elem_nodes(e).iter().map(|n| nodal[*n]).sum::<f64>() / 8.0 }).collect()
+    }
+
+    /// The load vector (lattice) of a set of loads. `delta_t` is an optional
+    /// temperature change per element, added to the uniform ones.
+    pub fn load_vector(&self, loads: &[Load], delta_t: Option<&[f64]>) -> Result<Vec<f64>> {
+        let model = self.model;
+        let g = &model.grid;
+        let mut f = vec![0.0; self.n_lattice()];
+        let mut dt_uniform = 0.0;
+        let mut residual = false;
+        for l in loads {
+            match l {
+                Load::Force { region, force } => {
+                    let nodes = region.nodes(model, Some(&self.active))?;
+                    if nodes.is_empty() {
+                        bail!("a force selects no node of the solid: check its region");
+                    }
+                    for &n in &nodes {
+                        for c in 0..3 {
+                            f[3 * n + c] += force[c] / nodes.len() as f64;
+                        }
+                    }
+                }
+                Load::Pressure { region, face, pressure } => {
+                    let dir = FaceDir::parse(face)?;
+                    let bx = region.aabb();
+                    let tol = g.tol();
+                    let mut count = 0;
+                    for e in 0..g.n_elems() {
+                        if self.k.eidx[e] == 0 || !bx.contains(face_center(g, e, dir), tol) {
+                            continue;
+                        }
+                        if neighbour(g, e, dir).is_some_and(|o| self.k.eidx[o] != 0) {
+                            continue;
+                        }
+                        count += 1;
+                        let nodes = g.elem_nodes(e);
+                        let fn_ = -pressure * face_area(g, e, dir) * 0.25 * if dir.plus { 1.0 } else { -1.0 };
+                        for a in dir.local_nodes() {
+                            f[3 * nodes[a] + dir.axis] += fn_;
+                        }
+                    }
+                    if count == 0 {
+                        bail!("a pressure load finds no free {face} face of the solid in its region");
+                    }
+                }
+                Load::Acceleration { accel } => {
+                    for e in 0..g.n_elems() {
+                        if self.k.eidx[e] == 0 {
+                            continue;
+                        }
+                        let mass = model.material(e).unwrap().density * g.elem_volume(e) * model.fill[e] as f64 / 8.0;
+                        for n in g.elem_nodes(e) {
+                            for c in 0..3 {
+                                f[3 * n + c] += mass * accel[c];
+                            }
+                        }
+                    }
+                }
+                Load::Thermal { delta_t } => dt_uniform += delta_t,
+                Load::ResidualStress => residual = true,
+            }
+        }
+        if dt_uniform != 0.0 || delta_t.is_some() || residual {
+            for e in 0..g.n_elems() {
+                if self.k.eidx[e] == 0 {
+                    continue;
+                }
+                let mat = model.material(e).unwrap();
+                let dt = dt_uniform + delta_t.map_or(0.0, |d| d[e]);
+                let beta = mat.thermal_stress();
+                let mut s = [0.0; 6];
+                for i in 0..6 {
+                    // an eigen-stress sigma* loads the element with +sigma* g_a
+                    // for thermal expansion and -sigma0 g_a for residual stress
+                    s[i] = beta[i] * dt - if residual { mat.residual_stress[i] } else { 0.0 };
+                }
+                if s.iter().all(|v| *v == 0.0) {
+                    continue;
+                }
+                let t = voigt_to_tensor(&s);
+                let h = g.elem_size(e);
+                let fill = model.fill[e] as f64;
+                for (a, n) in g.elem_nodes(e).into_iter().enumerate() {
+                    let ga = area_vector(h, a);
+                    for i in 0..3 {
+                        f[3 * n + i] += fill * (t[i][0] * ga[0] + t[i][1] * ga[1] + t[i][2] * ga[2]);
+                    }
+                }
+            }
+        }
+        Ok(f)
+    }
+
+    /// Assemble an operator on the unknowns.
+    pub fn assemble(&self, op: &BlockOp<f64>) -> Csr<f64> {
+        op.assemble(&self.map, &self.map, self.nfree, self.nfree)
+    }
+
+    /// Solve `K u = f` with the constraints.
+    pub fn solve_static(&self, f: &[f64], solver: Solver) -> Result<StaticResult> {
+        self.solve_static_with(f, solver, None)
+    }
+
+    /// Solve `(K + K_extra) u = f`: `extra` is an additional stiffness
+    /// operator on the same lattice (geometric stiffness of a prestress).
+    pub fn solve_static_with(&self, f: &[f64], solver: Solver, extra: Option<&BlockOp<f64>>) -> Result<StaticResult> {
+        let n = self.n_lattice();
+        assert_eq!(f.len(), n);
+        let apply = |x: &[f64], y: &mut [f64]| {
+            self.k.apply(x, y);
+            if let Some(g) = extra {
+                let z = g.apply_vec(x);
+                for i in 0..y.len() {
+                    y[i] += z[i];
+                }
+            }
+        };
+        let mut kp = vec![0.0; n];
+        apply(&self.prescribed, &mut kp);
+        let rhs: Vec<f64> = (0..n).map(|d| f[d] - kp[d]).collect();
+        let mut u = self.prescribed.clone();
+        let mut info = None;
+        match solver {
+            Solver::Direct => {
+                let mut a = self.assemble(&self.k);
+                if let Some(g) = extra {
+                    a = a.add_scaled(1.0, &self.assemble(g), 1.0);
+                }
+                let fact = Direct::spd_or_lu(&a)?;
+                let x = fact.solve(&self.gather(&rhs));
+                self.scatter(&x, &mut u);
+            }
+            Solver::Cg { tol, max_iter } => {
+                let mut diag = self.k.diagonal();
+                if let Some(g) = extra {
+                    for (d, e) in diag.iter_mut().zip(g.diagonal()) {
+                        *d += e;
+                    }
+                }
+                let b: Vec<f64> = (0..n).map(|d| if self.free[d] { rhs[d] } else { 0.0 }).collect();
+                let mut x = vec![0.0; n];
+                let it = pcg(
+                    &mut |v, y| {
+                        apply(v, y);
+                        for d in 0..n {
+                            if !self.free[d] {
+                                y[d] = 0.0;
+                            }
+                        }
+                    },
+                    &mut |r, z| {
+                        for d in 0..n {
+                            z[d] = if self.free[d] && diag[d] > 0.0 { r[d] / diag[d] } else { 0.0 };
+                        }
+                    },
+                    &b,
+                    &mut x,
+                    tol,
+                    max_iter,
+                );
+                if !it.converged {
+                    bail!("conjugate gradients stopped at a relative residual of {:.2e} after {} iterations: use the direct solver, or raise max_iter", it.residual, it.iterations);
+                }
+                for d in 0..n {
+                    u[d] += x[d];
+                }
+                info = Some(it);
+            }
+        }
+        let mut ku = vec![0.0; n];
+        apply(&u, &mut ku);
+        let strain_energy = 0.5 * crate::sparse::dot(&u, &ku);
+        let reactions: Vec<f64> = (0..n).map(|d| if self.active[d / 3] && !self.free[d] { ku[d] - f[d] } else { 0.0 }).collect();
+        Ok(StaticResult { u, reactions, strain_energy, info })
+    }
+
+    /// The 24 nodal displacements of element `e`.
+    #[inline]
+    pub fn elem_u(&self, e: usize, u: &[f64]) -> [f64; 24] {
+        let mut ue = [0.0; 24];
+        for (a, n) in self.model.grid.elem_nodes(e).into_iter().enumerate() {
+            ue[3 * a..3 * a + 3].copy_from_slice(&u[3 * n..3 * n + 3]);
+        }
+        ue
+    }
+
+    /// Strain at the centre of every element (zero outside the solid).
+    pub fn strain(&self, u: &[f64]) -> Vec<[f64; 6]> {
+        use rayon::prelude::*;
+        let g = &self.model.grid;
+        (0..g.n_elems()).into_par_iter().map(|e| if self.k.eidx[e] == 0 { [0.0; 6] } else { center_strain(g.elem_size(e), &self.elem_u(e, u)) }).collect()
+    }
+
+    /// Stress at the centre of every element: `c (strain - alpha dT) + sigma0`.
+    /// `delta_t` is the temperature change per element; `residual` adds the
+    /// residual stresses of the materials.
+    pub fn stress(&self, u: &[f64], delta_t: Option<&[f64]>, residual: bool) -> Vec<[f64; 6]> {
+        use rayon::prelude::*;
+        let g = &self.model.grid;
+        (0..g.n_elems())
+            .into_par_iter()
+            .map(|e| {
+                if self.k.eidx[e] == 0 {
+                    return [0.0; 6];
+                }
+                let mat = self.model.material(e).unwrap();
+                let c = mat.stiffness.as_ref().unwrap();
+                let eps = center_strain(g.elem_size(e), &self.elem_u(e, u));
+                let mut s = [0.0; 6];
+                for i in 0..6 {
+                    for j in 0..6 {
+                        s[i] += c[i][j] * eps[j];
+                    }
+                }
+                if let Some(dt) = delta_t {
+                    let beta = mat.thermal_stress();
+                    for i in 0..6 {
+                        s[i] -= beta[i] * dt[e];
+                    }
+                }
+                if residual {
+                    for i in 0..6 {
+                        s[i] += mat.residual_stress[i];
+                    }
+                }
+                s
+            })
+            .collect()
+    }
+
+    /// The geometric (stress) stiffness of a stress field given per element.
+    pub fn geometric_stiffness(&self, stress: &[[f64; 6]]) -> BlockOp<f64> {
+        let g = &self.model.grid;
+        let mut eidx = vec![0u32; g.n_elems()];
+        let mut table = vec![];
+        let mut next = 0u32;
+        for e in 0..g.n_elems() {
+            if self.k.eidx[e] == 0 || stress[e].iter().all(|v| *v == 0.0) {
+                continue;
+            }
+            table.extend_from_slice(&scalar_brick::<f64>(g.elem_size(e), &voigt_to_tensor(&stress[e])));
+            next += 1;
+            eidx[e] = next;
+        }
+        BlockOp { nn: g.nn(), dr: 3, dc: 3, kron: true, eidx, escale: self.k.escale.clone(), table }
+    }
+
+    /// The lowest `nev` eigenfrequencies and mode shapes. `shift_hz` moves
+    /// the search to the modes nearest that frequency; `prestress` adds the
+    /// geometric stiffness of a stress field (per element).
+    pub fn modal(&self, nev: usize, shift_hz: Option<f64>, prestress: Option<&[[f64; 6]]>) -> Result<ModalResult> {
+        let mut k = self.assemble(&self.k);
+        if let Some(s) = prestress {
+            k = k.add_scaled(1.0, &self.assemble(&self.geometric_stiffness(s)), 1.0);
+        }
+        let m = self.assemble(&self.m);
+        let sigma = match shift_hz {
+            Some(f) => (2.0 * std::f64::consts::PI * f).powi(2),
+            None if self.is_constrained() && prestress.is_none() => 0.0,
+            None => {
+                // unconstrained (rigid-body modes) or possibly unstable: a
+                // small negative shift keeps the factorised matrix regular
+                let (dk, dm) = (k.diagonal(), m.diagonal());
+                let top = dk.iter().zip(&dm).map(|(a, b)| a / b).fold(0.0f64, f64::max);
+                -1e-8 * top
+            }
+        };
+        let a = if sigma == 0.0 { k.clone() } else { k.add_scaled(1.0, &m, -sigma) };
+        let fact = Direct::spd_or_lu(&a)?;
+        let r = lanczos(self.nfree, sigma, &mut |b| fact.solve(b), &mut |x| m.matvec(x), &EigOptions { nev, ..Default::default() })?;
+        if !r.converged {
+            log::warn!("the eigen-solver stopped before all {nev} modes met the tolerance");
+        }
+        // ascending in lambda
+        let mut order: Vec<usize> = (0..r.values.len()).collect();
+        order.sort_by(|a, b| r.values[*a].partial_cmp(&r.values[*b]).unwrap());
+        let n = self.n_lattice();
+        let mut out = ModalResult { freqs: vec![], lambda: vec![], shapes: vec![], effective_mass: vec![] };
+        for i in order {
+            let lam = r.values[i];
+            let mut shape = vec![0.0; n];
+            self.scatter(&r.vectors[i], &mut shape);
+            let mphi = self.m.apply_vec(&shape);
+            let mut eff = [0.0; 3];
+            for d in 0..n {
+                eff[d % 3] += mphi[d];
+            }
+            out.freqs.push(lam.max(0.0).sqrt() / (2.0 * std::f64::consts::PI));
+            out.lambda.push(lam);
+            out.effective_mass.push([eff[0] * eff[0], eff[1] * eff[1], eff[2] * eff[2]]);
+            out.shapes.push(shape);
+        }
+        Ok(out)
+    }
+
+    /// Frequency response to the load `f` (the amplitude of a harmonic
+    /// force) at each of `freqs` (Hz), solved directly with the complex
+    /// dynamic stiffness `K (1 + i eta) + i omega C - omega^2 M`. `visit`
+    /// receives the index of the frequency and the complex displacement
+    /// amplitudes (lattice vector).
+    pub fn harmonic(&self, f: &[f64], freqs: &[f64], damping: Damping, visit: &mut dyn FnMut(usize, &[Complex64])) -> Result<()> {
+        let n = self.n_lattice();
+        let k = self.assemble(&self.k);
+        let m = self.assemble(&self.m);
+        // imaginary part of the stiffness: the loss factors of the materials
+        let eta_table: Vec<f64> = {
+            let model = self.model;
+            let (_, t) = build_table(&model.grid, &self.classes, |e| if self.k.eidx[e] != 0 { Some(model.mat[e] as u32) } else { None }, |h, mi| {
+                let mat = &model.materials[mi as usize - 1];
+                elastic_brick::<f64>(h, mat.stiffness.as_ref().unwrap(), self.incompatible).iter().map(|v| v * mat.loss_factor).collect()
+            });
+            t
+        };
+        let has_eta = eta_table.iter().any(|v| *v != 0.0);
+        let ki = if has_eta { Some(self.assemble(&BlockOp { table: eta_table, ..self.k.clone() })) } else { None };
+        // the three matrices share one sparsity pattern
+        debug_assert_eq!(k.indices, m.indices);
+        let kp = self.k.apply_vec(&self.prescribed);
+        let rhs_r = self.gather(&(0..n).map(|d| f[d] - kp[d]).collect::<Vec<f64>>());
+        for (i, fr) in freqs.iter().enumerate() {
+            let w = 2.0 * std::f64::consts::PI * fr;
+            let ck = Complex64::new(1.0, w * damping.beta);
+            let cm = Complex64::new(-w * w, w * damping.alpha);
+            let values: Vec<Complex64> = (0..k.values.len()).map(|p| ck * k.values[p] + cm * m.values[p] + Complex64::new(0.0, ki.as_ref().map_or(0.0, |q| q.values[p]))).collect();
+            let a = Csr { nrows: k.nrows, ncols: k.ncols, indptr: k.indptr.clone(), indices: k.indices.clone(), values };
+            let fact = Direct::lu(&a).map_err(|e| anyhow!("frequency {fr} Hz: {e}"))?;
+            let x = fact.solve(&rhs_r.iter().map(|v| Complex64::new(*v, 0.0)).collect::<Vec<_>>());
+            let mut u: Vec<Complex64> = self.prescribed.iter().map(|v| Complex64::new(*v, 0.0)).collect();
+            let mut q = 0;
+            for d in 0..n {
+                if self.free[d] {
+                    u[d] += x[q];
+                    q += 1;
+                }
+            }
+            visit(i, &u);
+        }
+        Ok(())
+    }
+
+    /// Lumped (row-sum) mass per lattice entry.
+    pub fn lumped_mass(&self) -> Vec<f64> {
+        let g = &self.model.grid;
+        let mut m = vec![0.0; self.n_lattice()];
+        for e in 0..g.n_elems() {
+            if self.k.eidx[e] == 0 {
+                continue;
+            }
+            let me = self.model.material(e).unwrap().density * g.elem_volume(e) * self.model.fill[e] as f64 / 8.0;
+            for n in g.elem_nodes(e) {
+                for c in 0..3 {
+                    m[3 * n + c] += me;
+                }
+            }
+        }
+        m
+    }
+}
+
+/// Frequency response by modal superposition: the displacement amplitude at
+/// each frequency (Hz) from the modes, the load and one quality factor per
+/// mode. `visit` receives the frequency index and the lattice vector.
+pub fn modal_response(modes: &ModalResult, f: &[f64], freqs: &[f64], q: &[f64], visit: &mut dyn FnMut(usize, &[Complex64])) {
+    let n = f.len();
+    let force: Vec<f64> = modes.shapes.iter().map(|s| crate::sparse::dot(s, f)).collect();
+    for (i, fr) in freqs.iter().enumerate() {
+        let w = 2.0 * std::f64::consts::PI * fr;
+        let mut u = vec![Complex64::new(0.0, 0.0); n];
+        for (j, s) in modes.shapes.iter().enumerate() {
+            let wj2 = modes.lambda[j];
+            let wj = wj2.max(0.0).sqrt();
+            let qj = q.get(j).copied().unwrap_or(f64::INFINITY);
+            let den = Complex64::new(wj2 - w * w, if qj.is_finite() { w * wj / qj } else { 0.0 });
+            let c = Complex64::new(force[j], 0.0) / den;
+            for d in 0..n {
+                if s[d] != 0.0 {
+                    u[d] += c * s[d];
+                }
+            }
+        }
+        visit(i, &u);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::Shape;
+    use crate::material::Material;
+    use crate::model::{Body, CellSize, GridSpec, ModelSpec};
+    use std::collections::BTreeMap;
+
+    pub(crate) fn beam_model(l: f64, w: f64, t: f64, n: [usize; 3], mat: Material) -> Model {
+        let mut materials = BTreeMap::new();
+        materials.insert("m".to_string(), mat);
+        Model::build(&ModelSpec {
+            grid: GridSpec::Auto { min: [0.0; 3], max: [l, w, t], cell: CellSize::PerAxis([l / n[0] as f64, w / n[1] as f64, t / n[2] as f64]), snap: true },
+            materials,
+            bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [l, w, t] }, material: "m".into() }],
+            min_fill: 1e-3,
+        })
+        .unwrap()
+    }
+
+    fn face(axis: usize, v: f64) -> Region {
+        let mut min = [f64::NEG_INFINITY; 3];
+        let mut max = [f64::INFINITY; 3];
+        min[axis] = v;
+        max[axis] = v;
+        Region { min: Some(min), max: Some(max), material: None }
+    }
+
+    #[test]
+    fn uniaxial_tension_is_exact() {
+        let (l, w, t, e, nu) = (10.0, 2.0, 1.0, 200e9, 0.3);
+        let model = beam_model(l, w, t, [5, 2, 2], Material::isotropic("m", e, nu, 7800.0));
+        let fixed = [Fixed::along(face(0, 0.0), "x"), Fixed::along(face(1, 0.0), "y"), Fixed::along(face(2, 0.0), "z")];
+        let mech = Mech::new(&model, &fixed, true).unwrap();
+        let p = 1e6;
+        let f = mech.load_vector(&[Load::Pressure { region: face(0, l), face: "x+".into(), pressure: -p }], None).unwrap();
+        for solver in [Solver::Direct, Solver::Cg { tol: 1e-12, max_iter: 5000 }] {
+            let r = mech.solve_static(&f, solver).unwrap();
+            let g = &model.grid;
+            for n in 0..g.n_nodes() {
+                let x = g.node_pos(n);
+                assert!((r.u[3 * n] - p / e * x[0]).abs() < 1e-9 * p / e * l);
+                assert!((r.u[3 * n + 1] + nu * p / e * x[1]).abs() < 1e-9 * p / e * l);
+                assert!((r.u[3 * n + 2] + nu * p / e * x[2]).abs() < 1e-9 * p / e * l);
+            }
+            let s = mech.stress(&r.u, None, false);
+            for se in &s {
+                assert!((se[0] - p).abs() < 1e-6 * p && se[1].abs() < 1e-6 * p && se[5].abs() < 1e-6 * p);
+            }
+            // reactions balance the applied force
+            let rx: f64 = (0..g.n_nodes()).map(|n| r.reactions[3 * n]).sum();
+            assert!((rx + p * w * t).abs() < 1e-6 * p * w * t);
+            assert!((r.strain_energy - 0.5 * p * p / e * l * w * t).abs() < 1e-6 * r.strain_energy);
+        }
+    }
+
+    #[test]
+    fn cantilever_tip_deflection() {
+        // Timoshenko: F L^3 / (3 E I) + F L / (kappa G A), nu = 0
+        let (l, w, t, e) = (100e-6, 4e-6, 2e-6, 160e9);
+        let model = beam_model(l, w, t, [50, 2, 2], Material::isotropic("m", e, 0.0, 2320.0));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let force = 1e-6;
+        let f = mech.load_vector(&[Load::Force { region: face(0, l), force: [0.0, 0.0, -force] }], None).unwrap();
+        let r = mech.solve_static(&f, Solver::Direct).unwrap();
+        let g = &model.grid;
+        let tip = g.node(g.nn()[0] - 1, 1, 1);
+        let i = w * t.powi(3) / 12.0;
+        let exact = force * l.powi(3) / (3.0 * e * i) + force * l / (5.0 / 6.0 * (e / 2.0) * w * t);
+        let got = -r.u[3 * tip + 2];
+        assert!((got - exact).abs() < 0.01 * exact, "tip deflection {got} vs {exact}");
+        // one element through the thickness is as good: no shear locking
+        let model1 = beam_model(l, w, t, [50, 1, 1], Material::isotropic("m", e, 0.0, 2320.0));
+        let mech1 = Mech::new(&model1, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let f1 = mech1.load_vector(&[Load::Force { region: face(0, l), force: [0.0, 0.0, -force] }], None).unwrap();
+        let r1 = mech1.solve_static(&f1, Solver::Direct).unwrap();
+        let got1 = -r1.u[3 * model1.grid.node(model1.grid.nn()[0] - 1, 0, 0) + 2];
+        assert!((got1 - exact).abs() < 0.01 * exact, "one element through the thickness: {got1} vs {exact}");
+        // the plain trilinear element locks
+        let plain = Mech::new(&model1, &[Fixed::clamp(face(0, 0.0))], false).unwrap();
+        let rp = plain.solve_static(&f1, Solver::Direct).unwrap();
+        let gotp = -rp.u[3 * model1.grid.node(model1.grid.nn()[0] - 1, 0, 0) + 2];
+        assert!(gotp < 0.8 * exact, "the plain element should lock: {gotp} vs {exact}");
+    }
+
+    #[test]
+    fn cantilever_eigenfrequencies() {
+        // Euler-Bernoulli: f_n = (beta_n L)^2 / (2 pi L^2) sqrt(E I / (rho A))
+        let (l, w, t, e, rho) = (200e-6, 10e-6, 2e-6, 160e9, 2320.0);
+        let model = beam_model(l, w, t, [80, 2, 2], Material::isotropic("m", e, 0.0, rho));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let r = mech.modal(6, None, None).unwrap();
+        let eb = |bl: f64, thick: f64, wide: f64| bl * bl / (2.0 * std::f64::consts::PI * l * l) * (e * (wide * thick.powi(3) / 12.0) / (rho * wide * thick)).sqrt();
+        // out-of-plane modes 1 and 2, in-plane mode 1
+        let f1 = eb(1.875104, t, w);
+        let f2 = eb(4.694091, t, w);
+        let f_lat = eb(1.875104, w, t);
+        assert!((r.freqs[0] - f1).abs() < 0.005 * f1, "{} vs {f1}", r.freqs[0]);
+        assert!(r.freqs.iter().any(|f| (f - f2).abs() < 0.01 * f2), "{:?} lacks {f2}", r.freqs);
+        assert!(r.freqs.iter().any(|f| (f - f_lat).abs() < 0.01 * f_lat), "{:?} lacks {f_lat}", r.freqs);
+        // the first mode moves along z: its effective mass is 61.3 % of the beam
+        let mass = rho * l * w * t;
+        assert!((r.effective_mass[0][2] / mass - 0.613).abs() < 0.01, "{}", r.effective_mass[0][2] / mass);
+        // modes are mass-orthonormal
+        let m0 = mech.m.apply_vec(&r.shapes[0]);
+        assert!((crate::sparse::dot(&r.shapes[0], &m0) - 1.0).abs() < 1e-8);
+        assert!(crate::sparse::dot(&r.shapes[1], &m0).abs() < 1e-8);
+    }
+
+    #[test]
+    fn free_body_has_six_rigid_modes() {
+        let model = beam_model(10e-6, 4e-6, 2e-6, [10, 4, 2], Material::isotropic("m", 160e9, 0.22, 2320.0));
+        let mech = Mech::new(&model, &[], true).unwrap();
+        let r = mech.modal(8, None, None).unwrap();
+        for i in 0..6 {
+            assert!(r.freqs[i] < 1e-3 * r.freqs[6], "mode {i}: {} Hz", r.freqs[i]);
+        }
+        assert!(r.freqs[6] > 1e6);
+    }
+
+    #[test]
+    fn free_thermal_expansion_is_stress_free() {
+        let mat = Material::isotropic("m", 70e9, 0.33, 2700.0).with_thermal(237.0, 900.0, 23e-6);
+        let model = beam_model(10.0, 2.0, 1.0, [5, 2, 2], mat);
+        let fixed = [Fixed::along(face(0, 0.0), "x"), Fixed::along(face(1, 0.0), "y"), Fixed::along(face(2, 0.0), "z")];
+        let mech = Mech::new(&model, &fixed, true).unwrap();
+        let f = mech.load_vector(&[Load::Thermal { delta_t: 100.0 }], None).unwrap();
+        let r = mech.solve_static(&f, Solver::Direct).unwrap();
+        let g = &model.grid;
+        for n in 0..g.n_nodes() {
+            let x = g.node_pos(n);
+            for c in 0..3 {
+                assert!((r.u[3 * n + c] - 23e-6 * 100.0 * x[c]).abs() < 1e-9);
+            }
+        }
+        let dt = vec![100.0; g.n_elems()];
+        for s in mech.stress(&r.u, Some(&dt), false) {
+            assert!(s.iter().all(|v| v.abs() < 1e-3), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn tension_stiffens_a_pinned_beam() {
+        // pinned-pinned beam with axial stress sigma:
+        // f = (pi / (2 L^2)) sqrt(E I / (rho A)) sqrt(1 + sigma A L^2 / (pi^2 E I))
+        let (l, w, t, e, rho) = (200e-6, 4e-6, 2e-6, 160e9, 2320.0);
+        let model = beam_model(l, w, t, [100, 1, 2], Material::isotropic("m", e, 0.0, rho));
+        let g = &model.grid;
+        // pins on the mid-plane lines at both ends; no motion along y
+        let line = |x: f64| Region { min: Some([x, f64::NEG_INFINITY, t / 2.0]), max: Some([x, f64::INFINITY, t / 2.0]), material: None };
+        let fixed = [Fixed::along(line(0.0), "xz"), Fixed::along(line(l), "z"), Fixed::along(Region::all(), "y")];
+        let mech = Mech::new(&model, &fixed, true).unwrap();
+        let i = w * t.powi(3) / 12.0;
+        let f0 = std::f64::consts::PI / (2.0 * l * l) * (e * i / (rho * w * t)).sqrt();
+        let r0 = mech.modal(1, None, None).unwrap();
+        assert!((r0.freqs[0] - f0).abs() < 0.005 * f0, "{} vs {f0}", r0.freqs[0]);
+        let sigma = 50e6;
+        let stress = vec![[sigma, 0.0, 0.0, 0.0, 0.0, 0.0]; g.n_elems()];
+        let r1 = mech.modal(1, None, Some(&stress)).unwrap();
+        let f1 = f0 * (1.0 + sigma * w * t * l * l / (std::f64::consts::PI.powi(2) * e * i)).sqrt();
+        assert!((r1.freqs[0] - f1).abs() < 0.005 * f1, "{} vs {f1}", r1.freqs[0]);
+        // compression beyond the Euler load: the mode becomes unstable
+        let crit = std::f64::consts::PI.powi(2) * e * i / (l * l * w * t);
+        let stress = vec![[-1.2 * crit, 0.0, 0.0, 0.0, 0.0, 0.0]; g.n_elems()];
+        let r2 = mech.modal(1, None, Some(&stress)).unwrap();
+        assert!(r2.lambda[0] < 0.0, "buckled beam should have a negative eigenvalue: {}", r2.lambda[0]);
+    }
+
+    #[test]
+    fn harmonic_response_peaks_at_the_resonance() {
+        let (l, w, t, e, rho) = (100e-6, 4e-6, 2e-6, 160e9, 2320.0);
+        let mut mat = Material::isotropic("m", e, 0.0, rho);
+        mat.loss_factor = 1e-2;
+        let model = beam_model(l, w, t, [25, 1, 1], mat);
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let modes = mech.modal(3, None, None).unwrap();
+        let f0 = modes.freqs[0];
+        let f = mech.load_vector(&[Load::Force { region: face(0, l), force: [0.0, 0.0, 1e-6] }], None).unwrap();
+        let tip = model.grid.node(model.grid.nn()[0] - 1, 0, 0);
+        let freqs = [1e-3 * f0, f0];
+        let mut amp = [Complex64::new(0.0, 0.0); 2];
+        mech.harmonic(&f, &freqs, Damping::default(), &mut |i, u| amp[i] = u[3 * tip + 2]).unwrap();
+        // quality factor 1 / eta: resonant amplitude = Q x static, in quadrature
+        let q = amp[1].norm() / amp[0].norm();
+        assert!((q - 100.0).abs() < 3.0, "amplification {q}");
+        assert!(amp[1].re.abs() < 0.05 * amp[1].norm());
+        // modal superposition agrees
+        let mut amp_m = [Complex64::new(0.0, 0.0); 2];
+        modal_response(&modes, &f, &freqs, &[100.0; 3], &mut |i, u| amp_m[i] = u[3 * tip + 2]);
+        assert!((amp_m[1].norm() - amp[1].norm()).abs() < 0.03 * amp[1].norm());
+    }
+}

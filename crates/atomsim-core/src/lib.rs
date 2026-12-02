@@ -14,14 +14,18 @@
 pub mod blockop;
 pub mod eigen;
 pub mod element;
+pub mod geometry;
 pub mod grid;
 pub mod linsolve;
 pub mod material;
+pub mod mech;
+pub mod model;
 pub mod scalar;
 pub mod sparse;
 
 pub use grid::{Aabb, Grid};
 pub use material::Material;
+pub use model::{Model, ModelSpec, Region};
 pub use scalar::Scalar;
 
 /// Version of the crate.
