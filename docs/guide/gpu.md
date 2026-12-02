@@ -38,13 +38,22 @@ a GPU run executes the algorithm of the CPU reference step for step.
 
 ## State of the GPU backend in 0.1.0
 
-The kernels compile, the backend builds and the CPU implementations of the
-same solvers pass their tests. The comparison of the GPU against the CPU
-(`cargo test -p atomsim-cuda`: the operator to 12 digits, static and modal
+What is verified:
+
+- The node loop of the kernels (`kernels/cuda/src/rows.rs`, the code that is
+  compiled to PTX) is compiled for the host by the test `kernel_logic` and
+  agrees with the CPU operator to 13 digits, for every operator shape in use
+  (3 x 3 stiffness, mass, scalar fields, the 3 x 1 and 1 x 3 couplings), with
+  absent and partly filled elements.
+- The solvers that drive the kernels pass their tests on the CPU device, and
+  the kernels compile to PTX and load into the backend.
+
+What is not yet verified: a run on a GPU. The comparison of the GPU against
+the CPU (`cargo test -p atomsim-cuda`: the operator, static and modal
 solutions against the direct solvers, explicit runs sample by sample) and the
 throughput measurement (`atomsim bench --device cuda:0`) had not been run on
-a GPU when this page was written. Until they are recorded here, treat GPU
-results as unverified and check them with `atomsim validate --device cuda:0`.
+a GPU when this page was written. Until they are recorded here, check GPU
+results with `atomsim validate --device cuda:0`.
 
 On 128 CPU threads the explicit solver advances 33 million nodes per second
 (a 240 x 60 x 60 um block of silicon, 2 um cells, 349 000 degrees of freedom).

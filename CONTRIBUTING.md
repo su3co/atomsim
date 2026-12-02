@@ -16,7 +16,7 @@
 ## Checks before a change is merged
 
 ```bash
-cargo test -p atomsim-core                 # 61 unit tests, the validation suite included
+cargo test -p atomsim-core                 # unit tests, the validation suite and the kernel node loop on the host
 cargo build --release -p atomsim-cli && ./target/release/atomsim validate
 maturin develop --release && python -m pytest tests
 ```

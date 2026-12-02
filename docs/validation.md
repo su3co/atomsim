@@ -75,7 +75,7 @@ Output of `atomsim validate` (CPU, version 0.1.0):
 | Element | six rigid-body modes without force; exact energy of constant strain; exact energy of pure bending with the incompatible modes |
 | Materials | Young's modulus of silicon along <100>, <110>, <111>: 130, 169, 188 GPa; invariance of isotropic and hexagonal tensors under rotation |
 | Geometry | exact volumes of boxes and (concave) prisms; cylinders, rings and spheres within 1e-6 and 5e-3 |
-| Lattice operator | the assembled matrix equals the matrix-free operator, entry for entry |
+| Lattice operator | the assembled matrix equals the matrix-free operator, entry for entry; the node loop of the GPU kernels, compiled for the host, equals it to 13 digits |
 | Uniaxial tension, free thermal expansion | exact displacement, stress and reaction |
 | Frequency response | amplification `1 / eta` at resonance; modal superposition agrees with the direct solution |
 | Electrostatics | parallel-plate capacitance and force; a dielectric slab in series; a floating plate at the divider potential; the moving mesh of a closing gap |

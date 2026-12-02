@@ -397,7 +397,7 @@ $L__BB0_42:                             // %bb50.i
 	trap; exit;
 $L__BB0_43:                             // %bb51.i
 	trap; exit;
-$L__BB0_44:                             // %atomsim_kernels__node_rows.exit
+$L__BB0_44:                             // %atomsim_kernels__rows__node_rows.exit
 	ld.local.b64 	%rd114, [%r1];
 	ld.local.b64 	%rd115, [%r1+8];
 	ld.local.b64 	%rd116, [%r1+16];
@@ -1188,7 +1188,7 @@ $L__BB8_41:                             // %bb50.i
 	trap; exit;
 $L__BB8_42:                             // %bb51.i
 	trap; exit;
-$L__BB8_43:                             // %atomsim_kernels__node_rows.exit
+$L__BB8_43:                             // %atomsim_kernels__rows__node_rows.exit
 	ld.local.b64 	%rd124, [%r1];
 	ld.local.b64 	%rd125, [%r1+8];
 	ld.local.b64 	%rd126, [%r1+16];
