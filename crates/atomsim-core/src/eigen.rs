@@ -8,8 +8,9 @@
 //! * [`arnoldi`]: the complex non-Hermitian problem `A x = lambda B x`
 //!   (damping, perfectly matched layers) by shift-invert Arnoldi near a
 //!   shift, started from the undamped mode.
-//! * [`lobpcg`]: the lowest modes with operator applications only (no
-//!   factorisation): the solver of the GPU backends.
+//!
+//! The factorisation-free block solver of the GPU backends is
+//! [`crate::device::lobpcg`].
 
 use crate::linsolve::fixed_parallelism;
 use anyhow::{Result, anyhow, bail};
@@ -225,203 +226,6 @@ pub fn arnoldi(n: usize, sigma: C, op: &mut dyn FnMut(&[C]) -> Vec<C>, start: &[
     Ok(ComplexEig { values, vectors })
 }
 
-/// Result of [`lobpcg`].
-#[derive(Clone, Debug)]
-pub struct LobpcgResult {
-    pub values: Vec<f64>,
-    /// Unit modal mass.
-    pub vectors: Vec<Vec<f64>>,
-    pub iterations: usize,
-    /// Largest relative residual `||K x - lambda M x|| / (lambda ||M x||)`.
-    pub residual: f64,
-    pub converged: bool,
-}
-
-/// Locally optimal block preconditioned conjugate gradients for the lowest
-/// `nev` eigenpairs of `K x = lambda M x` with operator applications only.
-/// `kmul`, `mmul` and `precond` map a vector to a vector; `guess` holds
-/// `nev + extra` start vectors (the extra ones speed up convergence).
-#[allow(clippy::too_many_arguments)]
-pub fn lobpcg(
-    n: usize,
-    nev: usize,
-    kmul: &mut dyn FnMut(&[f64]) -> Vec<f64>,
-    mmul: &mut dyn FnMut(&[f64]) -> Vec<f64>,
-    precond: &mut dyn FnMut(&[f64]) -> Vec<f64>,
-    guess: Vec<Vec<f64>>,
-    tol: f64,
-    maxit: usize,
-) -> Result<LobpcgResult> {
-    let nb = guess.len();
-    if nb < nev || nb == 0 {
-        bail!("lobpcg needs at least nev start vectors");
-    }
-    // Rayleigh-Ritz on a basis S: returns the lowest nb Ritz pairs and the
-    // coefficients, after an M-orthonormalisation of the basis by a Cholesky
-    // of its Gram matrix (dropping dependent directions).
-    fn rr(s: &[&Vec<f64>], ks: &[&Vec<f64>], ms: &[&Vec<f64>], nb: usize) -> Result<(Vec<f64>, Vec<Vec<f64>>)> {
-        let m = s.len();
-        let mut gm = vec![0.0; m * m];
-        let mut gk = vec![0.0; m * m];
-        for i in 0..m {
-            for j in i..m {
-                let a = dotr(s[i], ms[j]);
-                let b = dotr(s[i], ks[j]);
-                gm[i * m + j] = a;
-                gm[j * m + i] = a;
-                gk[i * m + j] = b;
-                gk[j * m + i] = b;
-            }
-        }
-        // symmetric scaling, then eigen-decomposition of the Gram matrix to
-        // discard directions that are (numerically) dependent
-        let d: Vec<f64> = (0..m).map(|i| if gm[i * m + i] > 0.0 { 1.0 / gm[i * m + i].sqrt() } else { 0.0 }).collect();
-        let mut gs = vec![0.0; m * m];
-        for i in 0..m {
-            for j in 0..m {
-                gs[i * m + j] = gm[i * m + j] * d[i] * d[j];
-            }
-        }
-        let (w, q) = sym_eig(&gs, m)?;
-        let keep: Vec<usize> = (0..m).filter(|i| w[*i] > 1e-10 * w[m - 1].max(1e-300)).collect();
-        let r = keep.len();
-        if r == 0 {
-            bail!("lobpcg: the search space collapsed");
-        }
-        // T = D Q W^-1/2 (m x r): M-orthonormal combination
-        let mut t = vec![0.0; m * r];
-        for (c, &i) in keep.iter().enumerate() {
-            let f = 1.0 / w[i].sqrt();
-            for a in 0..m {
-                t[a * r + c] = d[a] * q[a][i] * f;
-            }
-        }
-        // A = T^T Gk T
-        let mut gt = vec![0.0; m * r];
-        for a in 0..m {
-            for c in 0..r {
-                gt[a * r + c] = (0..m).map(|b| gk[a * m + b] * t[b * r + c]).sum();
-            }
-        }
-        let mut a = vec![0.0; r * r];
-        for c in 0..r {
-            for e in 0..r {
-                a[c * r + e] = (0..m).map(|b| t[b * r + c] * gt[b * r + e]).sum();
-            }
-        }
-        let (lam, y) = sym_eig(&a, r)?;
-        let take = nb.min(r);
-        let mut coef = vec![vec![0.0; m]; take];
-        for (i, ci) in coef.iter_mut().enumerate() {
-            for b in 0..m {
-                ci[b] = (0..r).map(|c| t[b * r + c] * y[c][i]).sum();
-            }
-        }
-        Ok((lam[..take].to_vec(), coef))
-    }
-    let combine = |basis: &[&Vec<f64>], c: &[f64]| -> Vec<f64> {
-        let mut x = vec![0.0; n];
-        for (b, cb) in basis.iter().zip(c) {
-            if *cb != 0.0 {
-                crate::sparse::axpy(*cb, b, &mut x);
-            }
-        }
-        x
-    };
-
-    let mut x = guess;
-    let mut kx: Vec<Vec<f64>> = x.iter().map(|v| kmul(v)).collect();
-    let mut mx: Vec<Vec<f64>> = x.iter().map(|v| mmul(v)).collect();
-    fn refs(v: &[Vec<f64>]) -> Vec<&Vec<f64>> {
-        v.iter().collect()
-    }
-    let (mut lam, coef) = rr(&refs(&x), &refs(&kx), &refs(&mx), nb)?;
-    let nx: Vec<Vec<f64>> = coef.iter().map(|c| combine(&refs(&x), c)).collect();
-    let nkx: Vec<Vec<f64>> = coef.iter().map(|c| combine(&refs(&kx), c)).collect();
-    let nmx: Vec<Vec<f64>> = coef.iter().map(|c| combine(&refs(&mx), c)).collect();
-    (x, kx, mx) = (nx, nkx, nmx);
-    let mut p: Vec<Vec<f64>> = vec![];
-    let mut kp: Vec<Vec<f64>> = vec![];
-    let mut mp: Vec<Vec<f64>> = vec![];
-    let mut resid = f64::INFINITY;
-    let mut it = 0;
-    while it < maxit {
-        // residuals and convergence of the wanted pairs
-        let nbc = x.len();
-        let mut w: Vec<Vec<f64>> = vec![];
-        resid = 0.0;
-        for i in 0..nbc {
-            let r: Vec<f64> = (0..n).map(|q| kx[i][q] - lam[i] * mx[i][q]).collect();
-            let rel = crate::sparse::norm(&r) / (lam[i].abs().max(1e-300) * crate::sparse::norm(&mx[i]).max(1e-300));
-            if i < nev {
-                resid = resid.max(rel);
-            }
-            if rel > tol {
-                w.push(precond(&r));
-            }
-        }
-        if resid <= tol {
-            break;
-        }
-        it += 1;
-        let kw: Vec<Vec<f64>> = w.iter().map(|v| kmul(v)).collect();
-        let mw: Vec<Vec<f64>> = w.iter().map(|v| mmul(v)).collect();
-        // basis [X, W, P]
-        let mut s = refs(&x);
-        s.extend(refs(&w));
-        s.extend(refs(&p));
-        let mut ks = refs(&kx);
-        ks.extend(refs(&kw));
-        ks.extend(refs(&kp));
-        let mut ms = refs(&mx);
-        ms.extend(refs(&mw));
-        ms.extend(refs(&mp));
-        let (l2, coef) = rr(&s, &ks, &ms, nbc)?;
-        // new X, and P = the part of the update outside the old X
-        let nxb = x.len();
-        let mut nx = vec![];
-        let mut nkx = vec![];
-        let mut nmx = vec![];
-        let mut np = vec![];
-        let mut nkp = vec![];
-        let mut nmp = vec![];
-        for c in &coef {
-            nx.push(combine(&s, c));
-            nkx.push(combine(&ks, c));
-            nmx.push(combine(&ms, c));
-            let mut cp = c.clone();
-            for v in cp.iter_mut().take(nxb) {
-                *v = 0.0;
-            }
-            np.push(combine(&s, &cp));
-            nkp.push(combine(&ks, &cp));
-            nmp.push(combine(&ms, &cp));
-        }
-        (x, kx, mx, p, kp, mp, lam) = (nx, nkx, nmx, np, nkp, nmp, l2);
-        // the products are carried by linear combination; recompute them now
-        // and then so that rounding does not accumulate in them
-        if it % 16 == 0 {
-            kx = x.iter().map(|v| kmul(v)).collect();
-            mx = x.iter().map(|v| mmul(v)).collect();
-            kp = p.iter().map(|v| kmul(v)).collect();
-            mp = p.iter().map(|v| mmul(v)).collect();
-        }
-    }
-    // final Rayleigh quotients from fresh products
-    kx = x.iter().map(|v| kmul(v)).collect();
-    mx = x.iter().map(|v| mmul(v)).collect();
-    for i in 0..x.len() {
-        lam[i] = dotr(&x[i], &kx[i]) / dotr(&x[i], &mx[i]);
-    }
-    // unit modal mass
-    let mut vectors = vec![];
-    for i in 0..nev.min(x.len()) {
-        let nrm = dotr(&x[i], &mx[i]).max(0.0).sqrt();
-        vectors.push(x[i].iter().map(|v| v / nrm).collect());
-    }
-    Ok(LobpcgResult { values: lam[..nev.min(lam.len())].to_vec(), vectors, iterations: it, residual: resid, converged: resid <= tol })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,19 +289,6 @@ mod tests {
             assert!(r.values[i] > 0.0);
         }
         assert!(r.values[0] < r.values[1] && r.values[1] < r.values[2]);
-    }
-
-    #[test]
-    fn lobpcg_matches_lanczos() {
-        let n = 200;
-        let k = lap1d(n);
-        let d = k.diagonal();
-        let guess: Vec<Vec<f64>> = (0..6).map(|j| (0..n).map(|i| ((i * (j + 1)) as f64 * 0.37).sin() + 0.1 * j as f64).collect()).collect();
-        let r = lobpcg(n, 3, &mut |x| k.matvec(x), &mut |x| x.to_vec(), &mut |r| r.iter().zip(&d).map(|(a, b)| a / b).collect(), guess, 1e-7, 2000).unwrap();
-        assert!(r.converged, "residual {} after {}", r.residual, r.iterations);
-        for i in 0..3 {
-            assert!((r.values[i] - exact(n, i + 1)).abs() < 1e-8 * exact(n, i + 1), "mode {i}: {} vs {} (residual {} after {})", r.values[i], exact(n, i + 1), r.residual, r.iterations);
-        }
     }
 
     #[test]

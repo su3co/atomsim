@@ -3,6 +3,7 @@
 //! analyses; loads, constraints, stresses and reactions.
 
 use crate::blockop::{BlockOp, SizeClasses, active_nodes, build_table, number_free, real_sizes};
+use crate::device::Device;
 use crate::eigen::{EigOptions, lanczos};
 use crate::element::{area_vector, center_strain, elastic_brick, mass_brick, scalar_brick, voigt_to_tensor};
 use crate::linsolve::{Direct, IterInfo, pcg};
@@ -535,6 +536,103 @@ impl<'m> Mech<'m> {
         Ok(())
     }
 
+    /// The mask of the unknowns (1) against fixed and inactive entries (0).
+    pub fn mask(&self) -> Vec<f64> {
+        self.free.iter().map(|f| if *f { 1.0 } else { 0.0 }).collect()
+    }
+
+    /// Solve `K u = f` on a device by matrix-free conjugate gradients.
+    pub fn solve_static_on<D: Device>(&self, dev: &D, f: &[f64], tol: f64, max_iter: usize) -> Result<StaticResult> {
+        let n = self.n_lattice();
+        let kp = self.k.apply_vec(&self.prescribed);
+        let rhs: Vec<f64> = (0..n).map(|d| f[d] - kp[d]).collect();
+        let dinv: Vec<f64> = self.k.diagonal().iter().map(|d| if *d > 0.0 { 1.0 / d } else { 0.0 }).collect();
+        let (x, info) = crate::device::pcg(dev, &self.k, &rhs, &self.mask(), &dinv, tol, max_iter)?;
+        if !info.converged {
+            bail!("conjugate gradients on {} stopped at a relative residual of {:.2e} after {} iterations: raise max_iter, or use the direct solver on the CPU", dev.name(), info.residual, info.iterations);
+        }
+        let u: Vec<f64> = (0..n).map(|d| self.prescribed[d] + x[d]).collect();
+        let ku = self.k.apply_vec(&u);
+        let strain_energy = 0.5 * crate::sparse::dot(&u, &ku);
+        let reactions = (0..n).map(|d| if self.active[d / 3] && !self.free[d] { ku[d] - f[d] } else { 0.0 }).collect();
+        Ok(StaticResult { u, reactions, strain_energy, info: Some(info) })
+    }
+
+    /// The lowest `nev` modes on a device, without a factorisation (block
+    /// preconditioned conjugate gradients).
+    pub fn modal_on<D: Device>(&self, dev: &D, nev: usize, tol: f64, max_iter: usize) -> Result<ModalResult> {
+        let n = self.n_lattice();
+        let g = &self.model.grid;
+        let dinv: Vec<f64> = self.k.diagonal().iter().map(|d| if *d > 0.0 { 1.0 / d } else { 0.0 }).collect();
+        // smooth start vectors: low-order polynomials of the position
+        let (lo, hi) = (g.min(), g.max());
+        let nb = nev + nev.clamp(2, 6);
+        let guess: Vec<Vec<f64>> = (0..nb)
+            .map(|j| {
+                (0..n)
+                    .map(|d| {
+                        let x = g.node_pos(d / 3);
+                        let t: Vec<f64> = (0..3).map(|a| (x[a] - lo[a]) / (hi[a] - lo[a])).collect();
+                        let c = (d % 3 + j) % 3;
+                        let q = 1 + j / 3;
+                        (t[0].powi(q as i32) + 0.37 * t[1] * (j as f64 + 1.0) + 0.21 * t[2]) * if c == 0 { 1.0 } else { 0.31 * c as f64 } + 0.05 * (((d * 2654435761 + j * 40503) % 1009) as f64 / 1009.0 - 0.5)
+                    })
+                    .collect()
+            })
+            .collect();
+        let r = crate::device::lobpcg(dev, &self.k, &self.m, &self.mask(), &dinv, &guess, nev, tol, max_iter)?;
+        if !r.converged {
+            log::warn!("the block eigen-solver on {} stopped at a relative residual of {:.2e} after {} iterations", dev.name(), r.residual, r.iterations);
+        }
+        let mut out = ModalResult { freqs: vec![], lambda: vec![], shapes: vec![], effective_mass: vec![] };
+        for (lam, shape) in r.values.iter().zip(r.vectors) {
+            let mphi = self.m.apply_vec(&shape);
+            let mut eff = [0.0; 3];
+            for d in 0..n {
+                eff[d % 3] += mphi[d];
+            }
+            out.freqs.push(lam.max(0.0).sqrt() / (2.0 * std::f64::consts::PI));
+            out.lambda.push(*lam);
+            out.effective_mass.push([eff[0] * eff[0], eff[1] * eff[1], eff[2] * eff[2]]);
+            out.shapes.push(shape);
+        }
+        Ok(out)
+    }
+
+    /// The largest stable time step of the explicit scheme: `2 / omega_max`,
+    /// with the highest element frequency as the bound on `omega_max`.
+    pub fn stable_dt(&self) -> f64 {
+        let g = &self.model.grid;
+        let ms = self.k.msize();
+        let mut seen = std::collections::HashSet::new();
+        let mut top = 0.0f64;
+        for e in 0..g.n_elems() {
+            let id = self.k.eidx[e];
+            if id == 0 || !seen.insert(id) {
+                continue;
+            }
+            let ke = &self.k.table[(id as usize - 1) * ms..id as usize * ms];
+            let m = self.model.material(e).unwrap().density * g.elem_volume(e) / 8.0;
+            top = top.max(crate::element::max_eigenvalue(ke, 24) / m);
+        }
+        2.0 / top.sqrt()
+    }
+
+    /// An explicit time-domain run of the structure: lumped mass, the
+    /// constraints as fixed entries, a time step of `cfl` times the stable
+    /// one (or `dt` when given) and mass-proportional damping `damp` per node
+    /// (1/s; see [`absorbing_rates`]).
+    pub fn explicit(&self, cfl: f64, dt: Option<f64>, steps: usize, damp: Option<&[f64]>) -> crate::device::Explicit {
+        let n = self.n_lattice();
+        let lumped = self.lumped_mass();
+        let minv = (0..n).map(|d| if self.free[d] && lumped[d] > 0.0 { 1.0 / lumped[d] } else { 0.0 }).collect();
+        let damp = match damp {
+            Some(a) => (0..n).map(|d| a[d / 3]).collect(),
+            None => vec![0.0; n],
+        };
+        crate::device::Explicit { k: self.k.clone(), minv, damp, dt: dt.unwrap_or(cfl * self.stable_dt()), steps, sources: vec![], probes: vec![], snapshots: vec![] }
+    }
+
     /// Lumped (row-sum) mass per lattice entry.
     pub fn lumped_mass(&self) -> Vec<f64> {
         let g = &self.model.grid;
@@ -552,6 +650,31 @@ impl<'m> Mech<'m> {
         }
         m
     }
+}
+
+/// Damping rates (1/s per node) of absorbing layers at the outer faces of
+/// the grid for explicit runs: within `thickness` of a face (low and high
+/// side per axis) the rate rises as `peak (d / thickness)^3`, which damps
+/// outgoing waves with little reflection. A peak of a few times the angular
+/// frequency of the waves and a layer of one to two wavelengths work well.
+pub fn absorbing_rates(grid: &crate::grid::Grid, thickness: [[f64; 2]; 3], peak: f64) -> Vec<f64> {
+    let (lo, hi) = (grid.min(), grid.max());
+    (0..grid.n_nodes())
+        .map(|n| {
+            let x = grid.node_pos(n);
+            let mut r = 0.0f64;
+            for a in 0..3 {
+                let t = thickness[a];
+                if t[0] > 0.0 && x[a] < lo[a] + t[0] {
+                    r = r.max(peak * ((lo[a] + t[0] - x[a]) / t[0]).powi(3));
+                }
+                if t[1] > 0.0 && x[a] > hi[a] - t[1] {
+                    r = r.max(peak * ((x[a] - (hi[a] - t[1])) / t[1]).powi(3));
+                }
+            }
+            r
+        })
+        .collect()
 }
 
 /// Frequency response by modal superposition: the displacement amplitude at
@@ -745,6 +868,55 @@ mod tests {
         let stress = vec![[-1.2 * crit, 0.0, 0.0, 0.0, 0.0, 0.0]; g.n_elems()];
         let r2 = mech.modal(1, None, Some(&stress)).unwrap();
         assert!(r2.lambda[0] < 0.0, "buckled beam should have a negative eigenvalue: {}", r2.lambda[0]);
+    }
+
+    #[test]
+    fn device_solvers_match_the_direct_ones() {
+        use crate::device::Cpu;
+        let (l, w, t, e, rho) = (40e-6, 8e-6, 4e-6, 160e9, 2320.0);
+        let model = beam_model(l, w, t, [20, 4, 2], Material::isotropic("m", e, 0.22, rho));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let f = mech.load_vector(&[Load::Force { region: face(0, l), force: [0.0, 1e-7, -1e-6] }], None).unwrap();
+        let direct = mech.solve_static(&f, Solver::Direct).unwrap();
+        let cg = mech.solve_static_on(&Cpu, &f, 1e-11, 20000).unwrap();
+        let scale = direct.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        for d in 0..f.len() {
+            assert!((direct.u[d] - cg.u[d]).abs() < 1e-7 * scale);
+        }
+        let modes = mech.modal(4, None, None).unwrap();
+        let block = mech.modal_on(&Cpu, 4, 1e-7, 4000).unwrap();
+        for i in 0..4 {
+            assert!((modes.freqs[i] - block.freqs[i]).abs() < 1e-6 * modes.freqs[i], "mode {i}: {} vs {}", block.freqs[i], modes.freqs[i]);
+        }
+    }
+
+    #[test]
+    fn explicit_run_rings_at_the_first_mode() {
+        use crate::device::{Cpu, Source, explicit, signal};
+        // a short, stubby cantilever released from a step load oscillates about
+        // its static deflection at its first eigenfrequency
+        let (l, w, t, e, rho) = (20e-6, 4e-6, 4e-6, 160e9, 2320.0);
+        let model = beam_model(l, w, t, [10, 2, 2], Material::isotropic("m", e, 0.0, rho));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let f = mech.load_vector(&[Load::Force { region: face(0, l), force: [0.0, 0.0, 1e-6] }], None).unwrap();
+        let f1 = mech.modal(1, None, None).unwrap().freqs[0];
+        let stat = mech.solve_static(&f, Solver::Direct).unwrap();
+        let tip = 3 * model.grid.node(model.grid.nn()[0] - 1, 1, 1) + 2;
+        let mut run = mech.explicit(0.9, None, 0, None);
+        run.steps = (3.0 / f1 / run.dt).ceil() as usize;
+        run.sources = vec![Source { pattern: f.clone(), signal: signal::step(run.steps) }];
+        run.probes = vec![tip];
+        let r = explicit(&Cpu, &run).unwrap();
+        let s = &r.probes[0];
+        // undamped step response: mean = static deflection, peak = twice that
+        let mean = s.iter().sum::<f64>() / s.len() as f64;
+        let peak = s.iter().fold(0.0f64, |m, v| m.max(*v));
+        assert!((mean - stat.u[tip]).abs() < 0.03 * stat.u[tip], "mean {mean} vs {}", stat.u[tip]);
+        assert!((peak - 2.0 * stat.u[tip]).abs() < 0.05 * 2.0 * stat.u[tip], "peak {peak}");
+        // period from the upward crossings of the static level
+        let cross: Vec<f64> = (1..s.len()).filter(|i| s[i - 1] < stat.u[tip] && s[*i] >= stat.u[tip]).map(|i| i as f64 * run.dt).collect();
+        let period = (cross[cross.len() - 1] - cross[0]) / (cross.len() - 1) as f64;
+        assert!((1.0 / period - f1).abs() < 0.02 * f1, "{} vs {f1}", 1.0 / period);
     }
 
     #[test]

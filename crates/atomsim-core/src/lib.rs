@@ -14,6 +14,7 @@
 pub mod acoustic;
 pub mod blockop;
 pub mod damping;
+pub mod device;
 pub mod eigen;
 pub mod element;
 pub mod emech;

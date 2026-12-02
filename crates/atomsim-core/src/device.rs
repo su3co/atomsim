@@ -1,0 +1,582 @@
+//! Compute devices and the solvers that run on them.
+//!
+//! A [`Device`] holds vectors and lattice operators and provides a handful
+//! of operations on them: apply an operator, dot products and vector
+//! updates, the explicit time step. The CPU implements them with threads
+//! ([`Cpu`]); the CUDA backend implements them with kernels on the GPU
+//! (`atomsim-cuda`). The solvers below (conjugate gradients, the block
+//! eigen-solver, explicit time stepping) are written once against the
+//! trait, so that a run on the GPU executes the algorithm of the CPU
+//! reference step for step.
+//!
+//! All device arithmetic is double precision: the stiffness matrix of a thin
+//! structure has a condition number of 1e8 and more.
+
+use crate::blockop::BlockOp;
+use crate::eigen::sym_eig;
+use crate::linsolve::IterInfo;
+use anyhow::{Result, bail};
+use rayon::prelude::*;
+
+pub trait Device {
+    /// A vector on the device.
+    type V;
+    /// A lattice operator on the device.
+    type Op;
+    /// Indices on the device (probe lists).
+    type Idx;
+
+    fn name(&self) -> String;
+    fn zeros(&self, n: usize) -> Result<Self::V>;
+    fn upload(&self, x: &[f64]) -> Result<Self::V>;
+    fn download(&self, v: &Self::V) -> Result<Vec<f64>>;
+    fn upload_indices(&self, idx: &[usize]) -> Result<Self::Idx>;
+    fn operator(&self, op: &BlockOp<f64>) -> Result<Self::Op>;
+    /// `y = A x`
+    fn apply(&self, op: &Self::Op, x: &Self::V, y: &mut Self::V) -> Result<()>;
+    fn dot(&self, a: &Self::V, b: &Self::V) -> Result<f64>;
+    /// `y += alpha x`
+    fn axpy(&self, alpha: f64, x: &Self::V, y: &mut Self::V) -> Result<()>;
+    /// `y = x + beta y`
+    fn xpby(&self, x: &Self::V, beta: f64, y: &mut Self::V) -> Result<()>;
+    /// `y = a .* b` (entry-wise)
+    fn mul(&self, a: &Self::V, b: &Self::V, y: &mut Self::V) -> Result<()>;
+    /// `x *= d` (entry-wise): masks and diagonal scalings
+    fn mul_assign(&self, d: &Self::V, x: &mut Self::V) -> Result<()>;
+    fn copy(&self, x: &Self::V, y: &mut Self::V) -> Result<()>;
+    fn scale(&self, alpha: f64, x: &mut Self::V) -> Result<()>;
+    /// The explicit update `uold = cc .* u - cb .* uold - ca .* r`
+    /// (`uold` receives the new displacement).
+    fn leapfrog(&self, u: &Self::V, uold: &mut Self::V, r: &Self::V, ca: &Self::V, cb: &Self::V, cc: &Self::V) -> Result<()>;
+    /// `out[offset + i] = x[idx[i]]`
+    fn gather(&self, x: &Self::V, idx: &Self::Idx, n: usize, out: &mut Self::V, offset: usize) -> Result<()>;
+    /// Wait for the device to finish (timing).
+    fn sync(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// The CPU: vectors are `Vec<f64>`, operators are applied with threads.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cpu;
+
+const PAR: usize = 32768;
+
+impl Device for Cpu {
+    type V = Vec<f64>;
+    type Op = BlockOp<f64>;
+    type Idx = Vec<usize>;
+
+    fn name(&self) -> String {
+        format!("cpu ({} threads)", rayon::current_num_threads())
+    }
+    fn zeros(&self, n: usize) -> Result<Vec<f64>> {
+        Ok(vec![0.0; n])
+    }
+    fn upload(&self, x: &[f64]) -> Result<Vec<f64>> {
+        Ok(x.to_vec())
+    }
+    fn download(&self, v: &Vec<f64>) -> Result<Vec<f64>> {
+        Ok(v.clone())
+    }
+    fn upload_indices(&self, idx: &[usize]) -> Result<Vec<usize>> {
+        Ok(idx.to_vec())
+    }
+    fn operator(&self, op: &BlockOp<f64>) -> Result<BlockOp<f64>> {
+        Ok(op.clone())
+    }
+    fn apply(&self, op: &BlockOp<f64>, x: &Vec<f64>, y: &mut Vec<f64>) -> Result<()> {
+        op.apply(x, y);
+        Ok(())
+    }
+    fn dot(&self, a: &Vec<f64>, b: &Vec<f64>) -> Result<f64> {
+        Ok(crate::sparse::dot(a, b))
+    }
+    fn axpy(&self, alpha: f64, x: &Vec<f64>, y: &mut Vec<f64>) -> Result<()> {
+        crate::sparse::axpy(alpha, x, y);
+        Ok(())
+    }
+    fn xpby(&self, x: &Vec<f64>, beta: f64, y: &mut Vec<f64>) -> Result<()> {
+        if x.len() < PAR {
+            y.iter_mut().zip(x).for_each(|(yi, xi)| *yi = xi + beta * *yi);
+        } else {
+            y.par_iter_mut().zip(x.par_iter()).for_each(|(yi, xi)| *yi = xi + beta * *yi);
+        }
+        Ok(())
+    }
+    fn mul(&self, a: &Vec<f64>, b: &Vec<f64>, y: &mut Vec<f64>) -> Result<()> {
+        if a.len() < PAR {
+            y.iter_mut().zip(a.iter().zip(b)).for_each(|(yi, (ai, bi))| *yi = ai * bi);
+        } else {
+            y.par_iter_mut().zip(a.par_iter().zip(b.par_iter())).for_each(|(yi, (ai, bi))| *yi = ai * bi);
+        }
+        Ok(())
+    }
+    fn mul_assign(&self, d: &Vec<f64>, x: &mut Vec<f64>) -> Result<()> {
+        if d.len() < PAR {
+            x.iter_mut().zip(d).for_each(|(xi, di)| *xi *= di);
+        } else {
+            x.par_iter_mut().zip(d.par_iter()).for_each(|(xi, di)| *xi *= di);
+        }
+        Ok(())
+    }
+    fn copy(&self, x: &Vec<f64>, y: &mut Vec<f64>) -> Result<()> {
+        y.copy_from_slice(x);
+        Ok(())
+    }
+    fn scale(&self, alpha: f64, x: &mut Vec<f64>) -> Result<()> {
+        x.iter_mut().for_each(|v| *v *= alpha);
+        Ok(())
+    }
+    fn leapfrog(&self, u: &Vec<f64>, uold: &mut Vec<f64>, r: &Vec<f64>, ca: &Vec<f64>, cb: &Vec<f64>, cc: &Vec<f64>) -> Result<()> {
+        let one = |i: usize, o: &mut f64| *o = cc[i] * u[i] - cb[i] * *o - ca[i] * r[i];
+        if u.len() < PAR {
+            uold.iter_mut().enumerate().for_each(|(i, o)| one(i, o));
+        } else {
+            uold.par_iter_mut().enumerate().for_each(|(i, o)| one(i, o));
+        }
+        Ok(())
+    }
+    fn gather(&self, x: &Vec<f64>, idx: &Vec<usize>, n: usize, out: &mut Vec<f64>, offset: usize) -> Result<()> {
+        for i in 0..n {
+            out[offset + i] = x[idx[i]];
+        }
+        Ok(())
+    }
+}
+
+/// Jacobi-preconditioned conjugate gradients on a device for `A x = b` on
+/// the entries selected by `mask` (1: unknown, 0: fixed at zero). `dinv` is
+/// the inverse diagonal of `A`. Returns the solution on the host.
+pub fn pcg<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
+    let n = b.len();
+    let a = dev.operator(op)?;
+    let mask_d = dev.upload(mask)?;
+    let pre: Vec<f64> = dinv.iter().zip(mask).map(|(d, m)| d * m).collect();
+    let pre_d = dev.upload(&pre)?;
+    let b_masked: Vec<f64> = b.iter().zip(mask).map(|(v, m)| v * m).collect();
+    let mut r = dev.upload(&b_masked)?;
+    let mut x = dev.zeros(n)?;
+    let mut z = dev.zeros(n)?;
+    dev.mul(&pre_d, &r, &mut z)?;
+    let mut p = dev.zeros(n)?;
+    dev.copy(&z, &mut p)?;
+    let mut ap = dev.zeros(n)?;
+    let bn = dev.dot(&r, &r)?.sqrt().max(1e-300);
+    let mut rz = dev.dot(&r, &z)?;
+    let mut res = 1.0;
+    let mut it = 0;
+    while it < maxit {
+        res = dev.dot(&r, &r)?.sqrt() / bn;
+        if res <= tol {
+            break;
+        }
+        dev.apply(&a, &p, &mut ap)?;
+        dev.mul_assign(&mask_d, &mut ap)?;
+        let alpha = rz / dev.dot(&p, &ap)?;
+        dev.axpy(alpha, &p, &mut x)?;
+        dev.axpy(-alpha, &ap, &mut r)?;
+        dev.mul(&pre_d, &r, &mut z)?;
+        let rz_new = dev.dot(&r, &z)?;
+        dev.xpby(&z, rz_new / rz, &mut p)?;
+        rz = rz_new;
+        it += 1;
+    }
+    Ok((dev.download(&x)?, IterInfo { iterations: it, residual: res, converged: res <= tol }))
+}
+
+/// Result of [`lobpcg`].
+#[derive(Clone, Debug)]
+pub struct LobpcgResult {
+    pub values: Vec<f64>,
+    /// Unit modal mass.
+    pub vectors: Vec<Vec<f64>>,
+    pub iterations: usize,
+    /// Largest relative residual `||K x - lambda M x|| / (lambda ||M x||)`
+    /// of the wanted pairs.
+    pub residual: f64,
+    pub converged: bool,
+}
+
+/// Locally optimal block preconditioned conjugate gradients on a device:
+/// the lowest `nev` eigenpairs of `K x = lambda M x` on the entries selected
+/// by `mask`, using applications of the two operators only. `dinv` is the
+/// preconditioner (inverse diagonal of `K`); `guess` holds at least `nev`
+/// start vectors (a few more speed up the convergence).
+#[allow(clippy::too_many_arguments)]
+pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f64], dinv: &[f64], guess: &[Vec<f64>], nev: usize, tol: f64, maxit: usize) -> Result<LobpcgResult> {
+    let n = mask.len();
+    let nb = guess.len();
+    if nb < nev || nb == 0 {
+        bail!("lobpcg needs at least nev start vectors");
+    }
+    let (kd, md) = (dev.operator(k)?, dev.operator(m)?);
+    let mask_d = dev.upload(mask)?;
+    let pre_d = dev.upload(&dinv.iter().zip(mask).map(|(d, q)| d * q).collect::<Vec<_>>())?;
+    let mul = |op: &D::Op, x: &D::V| -> Result<D::V> {
+        let mut y = dev.zeros(n)?;
+        dev.apply(op, x, &mut y)?;
+        dev.mul_assign(&mask_d, &mut y)?;
+        Ok(y)
+    };
+    let combine = |basis: &[&D::V], c: &[f64]| -> Result<D::V> {
+        let mut x = dev.zeros(n)?;
+        for (b, cb) in basis.iter().zip(c) {
+            if *cb != 0.0 {
+                dev.axpy(*cb, b, &mut x)?;
+            }
+        }
+        Ok(x)
+    };
+    // Rayleigh-Ritz on a basis: the lowest Ritz pairs and their coefficients,
+    // after an M-orthonormalisation that drops dependent directions
+    let rr = |s: &[&D::V], ks: &[&D::V], ms: &[&D::V], want: usize| -> Result<(Vec<f64>, Vec<Vec<f64>>)> {
+        let q = s.len();
+        let mut gm = vec![0.0; q * q];
+        let mut gk = vec![0.0; q * q];
+        for i in 0..q {
+            for j in i..q {
+                let (a, b) = (dev.dot(s[i], ms[j])?, dev.dot(s[i], ks[j])?);
+                gm[i * q + j] = a;
+                gm[j * q + i] = a;
+                gk[i * q + j] = b;
+                gk[j * q + i] = b;
+            }
+        }
+        let d: Vec<f64> = (0..q).map(|i| if gm[i * q + i] > 0.0 { 1.0 / gm[i * q + i].sqrt() } else { 0.0 }).collect();
+        let gs: Vec<f64> = (0..q * q).map(|p| gm[p] * d[p / q] * d[p % q]).collect();
+        let (w, v) = sym_eig(&gs, q)?;
+        let keep: Vec<usize> = (0..q).filter(|i| w[*i] > 1e-10 * w[q - 1].max(1e-300)).collect();
+        let r = keep.len();
+        if r == 0 {
+            bail!("lobpcg: the search space collapsed");
+        }
+        let mut t = vec![0.0; q * r];
+        for (c, &i) in keep.iter().enumerate() {
+            let f = 1.0 / w[i].sqrt();
+            for a in 0..q {
+                t[a * r + c] = d[a] * v[a][i] * f;
+            }
+        }
+        let mut gt = vec![0.0; q * r];
+        for a in 0..q {
+            for c in 0..r {
+                gt[a * r + c] = (0..q).map(|b| gk[a * q + b] * t[b * r + c]).sum();
+            }
+        }
+        let mut a = vec![0.0; r * r];
+        for c in 0..r {
+            for e in 0..r {
+                a[c * r + e] = (0..q).map(|b| t[b * r + c] * gt[b * r + e]).sum();
+            }
+        }
+        let (lam, y) = sym_eig(&a, r)?;
+        let take = want.min(r);
+        let coef = (0..take).map(|i| (0..q).map(|b| (0..r).map(|c| t[b * r + c] * y[c][i]).sum()).collect()).collect();
+        Ok((lam[..take].to_vec(), coef))
+    };
+    fn refs<T>(v: &[T]) -> Vec<&T> {
+        v.iter().collect()
+    }
+
+    let mut x: Vec<D::V> = vec![];
+    for g in guess {
+        x.push(dev.upload(&g.iter().zip(mask).map(|(a, b)| a * b).collect::<Vec<_>>())?);
+    }
+    let mut kx: Vec<D::V> = x.iter().map(|v| mul(&kd, v)).collect::<Result<_>>()?;
+    let mut mx: Vec<D::V> = x.iter().map(|v| mul(&md, v)).collect::<Result<_>>()?;
+    let (mut lam, coef) = rr(&refs(&x), &refs(&kx), &refs(&mx), nb)?;
+    let all = |set: &[D::V], coef: &[Vec<f64>]| -> Result<Vec<D::V>> { coef.iter().map(|c| combine(&refs(set), c)).collect() };
+    (x, kx, mx) = (all(&x, &coef)?, all(&kx, &coef)?, all(&mx, &coef)?);
+    let (mut p, mut kp, mut mp): (Vec<D::V>, Vec<D::V>, Vec<D::V>) = (vec![], vec![], vec![]);
+    let mut resid: f64;
+    let mut it = 0;
+    loop {
+        let mut w: Vec<D::V> = vec![];
+        resid = 0.0;
+        for i in 0..x.len() {
+            // r = K x - lambda M x
+            let mut r = dev.zeros(n)?;
+            dev.copy(&kx[i], &mut r)?;
+            dev.axpy(-lam[i], &mx[i], &mut r)?;
+            let rel = dev.dot(&r, &r)?.sqrt() / (lam[i].abs().max(1e-300) * dev.dot(&mx[i], &mx[i])?.sqrt().max(1e-300));
+            if i < nev {
+                resid = resid.max(rel);
+            }
+            if rel > tol {
+                dev.mul_assign(&pre_d, &mut r)?;
+                w.push(r);
+            }
+        }
+        if resid <= tol || it >= maxit || w.is_empty() {
+            break;
+        }
+        it += 1;
+        let kw: Vec<D::V> = w.iter().map(|v| mul(&kd, v)).collect::<Result<_>>()?;
+        let mw: Vec<D::V> = w.iter().map(|v| mul(&md, v)).collect::<Result<_>>()?;
+        let (nx, nkx, nmx, np, nkp, nmp, l2);
+        {
+            let mut s = refs(&x);
+            s.extend(refs(&w));
+            s.extend(refs(&p));
+            let mut ks = refs(&kx);
+            ks.extend(refs(&kw));
+            ks.extend(refs(&kp));
+            let mut ms = refs(&mx);
+            ms.extend(refs(&mw));
+            ms.extend(refs(&mp));
+            let (l, coef) = rr(&s, &ks, &ms, x.len())?;
+            let nxb = x.len();
+            let cp: Vec<Vec<f64>> = coef.iter().map(|c| c.iter().enumerate().map(|(i, v)| if i < nxb { 0.0 } else { *v }).collect()).collect();
+            let comb = |set: &[&D::V], cs: &[Vec<f64>]| -> Result<Vec<D::V>> { cs.iter().map(|c| combine(set, c)).collect() };
+            nx = comb(&s, &coef)?;
+            nkx = comb(&ks, &coef)?;
+            nmx = comb(&ms, &coef)?;
+            np = comb(&s, &cp)?;
+            nkp = comb(&ks, &cp)?;
+            nmp = comb(&ms, &cp)?;
+            l2 = l;
+        }
+        (x, kx, mx, p, kp, mp, lam) = (nx, nkx, nmx, np, nkp, nmp, l2);
+        // the products are carried by linear combination; recompute them now
+        // and then so that rounding does not accumulate in them
+        if it % 16 == 0 {
+            kx = x.iter().map(|v| mul(&kd, v)).collect::<Result<_>>()?;
+            mx = x.iter().map(|v| mul(&md, v)).collect::<Result<_>>()?;
+            kp = p.iter().map(|v| mul(&kd, v)).collect::<Result<_>>()?;
+            mp = p.iter().map(|v| mul(&md, v)).collect::<Result<_>>()?;
+        }
+    }
+    let mut values = vec![];
+    let mut vectors = vec![];
+    for i in 0..nev.min(x.len()) {
+        let (kxi, mxi) = (mul(&kd, &x[i])?, mul(&md, &x[i])?);
+        let mm = dev.dot(&x[i], &mxi)?;
+        values.push(dev.dot(&x[i], &kxi)? / mm);
+        let mut v = dev.download(&x[i])?;
+        let nrm = mm.max(0.0).sqrt();
+        v.iter_mut().for_each(|c| *c /= nrm);
+        vectors.push(v);
+    }
+    Ok(LobpcgResult { values, vectors, iterations: it, residual: resid, converged: resid <= tol })
+}
+
+/// A load pattern with its time history.
+#[derive(Clone, Debug)]
+pub struct Source {
+    /// Spatial pattern (lattice vector).
+    pub pattern: Vec<f64>,
+    /// Amplitude at each time step.
+    pub signal: Vec<f64>,
+}
+
+/// An explicit time-domain run of `M u'' + C u' + K u = f(t)` with lumped
+/// mass and mass-proportional damping.
+#[derive(Clone, Debug)]
+pub struct Explicit {
+    pub k: BlockOp<f64>,
+    /// Inverse lumped mass per lattice entry; 0 where the entry is fixed or
+    /// inactive.
+    pub minv: Vec<f64>,
+    /// Damping rate `c / m` per lattice entry (1/s): absorbing layers,
+    /// boundary impedances.
+    pub damp: Vec<f64>,
+    pub dt: f64,
+    pub steps: usize,
+    pub sources: Vec<Source>,
+    /// Lattice entries recorded at every step.
+    pub probes: Vec<usize>,
+    /// Steps after which the whole field is saved.
+    pub snapshots: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExplicitResult {
+    /// One time series per probe.
+    pub probes: Vec<Vec<f64>>,
+    /// The saved fields.
+    pub snapshots: Vec<Vec<f64>>,
+    /// The field after the last step.
+    pub last: Vec<f64>,
+    /// Wall time of the time loop (s).
+    pub seconds: f64,
+    /// Lattice entries advanced per second.
+    pub rate: f64,
+}
+
+/// Run an explicit simulation on a device from rest (central differences).
+pub fn explicit<D: Device>(dev: &D, run: &Explicit) -> Result<ExplicitResult> {
+    let n = run.minv.len();
+    let dt = run.dt;
+    let a: Vec<f64> = run.damp.iter().map(|d| 0.5 * d * dt).collect();
+    let ca = dev.upload(&(0..n).map(|i| dt * dt * run.minv[i] / (1.0 + a[i])).collect::<Vec<_>>())?;
+    let cb = dev.upload(&(0..n).map(|i| if run.minv[i] != 0.0 { (1.0 - a[i]) / (1.0 + a[i]) } else { 0.0 }).collect::<Vec<_>>())?;
+    let cc = dev.upload(&(0..n).map(|i| if run.minv[i] != 0.0 { 2.0 / (1.0 + a[i]) } else { 0.0 }).collect::<Vec<_>>())?;
+    let k = dev.operator(&run.k)?;
+    let patterns: Vec<D::V> = run.sources.iter().map(|s| dev.upload(&s.pattern)).collect::<Result<_>>()?;
+    let mut u = dev.zeros(n)?;
+    let mut uold = dev.zeros(n)?;
+    let mut r = dev.zeros(n)?;
+    let np = run.probes.len();
+    let idx = dev.upload_indices(&run.probes)?;
+    let mut rec = dev.zeros((np * run.steps).max(1))?;
+    let mut snapshots = vec![];
+    dev.sync()?;
+    let t0 = std::time::Instant::now();
+    for step in 0..run.steps {
+        dev.apply(&k, &u, &mut r)?;
+        for (s, p) in run.sources.iter().zip(&patterns) {
+            let amp = s.signal.get(step).copied().unwrap_or(0.0);
+            if amp != 0.0 {
+                dev.axpy(-amp, p, &mut r)?;
+            }
+        }
+        dev.leapfrog(&u, &mut uold, &r, &ca, &cb, &cc)?;
+        std::mem::swap(&mut u, &mut uold);
+        if np > 0 {
+            dev.gather(&u, &idx, np, &mut rec, step * np)?;
+        }
+        if run.snapshots.contains(&(step + 1)) {
+            snapshots.push(dev.download(&u)?);
+        }
+    }
+    dev.sync()?;
+    let seconds = t0.elapsed().as_secs_f64();
+    let flat = dev.download(&rec)?;
+    let probes = (0..np).map(|p| (0..run.steps).map(|s| flat[s * np + p]).collect()).collect();
+    Ok(ExplicitResult { probes, snapshots, last: dev.download(&u)?, seconds, rate: (n * run.steps) as f64 / seconds.max(1e-12) })
+}
+
+/// Time signals for the sources of an explicit run.
+pub mod signal {
+    use std::f64::consts::PI;
+
+    /// A tone burst of `cycles` periods of frequency `freq` under a Hann
+    /// window, sampled at `dt`.
+    pub fn tone_burst(freq: f64, cycles: f64, dt: f64, steps: usize) -> Vec<f64> {
+        let len = cycles / freq;
+        (0..steps)
+            .map(|i| {
+                let t = i as f64 * dt;
+                if t > len { 0.0 } else { 0.5 * (1.0 - (2.0 * PI * t / len).cos()) * (2.0 * PI * freq * t).sin() }
+            })
+            .collect()
+    }
+
+    /// A Gaussian pulse centred at `t0` with standard deviation `sigma`.
+    pub fn gaussian(t0: f64, sigma: f64, dt: f64, steps: usize) -> Vec<f64> {
+        (0..steps).map(|i| (-0.5 * ((i as f64 * dt - t0) / sigma).powi(2)).exp()).collect()
+    }
+
+    /// A Ricker wavelet (second derivative of a Gaussian) of peak frequency
+    /// `freq`, delayed by `1.5 / freq`.
+    pub fn ricker(freq: f64, dt: f64, steps: usize) -> Vec<f64> {
+        (0..steps)
+            .map(|i| {
+                let a = (PI * freq * (i as f64 * dt - 1.5 / freq)).powi(2);
+                (1.0 - 2.0 * a) * (-a).exp()
+            })
+            .collect()
+    }
+
+    /// A sine switched on smoothly over `ramp` periods.
+    pub fn sine(freq: f64, ramp: f64, dt: f64, steps: usize) -> Vec<f64> {
+        (0..steps)
+            .map(|i| {
+                let t = i as f64 * dt;
+                let env = if ramp > 0.0 && t * freq < ramp { 0.5 * (1.0 - (PI * t * freq / ramp).cos()) } else { 1.0 };
+                env * (2.0 * PI * freq * t).sin()
+            })
+            .collect()
+    }
+
+    /// A step at time zero.
+    pub fn step(steps: usize) -> Vec<f64> {
+        vec![1.0; steps]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blockop::{SizeClasses, build_table, real_sizes};
+    use crate::element::{mass_brick, scalar_brick};
+    use crate::grid::Grid;
+
+    /// A string of scalar elements: the 1-D wave equation.
+    fn rod(n: usize) -> (Grid, BlockOp<f64>, BlockOp<f64>) {
+        let grid = Grid::uniform([0.0; 3], [n as f64, 1.0, 1.0], [n, 1, 1]).unwrap();
+        let classes = SizeClasses::new(&real_sizes(&grid));
+        let (eidx, kt) = build_table(&grid, &classes, |_| Some(0), |h, _| scalar_brick::<f64>(h, &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]));
+        let (_, mt) = build_table(&grid, &classes, |_| Some(0), |h, _| mass_brick::<f64>(h));
+        let k = BlockOp { nn: grid.nn(), dr: 1, dc: 1, kron: false, eidx: eidx.clone(), escale: vec![], table: kt };
+        let m = BlockOp { nn: grid.nn(), dr: 1, dc: 1, kron: false, eidx, escale: vec![], table: mt };
+        (grid, k, m)
+    }
+
+    #[test]
+    fn device_pcg_solves_a_poisson_problem() {
+        let (grid, k, _) = rod(60);
+        let n = grid.n_nodes();
+        // fixed at x = 0, unit flux at the far end: the solution is linear
+        let mask: Vec<f64> = (0..n).map(|i| if grid.node_pos(i)[0] == 0.0 { 0.0 } else { 1.0 }).collect();
+        let mut b = vec![0.0; n];
+        for i in 0..n {
+            if grid.node_pos(i)[0] == 60.0 {
+                b[i] = 0.25;
+            }
+        }
+        let dinv: Vec<f64> = k.diagonal().iter().map(|d| 1.0 / d).collect();
+        let (x, info) = pcg(&Cpu, &k, &b, &mask, &dinv, 1e-12, 2000).unwrap();
+        assert!(info.converged);
+        for i in 0..n {
+            assert!((x[i] - grid.node_pos(i)[0]).abs() < 1e-8, "{} at {}", x[i], grid.node_pos(i)[0]);
+        }
+    }
+
+    #[test]
+    fn device_lobpcg_finds_the_modes_of_a_rod() {
+        // fixed-free rod of n elements, consistent mass:
+        // lambda_j = (6 / h^2) (1 - cos t) / (2 + cos t), t = (2 j - 1) pi / (2 n)
+        let nel = 40;
+        let (grid, k, m) = rod(nel);
+        let n = grid.n_nodes();
+        let mask: Vec<f64> = (0..n).map(|i| if grid.node_pos(i)[0] == 0.0 { 0.0 } else { 1.0 }).collect();
+        let dinv: Vec<f64> = k.diagonal().iter().map(|d| 1.0 / d).collect();
+        let guess: Vec<Vec<f64>> = (0..5).map(|j| (0..n).map(|i| ((grid.node_pos(i)[0] * (j as f64 + 0.5) * 0.11).sin()) + 0.01 * ((i * (j + 3)) % 7) as f64).collect()).collect();
+        let r = lobpcg(&Cpu, &k, &m, &mask, &dinv, &guess, 3, 1e-8, 3000).unwrap();
+        assert!(r.converged, "residual {} after {}", r.residual, r.iterations);
+        for j in 0..3 {
+            let t = (2.0 * j as f64 + 1.0) * std::f64::consts::PI / (2.0 * nel as f64);
+            let exact = 6.0 * (1.0 - t.cos()) / (2.0 + t.cos());
+            assert!((r.values[j] - exact).abs() < 1e-8 * exact, "{} vs {exact}", r.values[j]);
+        }
+    }
+
+    #[test]
+    fn explicit_wave_travels_at_the_wave_speed() {
+        // unit wave speed: a pulse injected at x = 0 arrives at x = 150 after t = 150
+        let (grid, k, m) = rod(300);
+        let n = grid.n_nodes();
+        let lumped = m.apply_vec(&vec![1.0; n]);
+        let minv: Vec<f64> = lumped.iter().map(|v| 1.0 / v).collect();
+        let dt = 0.5;
+        let steps = 500;
+        let mut pattern = vec![0.0; n];
+        for i in 0..n {
+            if grid.node_pos(i)[0] == 0.0 {
+                pattern[i] = 0.25;
+            }
+        }
+        let probes: Vec<usize> = (0..n).filter(|i| grid.node_pos(*i)[0] == 150.0).take(1).collect();
+        let run = Explicit { k, minv, damp: vec![0.0; n], dt, steps, sources: vec![Source { pattern, signal: signal::gaussian(40.0, 8.0, dt, steps) }], probes, snapshots: vec![steps] };
+        let r = explicit(&Cpu, &run).unwrap();
+        // the force pulse launches a velocity pulse: its peak passes the probe at t = 40 + 150
+        let v: Vec<f64> = r.probes[0].windows(2).map(|w| (w[1] - w[0]) / dt).collect();
+        let peak = (0..v.len()).max_by(|a, b| v[*a].partial_cmp(&v[*b]).unwrap()).unwrap();
+        assert!(((peak as f64 + 1.0) * dt - 190.0).abs() < 3.0, "peak at t = {}", (peak as f64 + 1.0) * dt);
+        // velocity amplitude: force / (2 x impedance)... half of the pulse goes nowhere at a free end: v = F / z = 1
+        assert!((v[peak] - 1.0).abs() < 0.02, "peak velocity {}", v[peak]);
+        assert_eq!(r.snapshots.len(), 1);
+    }
+}
