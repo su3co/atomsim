@@ -123,8 +123,8 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let sigma = 30e6;
             let spec = beam.replace("\"expansion\": [2.6e-6, 2.6e-6, 2.6e-6]", &format!("\"expansion\": [2.6e-6, 2.6e-6, 2.6e-6], \"residual_stress\": [{sigma},0,0,0,0,0]"));
             let both = format!(r#"[{{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}}}, {{"region": {tip}}}]"#);
-            let a = run_json(&format!(r#"{{"model": {spec}, "study": {{"type": "modal", "n_modes": 1, "fixed": {both}}}}}"#), dev, is_gpu)?;
-            let b = run_json(&format!(r#"{{"model": {spec}, "study": {{"type": "modal", "n_modes": 1, "fixed": {both}, "prestress": [{{"type": "residual_stress"}}]}}}}"#), dev, is_gpu)?;
+            let a = run_json(&format!(r#"{{"model": {spec}, "study": {{"type": "modal", "method": "direct", "n_modes": 1, "fixed": {both}}}}}"#), dev, is_gpu)?;
+            let b = run_json(&format!(r#"{{"model": {spec}, "study": {{"type": "modal", "method": "direct", "n_modes": 1, "fixed": {both}, "prestress": [{{"type": "residual_stress"}}]}}}}"#), dev, is_gpu)?;
             let f0 = eb(4.730041);
             // f = f0 sqrt(1 + 0.2949 sigma A L^2 / (12 E I)) (clamped-clamped, first mode)
             let f1 = f0 * (1.0 + 0.2949 * sigma * w * t * l * l / (12.0 * e * inertia)).sqrt();
@@ -219,7 +219,7 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                                     "materials": {{"si0": {{"density": 2330, "thermal_conductivity": {kap}, "heat_capacity": {cp}, "expansion": [{alpha},{alpha},{alpha}],
                                                            "stiffness": [[1.6e11,0,0,0,0,0],[0,1.6e11,0,0,0,0],[0,0,1.6e11,0,0,0],[0,0,0,8e10,0,0],[0,0,0,0,8e10,0],[0,0,0,0,0,8e10]]}}}},
                                     "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lb},{tb},{tb}], "material": "si0"}}]}},
-                        "study": {{"type": "modal", "n_modes": 1, "thermoelastic": true, "temperature": {t0},
+                        "study": {{"type": "modal", "method": "direct", "n_modes": 1, "thermoelastic": true, "temperature": {t0},
                                    "fixed": [{{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}}}, {{"dofs": "y"}}]}}}}"#,
                     h = tb / 12.0
                 ),
@@ -240,7 +240,7 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                                        "soft0": {{"density": 1000, "stiffness": [[1e4,0,0,0,0,0],[0,1e4,0,0,0,0],[0,0,1e4,0,0,0],[0,0,0,5e3,0,0],[0,0,0,0,5e3,0],[0,0,0,0,0,5e3]]}}}},
                         "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lp},{wp},{tp}], "material": "plate0"}},
                                    {{"type": "box", "min": [0,0,{tp}], "max": [{lp},{wp},{top}], "material": "soft0"}}]}},
-                        "study": {{"type": "modal", "n_modes": 1, "fixed": [{{"dofs": "xy"}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}],
+                        "study": {{"type": "modal", "method": "direct", "n_modes": 1, "fixed": [{{"dofs": "xy"}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}],
                                    "film": {{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "face": "z-", "gap": {gap}, "mean_free_path": 0}}}}}}"#,
                     top = tp + ls,
                     hx = lp / 48.0,
