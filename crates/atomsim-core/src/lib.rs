@@ -11,7 +11,9 @@
 //! * [`sparse`], [`linsolve`], [`eigen`]: sparse matrices, direct and
 //!   iterative solvers, eigen-solvers.
 
+pub mod acoustic;
 pub mod blockop;
+pub mod damping;
 pub mod eigen;
 pub mod element;
 pub mod emech;
@@ -22,8 +24,10 @@ pub mod linsolve;
 pub mod material;
 pub mod mech;
 pub mod model;
+pub mod piezo;
 pub mod scalar;
 pub mod sparse;
+pub mod thermal;
 
 pub use grid::{Aabb, Grid};
 pub use material::Material;

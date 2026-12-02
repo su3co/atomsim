@@ -99,7 +99,7 @@ pub struct Mech<'m> {
     /// Prescribed displacements (lattice vector; zero elsewhere).
     pub prescribed: Vec<f64>,
     pub incompatible: bool,
-    classes: SizeClasses<f64>,
+    pub(crate) classes: SizeClasses<f64>,
 }
 
 #[derive(Clone, Debug)]

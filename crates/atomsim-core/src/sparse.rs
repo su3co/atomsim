@@ -191,6 +191,32 @@ impl<T: Scalar> Csr<T> {
         }
     }
 
+    /// Merge rows and columns: entry `(i, j)` moves to `(map[i], map[j])`
+    /// and entries that land together are summed (several nodes tied to one
+    /// unknown, as on a floating electrode).
+    pub fn merged(&self, map: &[usize], n: usize) -> Csr<T> {
+        assert_eq!(self.nrows, self.ncols);
+        let (mut r, mut c) = (Vec::with_capacity(self.nnz()), Vec::with_capacity(self.nnz()));
+        for i in 0..self.nrows {
+            for p in self.indptr[i]..self.indptr[i + 1] {
+                r.push(map[i]);
+                c.push(map[self.indices[p] as usize]);
+            }
+        }
+        Csr::from_triplets(n, n, &r, &c, &self.values)
+    }
+
+    /// Add `d` to the diagonal (every diagonal entry must be stored).
+    pub fn add_diagonal(&mut self, d: &[T]) {
+        for r in 0..self.nrows {
+            if d[r] == T::zero() {
+                continue;
+            }
+            let p = (self.indptr[r]..self.indptr[r + 1]).find(|p| self.indices[*p] as usize == r).expect("diagonal entry missing");
+            self.values[p] += d[r];
+        }
+    }
+
     pub fn to_complex(&self) -> Csr<Complex64> {
         Csr { nrows: self.nrows, ncols: self.ncols, indptr: self.indptr.clone(), indices: self.indices.clone(), values: self.values.iter().map(|v| v.to_c()).collect() }
     }
