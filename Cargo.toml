@@ -2,12 +2,14 @@
 resolver = "2"
 members = [
     "crates/atomsim-core",
+    "crates/atomsim-cuda",
+    "crates/atomsim-cli",
 ]
 # The GPU kernel crate under kernels/ (cuda-oxide) is a separate standalone
 # project: it is compiled to PTX by scripts/build_kernels.sh, never as part of
 # the host workspace.
 exclude = ["kernels"]
-default-members = ["crates/atomsim-core"]
+default-members = ["crates/atomsim-core", "crates/atomsim-cli"]
 
 [workspace.package]
 version = "0.1.0"

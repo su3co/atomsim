@@ -1,0 +1,23 @@
+[package]
+name = "atomsim-cli"
+description = "atomsim command-line interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "atomsim"
+path = "src/main.rs"
+
+[features]
+default = []
+# NVIDIA GPUs through CUDA (--device cuda:N)
+cuda = ["dep:atomsim-cuda"]
+
+[dependencies]
+atomsim-core = { path = "../atomsim-core" }
+atomsim-cuda = { path = "../atomsim-cuda", optional = true }
+anyhow.workspace = true
+serde_json.workspace = true

@@ -21,14 +21,17 @@ pub mod emech;
 pub mod estat;
 pub mod geometry;
 pub mod grid;
+pub mod io;
 pub mod linsolve;
 pub mod material;
 pub mod mech;
 pub mod model;
 pub mod piezo;
+pub mod run;
 pub mod scalar;
 pub mod sparse;
 pub mod thermal;
+pub mod validation;
 
 pub use grid::{Aabb, Grid};
 pub use material::Material;

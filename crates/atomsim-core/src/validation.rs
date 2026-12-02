@@ -1,0 +1,275 @@
+//! Validation cases: small problems with closed-form answers, run through
+//! the same study interface as user models (`atomsim validate`). The cases
+//! that iterate or step in time run on the given device, so the command also
+//! checks a GPU against theory. `docs/validation.md` lists them with their
+//! sources.
+
+use crate::damping::{lifshitz_roukes_q, rigid_plate_film};
+use crate::device::Device;
+use crate::material::{EPS0, library};
+use crate::run::{Output, run_json};
+use anyhow::Result;
+
+#[derive(Clone, Debug)]
+pub struct Check {
+    pub name: &'static str,
+    pub value: f64,
+    pub reference: f64,
+    /// Accepted relative deviation.
+    pub tolerance: f64,
+    pub unit: &'static str,
+    /// Wall time of the case (s).
+    pub seconds: f64,
+}
+
+impl Check {
+    pub fn error(&self) -> f64 {
+        (self.value - self.reference).abs() / self.reference.abs()
+    }
+    pub fn passed(&self) -> bool {
+        self.error() <= self.tolerance
+    }
+}
+
+fn f(out: &Output, key: &str) -> f64 {
+    out.meta[key].as_f64().unwrap_or(f64::NAN)
+}
+fn fi(out: &Output, key: &str, i: usize) -> f64 {
+    out.meta[key][i].as_f64().unwrap_or(f64::NAN)
+}
+
+const PI: f64 = std::f64::consts::PI;
+
+/// Names of the cases.
+pub fn names() -> Vec<&'static str> {
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film"]
+}
+
+/// Run one case (see [`names`]).
+pub fn run_case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
+    let t0 = std::time::Instant::now();
+    let mut checks = case(name, dev, is_gpu)?;
+    let dt = t0.elapsed().as_secs_f64();
+    for c in checks.iter_mut() {
+        c.seconds = dt;
+    }
+    Ok(checks)
+}
+
+fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
+    let chk = |name: &'static str, value: f64, reference: f64, tolerance: f64, unit: &'static str| Check { name, value, reference, tolerance, unit, seconds: 0.0 };
+    // a polysilicon cantilever 200 x 10 x 2 um, Poisson ratio 0
+    let (l, w, t, e, rho): (f64, f64, f64, f64, f64) = (200e-6, 10e-6, 2e-6, 160e9, 2320.0);
+    let beam = format!(
+        r#"{{"grid": {{"min": [0,0,0], "max": [{l}, {w}, {t}], "cell": [2.5e-6, 5e-6, 1e-6]}},
+            "materials": {{"poly0": {{"density": {rho}, "stiffness": [[{e},0,0,0,0,0],[0,{e},0,0,0,0],[0,0,{e},0,0,0],[0,0,0,{g},0,0],[0,0,0,0,{g},0],[0,0,0,0,0,{g}]],
+                                      "thermal_conductivity": 34.0, "heat_capacity": 678.0, "expansion": [2.6e-6, 2.6e-6, 2.6e-6]}}}},
+            "bodies": [{{"type": "box", "min": [0,0,0], "max": [{l}, {w}, {t}], "material": "poly0"}}]}}"#,
+        g = e / 2.0
+    );
+    let clamp = r#"[{"region": {"min": [0,-1,-1], "max": [0,1,1]}}]"#;
+    let tip = format!(r#"{{"min": [{l},-1,-1], "max": [{l},1,1]}}"#);
+    let inertia = w * t.powi(3) / 12.0;
+    let eb = |bl: f64| bl * bl / (2.0 * PI * l * l) * (e * inertia / (rho * w * t)).sqrt();
+    Ok(match name {
+        "cantilever-static" => {
+            let force = 1e-7;
+            let out = run_json(&format!(r#"{{"model": {beam}, "study": {{"type": "static", "method": "direct", "fixed": {clamp}, "loads": [{{"type": "force", "region": {tip}, "force": [0,0,{force}]}}]}}}}"#), dev, is_gpu)?;
+            let exact = force * l.powi(3) / (3.0 * e * inertia) + force * l / (5.0 / 6.0 * (e / 2.0) * w * t);
+            vec![chk("cantilever tip deflection (Timoshenko)", f(&out, "max_displacement"), exact, 0.01, "m")]
+        }
+        "cantilever-modes" => {
+            let out = run_json(&format!(r#"{{"model": {beam}, "study": {{"type": "modal", "method": "direct", "n_modes": 4, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+            let fr: Vec<f64> = serde_json::from_value(out.meta["frequencies"].clone())?;
+            let near = |x: f64| fr.iter().copied().min_by(|a, b| (a - x).abs().partial_cmp(&(b - x).abs()).unwrap()).unwrap();
+            vec![chk("cantilever mode 1 (Euler-Bernoulli)", fr[0], eb(1.875104), 0.01, "Hz"), chk("cantilever mode 2", near(eb(4.694091)), eb(4.694091), 0.015, "Hz"), chk("cantilever mode 3", near(eb(7.854757)), eb(7.854757), 0.03, "Hz")]
+        }
+        "cantilever-cg" => {
+            // a stubbier beam so that the matrix-free iteration is short
+            let stub = beam.replace(&format!("{l}"), "5e-05");
+            let load = r#"[{"type": "force", "region": {"min": [5e-05,-1,-1], "max": [5e-05,1,1]}, "force": [0,0,1e-7]}]"#;
+            let a = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "static", "method": "direct", "fixed": {clamp}, "loads": {load}}}}}"#), dev, is_gpu)?;
+            let b = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "static", "method": "iterative", "tol": 1e-10, "fixed": {clamp}, "loads": {load}}}}}"#), dev, is_gpu)?;
+            vec![chk("conjugate gradients on the device against the direct solver", f(&b, "max_displacement"), f(&a, "max_displacement"), 1e-6, "m")]
+        }
+        "cantilever-block-modes" => {
+            let stub = beam.replace(&format!("{l}"), "5e-05");
+            let a = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "modal", "method": "direct", "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+            let b = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "modal", "method": "iterative", "tol": 1e-7, "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+            vec![chk("block eigen-solver on the device, mode 1", fi(&b, "frequencies", 0), fi(&a, "frequencies", 0), 1e-5, "Hz"), chk("block eigen-solver on the device, mode 3", fi(&b, "frequencies", 2), fi(&a, "frequencies", 2), 1e-5, "Hz")]
+        }
+        "ring-down" => {
+            // explicit time stepping: a step load makes the beam ring at its first mode
+            let stub = beam.replace(&format!("{l}"), "2e-05").replace("\"cell\": [2.5e-6, 5e-6, 1e-6]", "\"cell\": [2e-6, 5e-6, 1e-6]");
+            let fixed = clamp;
+            let modes = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "modal", "method": "direct", "n_modes": 1, "fixed": {fixed}}}}}"#), dev, is_gpu)?;
+            let f1 = fi(&modes, "frequencies", 0);
+            let out = run_json(
+                &format!(r#"{{"model": {stub}, "study": {{"type": "transient", "fixed": {fixed}, "duration": {dur}, "signal": {{"type": "step"}},
+                     "loads": [{{"type": "force", "region": {{"min": [2e-05,-1,-1], "max": [2e-05,1,1]}}, "force": [0,0,1e-7]}}],
+                     "probes": [{{"name": "tip", "region": {{"min": [2e-05,-1,-1], "max": [2e-05,1,1]}}}}]}}}}"#, dur = 4.0 / f1),
+                dev,
+                is_gpu,
+            )?;
+            let s: Vec<f64> = out.arrays["probe_tip"].data.iter().skip(2).step_by(3).copied().collect();
+            let dt = f(&out, "dt");
+            let mean = s.iter().sum::<f64>() / s.len() as f64;
+            let cross: Vec<f64> = (1..s.len()).filter(|i| s[i - 1] < mean && s[*i] >= mean).map(|i| i as f64 * dt).collect();
+            let period = (cross[cross.len() - 1] - cross[0]) / (cross.len() - 1) as f64;
+            vec![chk("explicit ring-down frequency against the eigenfrequency", 1.0 / period, f1, 0.02, "Hz")]
+        }
+        "prestress" => {
+            // doubly clamped beam under residual tension: Rayleigh estimate with the clamped mode shape
+            let sigma = 30e6;
+            let spec = beam.replace("\"expansion\": [2.6e-6, 2.6e-6, 2.6e-6]", &format!("\"expansion\": [2.6e-6, 2.6e-6, 2.6e-6], \"residual_stress\": [{sigma},0,0,0,0,0]"));
+            let both = format!(r#"[{{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}}}, {{"region": {tip}}}]"#);
+            let a = run_json(&format!(r#"{{"model": {spec}, "study": {{"type": "modal", "n_modes": 1, "fixed": {both}}}}}"#), dev, is_gpu)?;
+            let b = run_json(&format!(r#"{{"model": {spec}, "study": {{"type": "modal", "n_modes": 1, "fixed": {both}, "prestress": [{{"type": "residual_stress"}}]}}}}"#), dev, is_gpu)?;
+            let f0 = eb(4.730041);
+            // f = f0 sqrt(1 + 0.2949 sigma A L^2 / (12 E I)) (clamped-clamped, first mode)
+            let f1 = f0 * (1.0 + 0.2949 * sigma * w * t * l * l / (12.0 * e * inertia)).sqrt();
+            vec![chk("clamped-clamped beam, first mode", fi(&a, "frequencies", 0), f0, 0.01, "Hz"), chk("the same beam under 30 MPa of tension", fi(&b, "frequencies", 0), f1, 0.015, "Hz")]
+        }
+        "pull-in" => {
+            // a plate on a spring (an elastic layer with Poisson ratio 0) over a fixed electrode
+            let (a, tp, gap, ls, es): (f64, f64, f64, f64, f64) = (10e-6, 1e-6, 2e-6, 2e-6, 1e6);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{a},{a},{top}], "cell": [5e-6, 5e-6, 0.25e-6]}},
+                        "materials": {{"metal0": {{"density": 2700, "conductor": true, "stiffness": [[1e12,0,0,0,0,0],[0,1e12,0,0,0,0],[0,0,1e12,0,0,0],[0,0,0,5e11,0,0],[0,0,0,0,5e11,0],[0,0,0,0,0,5e11]]}},
+                                       "soft0": {{"density": 1000, "stiffness": [[{es},0,0,0,0,0],[0,{es},0,0,0,0],[0,0,{es},0,0,0],[0,0,0,{gs},0,0],[0,0,0,0,{gs},0],[0,0,0,0,0,{gs}]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{a},{a},{tp}], "material": "metal0"}},
+                                   {{"type": "box", "min": [0,0,{z1}], "max": [{a},{a},{z2}], "material": "metal0"}},
+                                   {{"type": "box", "min": [0,0,{z2}], "max": [{a},{a},{top}], "material": "soft0"}}]}},
+                        "study": {{"type": "pull_in", "travel": {travel}, "steps": 24,
+                                   "fixed": [{{"region": {{"min": [-1,-1,0], "max": [1,1,{tp}]}}}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}],
+                                   "terminals": [{{"name": "bottom", "region": {{"min": [-1,-1,0], "max": [1,1,{tp}]}}, "voltage": 0}},
+                                                 {{"name": "top", "region": {{"min": [-1,-1,{z1}], "max": [1,1,{z2}]}}, "voltage": 1}}],
+                                   "domain": {{"min": [-1,-1,{tp}], "max": [1,1,{z1}]}}}}}}"#,
+                    top = 2.0 * tp + gap + ls,
+                    z1 = tp + gap,
+                    z2 = 2.0 * tp + gap,
+                    gs = es / 2.0,
+                    travel = 0.6 * gap
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let k = es * a * a / ls;
+            vec![chk("pull-in voltage of a plate on a spring", f(&out, "voltage_factor"), (8.0 * k * gap.powi(3) / (27.0 * EPS0 * a * a)).sqrt(), 0.005, "V"), chk("travel at pull-in (one third of the gap)", f(&out, "displacement"), gap / 3.0, 0.05, "m")]
+        }
+        "piezo-thickness" => {
+            let m = library("pzt5h").unwrap();
+            let (c33, e33, eps33, rho) = (m.stiffness.unwrap()[2][2], m.piezo.unwrap()[2][2], m.permittivity[2][2] * EPS0, m.density);
+            let tt = 2e-6;
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [0.25e-6, 0.25e-6, {tt}], "cell": [0.25e-6, 0.25e-6, {h}]}},
+                                    "bodies": [{{"type": "box", "min": [0,0,0], "max": [0.25e-6, 0.25e-6, {tt}], "material": "pzt5h"}}]}},
+                        "study": {{"type": "piezo", "analysis": "modal", "n_modes": 3, "port": 1, "fixed": [{{"dofs": "xy"}}],
+                                   "terminals": [{{"name": "bottom", "region": {{"min": [-1,-1,0], "max": [1,1,0]}}}}, {{"name": "top", "region": {{"min": [-1,-1,{tt}], "max": [1,1,{tt}]}}}}]}}}}"#,
+                    h = tt / 48.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let c33d = c33 + e33 * e33 / eps33;
+            let fa = (c33d / rho).sqrt() / (2.0 * tt);
+            let kt2 = e33 * e33 / (c33d * eps33);
+            let mut x = 1.0f64;
+            for _ in 0..100 {
+                let g = x.tan() / x - 1.0 / kt2;
+                let dg = 1.0 / (x * x.cos().powi(2)) - x.tan() / (x * x);
+                x = (x - g / dg).clamp(0.1, 1.5707);
+            }
+            vec![chk("thickness-mode resonance of PZT-5H", fi(&out, "resonances", 1), 2.0 * fa * x / PI, 0.003, "Hz"), chk("thickness-mode anti-resonance", fi(&out, "antiresonances", 1), fa, 0.003, "Hz")]
+        }
+        "joule-bar" => {
+            let (lb, wb, sig, kap, v) = (100e-6, 4e-6, 5e4, 30.0, 2.0);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lb},{wb},{wb}], "cell": [2.5e-6, {wb}, {wb}]}},
+                                    "materials": {{"res": {{"density": 2320, "conductivity": {sig}, "thermal_conductivity": {kap}, "heat_capacity": 700,
+                                                           "stiffness": [[1.6e11,0,0,0,0,0],[0,1.6e11,0,0,0,0],[0,0,1.6e11,0,0,0],[0,0,0,8e10,0,0],[0,0,0,0,8e10,0],[0,0,0,0,0,8e10]]}}}},
+                                    "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lb},{wb},{wb}], "material": "res"}}]}},
+                        "study": {{"type": "joule",
+                                   "terminals": [{{"name": "a", "region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "voltage": {v}}}, {{"name": "b", "region": {{"min": [{lb},-1,-1], "max": [{lb},1,1]}}, "voltage": 0}}],
+                                   "bcs": [{{"type": "temperature", "region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "value": 0}}, {{"type": "temperature", "region": {{"min": [{lb},-1,-1], "max": [{lb},1,1]}}, "value": 0}}]}}}}"#
+                ),
+                dev,
+                is_gpu,
+            )?;
+            vec![chk("resistance of a bar", f(&out, "resistance"), lb / (sig * wb * wb), 1e-8, "ohm"), chk("peak temperature of a Joule-heated bar", f(&out, "max_temperature"), sig * (v / lb) * (v / lb) * lb * lb / (8.0 * kap), 1e-3, "K")]
+        }
+        "tube-modes" => {
+            let lt = 1e-3;
+            let out = run_json(
+                &format!(r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [2e-6,2e-6,{lt}], "cell": [2e-6, 2e-6, 12.5e-6]}}, "bodies": [{{"type": "box", "min": [0,0,0], "max": [2e-6,2e-6,{lt}], "material": "air"}}]}},
+                             "study": {{"type": "acoustic", "analysis": "modal", "n_modes": 3}}}}"#),
+                dev,
+                is_gpu,
+            )?;
+            vec![chk("first resonance of a closed tube", fi(&out, "frequencies", 1), 343.2 / (2.0 * lt), 0.002, "Hz"), chk("second resonance of a closed tube", fi(&out, "frequencies", 2), 343.2 / lt, 0.005, "Hz")]
+        }
+        "thermoelastic" => {
+            let (lb, tb, kap, cp, alpha, t0) = (100e-6, 4e-6, 90.0, 700.0, 2.6e-6, 300.0);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lb},{tb},{tb}], "cell": [2e-6, {tb}, {h}]}},
+                                    "materials": {{"si0": {{"density": 2330, "thermal_conductivity": {kap}, "heat_capacity": {cp}, "expansion": [{alpha},{alpha},{alpha}],
+                                                           "stiffness": [[1.6e11,0,0,0,0,0],[0,1.6e11,0,0,0,0],[0,0,1.6e11,0,0,0],[0,0,0,8e10,0,0],[0,0,0,0,8e10,0],[0,0,0,0,0,8e10]]}}}},
+                                    "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lb},{tb},{tb}], "material": "si0"}}]}},
+                        "study": {{"type": "modal", "n_modes": 1, "thermoelastic": true, "temperature": {t0},
+                                   "fixed": [{{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}}}, {{"dofs": "y"}}]}}}}"#,
+                    h = tb / 12.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let w1 = 2.0 * PI * fi(&out, "frequencies", 0);
+            vec![chk("thermoelastic Q of a flexural beam (Lifshitz-Roukes)", fi(&out, "q_thermoelastic", 0), lifshitz_roukes_q(160e9, alpha, t0, 2330.0, cp, kap, tb, w1), 0.03, "")]
+        }
+        "squeeze-film" => {
+            // a stiff plate hanging from a soft layer bounces on the gas film
+            // under it: Q = omega m / c with the damping of a rigid plate
+            let (lp, wp, tp, ls, gap) = (200e-6, 100e-6, 2e-6, 2e-6, 2e-6);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lp},{wp},{top}], "cell": [{hx}, {hy}, 1e-6]}},
+                        "materials": {{"plate0": {{"density": 2700, "stiffness": [[1e12,0,0,0,0,0],[0,1e12,0,0,0,0],[0,0,1e12,0,0,0],[0,0,0,5e11,0,0],[0,0,0,0,5e11,0],[0,0,0,0,0,5e11]]}},
+                                       "soft0": {{"density": 1000, "stiffness": [[1e4,0,0,0,0,0],[0,1e4,0,0,0,0],[0,0,1e4,0,0,0],[0,0,0,5e3,0,0],[0,0,0,0,5e3,0],[0,0,0,0,0,5e3]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lp},{wp},{tp}], "material": "plate0"}},
+                                   {{"type": "box", "min": [0,0,{tp}], "max": [{lp},{wp},{top}], "material": "soft0"}}]}},
+                        "study": {{"type": "modal", "n_modes": 1, "fixed": [{{"dofs": "xy"}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}],
+                                   "film": {{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "face": "z-", "gap": {gap}, "mean_free_path": 0}}}}}}"#,
+                    top = tp + ls,
+                    hx = lp / 48.0,
+                    hy = wp / 24.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let w1 = 2.0 * PI * fi(&out, "frequencies", 0);
+            let (c, _) = rigid_plate_film(lp, wp, gap, 1.81e-5, 101_325.0, w1);
+            // displacement of the plate in the mode of unit modal mass
+            let phi = out.arrays["modes"].data[2];
+            vec![chk("squeeze-film Q of a plate on a spring (Reynolds series)", fi(&out, "q_film", 0), w1 / (c * phi * phi), 0.03, "")]
+        }
+        other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::Cpu;
+
+    #[test]
+    fn every_case_passes_on_the_cpu() {
+        for n in names() {
+            for c in run_case(n, &Cpu, false).unwrap_or_else(|e| panic!("{n}: {e:#}")) {
+                assert!(c.passed(), "{n}: {} = {} against {} (error {:.2e}, tolerance {:.0e})", c.name, c.value, c.reference, c.error(), c.tolerance);
+            }
+        }
+    }
+}

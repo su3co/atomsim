@@ -1,0 +1,26 @@
+[package]
+name = "atomsim-kernels"
+version = "0.1.0"
+edition = "2024"
+description = "atomsim's CUDA GPU kernels (lattice operator, vector updates, explicit time step), written in Rust and compiled to PTX with NVIDIA cuda-oxide"
+license = "MIT"
+publish = false
+autobins = false
+
+# Standalone cuda-oxide project: built with `cargo oxide build` by
+# scripts/build_kernels.sh, never as part of the host workspace. The binary
+# target is compiled into one PTX module named after it; the script copies it
+# into crates/atomsim-cuda/ptx/.
+[workspace]
+
+[[bin]]
+name = "atomsim-kernels"
+path = "src/main.rs"
+
+[dependencies]
+cuda-device = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "8046b9e9d696d5ea8e7c068d73061bf8b9b64f64" }
+cuda-host = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "8046b9e9d696d5ea8e7c068d73061bf8b9b64f64" }
+cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "8046b9e9d696d5ea8e7c068d73061bf8b9b64f64" }
+
+[profile.release]
+opt-level = 3

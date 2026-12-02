@@ -1,0 +1,100 @@
+//! CPU against GPU: the same solvers on both devices must agree. These
+//! tests need an NVIDIA GPU; they pass trivially on a machine without one.
+
+use atomsim_core::device::{Cpu, Device, Source, explicit, signal};
+use atomsim_core::mech::{Fixed, Load, Mech, Solver};
+use atomsim_core::model::{Model, ModelSpec, Region};
+use atomsim_cuda::Cuda;
+
+fn gpu() -> Option<Cuda> {
+    match atomsim_cuda::device_count() {
+        Ok(n) if n > 0 => Some(Cuda::new(0).expect("opening GPU 0")),
+        _ => {
+            eprintln!("no CUDA device: skipping");
+            None
+        }
+    }
+}
+
+/// A silicon cantilever with a nitride strip on top and a hole through it:
+/// two materials, partly filled cells, a non-uniform grid.
+fn model(cell: f64) -> Model {
+    let spec: ModelSpec = serde_json::from_str(&format!(
+        r#"{{"grid": {{"min": [0,0,0], "max": [40e-6, 10e-6, 4.5e-6], "cell": {cell}}},
+            "bodies": [
+              {{"type": "box", "min": [0,0,0], "max": [40e-6, 10e-6, 4e-6], "material": "si_110"}},
+              {{"type": "box", "min": [5e-6, 2e-6, 4e-6], "max": [35e-6, 8e-6, 4.5e-6], "material": "si3n4"}},
+              {{"type": "cylinder", "center": [20e-6, 5e-6], "radius": 2.2e-6, "span": [0, 5e-6], "material": "void"}}
+            ]}}"#
+    ))
+    .unwrap();
+    Model::build(&spec).unwrap()
+}
+
+fn clamp() -> Vec<Fixed> {
+    vec![Fixed::clamp(Region::boxed([0.0, -1.0, -1.0], [0.0, 1.0, 1.0]))]
+}
+
+#[test]
+fn operator_matches_the_cpu() {
+    let Some(dev) = gpu() else { return };
+    let model = model(1e-6);
+    let mech = Mech::new(&model, &clamp(), true).unwrap();
+    let n = mech.n_lattice();
+    let x: Vec<f64> = (0..n).map(|d| (((d * 2654435761) % 1000) as f64 / 500.0 - 1.0) * 1e-9).collect();
+    for op in [&mech.k, &mech.m] {
+        let y_cpu = op.apply_vec(&x);
+        let a = dev.operator(op).unwrap();
+        let xd = dev.upload(&x).unwrap();
+        let mut yd = dev.zeros(n).unwrap();
+        dev.apply(&a, &xd, &mut yd).unwrap();
+        let y = dev.download(&yd).unwrap();
+        let scale = y_cpu.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let err = y.iter().zip(&y_cpu).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(err < 1e-12 * scale, "operator differs by {err} (scale {scale})");
+        let d_cpu = Cpu.dot(&x, &y_cpu).unwrap();
+        let d_gpu = dev.dot(&xd, &yd).unwrap();
+        assert!((d_cpu - d_gpu).abs() < 1e-11 * d_cpu.abs());
+    }
+}
+
+#[test]
+fn static_and_modal_match_the_direct_solvers() {
+    let Some(dev) = gpu() else { return };
+    let model = model(1e-6);
+    let mech = Mech::new(&model, &clamp(), true).unwrap();
+    let f = mech.load_vector(&[Load::Force { region: Region::boxed([40e-6, -1.0, -1.0], [40e-6, 1.0, 1.0]), force: [0.0, 2e-7, -1e-6] }], None).unwrap();
+    let direct = mech.solve_static(&f, Solver::Direct).unwrap();
+    let gpu = mech.solve_static_on(&dev, &f, 1e-10, 50_000).unwrap();
+    let scale = direct.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let err = direct.u.iter().zip(&gpu.u).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+    assert!(err < 1e-6 * scale, "static solution differs by {err} of {scale} ({:?})", gpu.info);
+    let modes = mech.modal(4, None, None).unwrap();
+    let block = mech.modal_on(&dev, 4, 1e-6, 5000).unwrap();
+    for i in 0..4 {
+        assert!((modes.freqs[i] - block.freqs[i]).abs() < 1e-5 * modes.freqs[i], "mode {i}: {} vs {}", block.freqs[i], modes.freqs[i]);
+    }
+}
+
+#[test]
+fn explicit_runs_match_the_cpu() {
+    let Some(dev) = gpu() else { return };
+    let model = model(1e-6);
+    let mech = Mech::new(&model, &clamp(), true).unwrap();
+    let f = mech.load_vector(&[Load::Force { region: Region::boxed([40e-6, -1.0, -1.0], [40e-6, 1.0, 1.0]), force: [0.0, 0.0, 1e-6] }], None).unwrap();
+    let mut run = mech.explicit(0.9, None, 400, None);
+    run.sources = vec![Source { pattern: f, signal: signal::tone_burst(20e6, 3.0, run.dt, 400) }];
+    let g = &model.grid;
+    run.probes = vec![3 * g.node(g.nn()[0] - 1, 2, 2) + 2, 3 * g.node(g.nn()[0] / 2, 1, 1)];
+    run.snapshots = vec![200];
+    let cpu = explicit(&Cpu, &run).unwrap();
+    for (name, r) in [("generic", explicit(&dev, &run).unwrap()), ("fused", dev.explicit_fused(&run).unwrap())] {
+        let scale = cpu.probes[0].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        for p in 0..2 {
+            let err = cpu.probes[p].iter().zip(&r.probes[p]).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+            assert!(err < 1e-9 * scale, "{name}: probe {p} differs by {err} of {scale}");
+        }
+        let err = cpu.snapshots[0].iter().zip(&r.snapshots[0]).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(err < 1e-9 * scale, "{name}: snapshot differs by {err}");
+    }
+}

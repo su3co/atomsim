@@ -1,0 +1,17 @@
+[package]
+name = "atomsim-cuda"
+description = "atomsim CUDA backend: cuda-oxide kernels (Rust -> PTX) driven through cuda-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+atomsim-core = { path = "../atomsim-core" }
+cuda-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
