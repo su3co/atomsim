@@ -795,6 +795,29 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
     Ok(out.finish())
 }
 
+/// Whether `device = "auto"` should stay on the CPU for this study: the
+/// sparse direct solvers of a CPU beat matrix-free iterations on a GPU until
+/// the model is large, and only the iterative and time-domain solvers run on
+/// a GPU at all.
+pub fn auto_prefers_cpu(spec: &Spec) -> bool {
+    let nodes = match &spec.model.grid {
+        crate::model::GridSpec::Lines { x, y, z } => x.len() * y.len() * z.len(),
+        crate::model::GridSpec::Auto { .. } => match Model::build(&spec.model) {
+            Ok(m) => m.grid.n_nodes(),
+            Err(_) => return true,
+        },
+    };
+    match &spec.study {
+        Study::Static { method, .. } | Study::Modal { method, .. } => *method == Method::Direct || nodes < 300_000,
+        Study::Transient { steps, duration, .. } => {
+            // node updates of the whole run; a duration counts as a long run
+            let n = if duration.is_some() { 2000 } else { *steps };
+            (nodes as f64) * (n as f64) < 5e8
+        }
+        _ => true,
+    }
+}
+
 /// Run a study given as JSON text.
 pub fn run_json<D: Device>(spec: &str, dev: &D, is_gpu: bool) -> Result<Output> {
     let spec: Spec = serde_json::from_str(spec).map_err(|e| anyhow!("the study specification is not valid: {e}"))?;

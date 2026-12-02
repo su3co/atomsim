@@ -59,7 +59,14 @@ fn run_on(spec: &str, gpu: Option<usize>) -> anyhow::Result<Output> {
 #[pyfunction]
 #[pyo3(signature = (spec, device="auto"))]
 fn run<'py>(py: Python<'py>, spec: &str, device: &str) -> PyResult<(String, Bound<'py, PyDict>)> {
-    let gpu = parse_device(device)?;
+    let mut gpu = parse_device(device)?;
+    if device == "auto" && gpu.is_some() {
+        // small models are faster with the direct solvers of the CPU
+        let parsed: atomsim_core::run::Spec = serde_json::from_str(spec).map_err(|e| PyValueError::new_err(format!("the study specification is not valid: {e}")))?;
+        if atomsim_core::run::auto_prefers_cpu(&parsed) {
+            gpu = None;
+        }
+    }
     let out = py.detach(|| run_on(spec, gpu)).map_err(err)?;
     let arrays = PyDict::new(py);
     for (name, a) in out.arrays {
@@ -99,7 +106,8 @@ fn library_names() -> Vec<&'static str> {
 #[pyfunction]
 #[pyo3(signature = (device="auto", case=None))]
 fn validate(py: Python<'_>, device: &str, case: Option<&str>) -> PyResult<Vec<(String, String, f64, f64, f64, bool)>> {
-    let gpu = parse_device(device)?;
+    // the cases are small: "auto" runs them on the CPU; name a GPU to check it
+    let gpu = if device == "auto" { None } else { parse_device(device)? };
     let case = case.map(|s| s.to_string());
     py.detach(move || -> anyhow::Result<_> {
         let mut rows = vec![];

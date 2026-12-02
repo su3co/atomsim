@@ -11,10 +11,11 @@ def _plt():
     return plt
 
 
-def deformed(result, field=None, component=None, scale=None, mode=None, ax=None, elev=22, azim=-60, cmap="viridis", unit=1e-6):
+def deformed(result, field=None, component=None, scale=None, mode=None, ax=None, elev=22, azim=-60, cmap="viridis", unit=1e-6, zoom=1.0):
     """The solid drawn with its displacement (exaggerated by `scale`, chosen
     automatically when absent), coloured by the displacement magnitude or by
-    one of its components. `mode` selects a mode shape of a modal result."""
+    one of its components. `mode` selects a mode shape of a modal result;
+    `zoom` enlarges the drawing inside its axes."""
     plt = _plt()
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
@@ -63,7 +64,7 @@ def deformed(result, field=None, component=None, scale=None, mode=None, ax=None,
     pts = np.asarray(faces).reshape(-1, 3)
     for setter, d in ((ax.set_xlim, 0), (ax.set_ylim, 1), (ax.set_zlim, 2)):
         setter(pts[:, d].min(), pts[:, d].max())
-    ax.set_box_aspect(np.maximum(np.ptp(pts, axis=0), 0.02 * np.ptp(pts, axis=0).max()))
+    ax.set_box_aspect(np.maximum(np.ptp(pts, axis=0), 0.02 * np.ptp(pts, axis=0).max()), zoom=zoom)
     ax.view_init(elev=elev, azim=azim)
     ax.set_xlabel("x (um)" if unit == 1e-6 else "x")
     ax.set_ylabel("y (um)" if unit == 1e-6 else "y")

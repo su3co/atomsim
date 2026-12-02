@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Draw the figures of the documentation from the examples, once per theme.
+
+    python scripts/make_figures.py
+
+Writes `docs/img/<name>.svg|png` (light page) and `<name>_dark` (dark page).
+Every curve is computed here by running the example it belongs to.
+"""
+
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "examples"))
+OUT = ROOT / "docs" / "img"
+
+THEMES = {
+    "light": dict(paper="#ffffff", ink="#16191f", ink2="#3d424d", grid="#dfe2e7", accent="#0e6a8a", accent2="#b4531f"),
+    "dark": dict(paper="#0c0e12", ink="#eceef2", ink2="#a9afbb", grid="#232831", accent="#58c4e6", accent2="#ffa06b"),
+}
+
+
+def style(t):
+    plt.rcParams.update({
+        "font.family": "serif", "font.serif": ["cmr10", "DejaVu Serif"], "mathtext.fontset": "cm", "axes.formatter.use_mathtext": True,
+        "axes.unicode_minus": False, "font.size": 11, "figure.facecolor": t["paper"], "axes.facecolor": t["paper"], "savefig.facecolor": t["paper"],
+        "axes.edgecolor": t["ink2"], "axes.labelcolor": t["ink"], "xtick.color": t["ink"], "ytick.color": t["ink"], "text.color": t["ink"],
+        "axes.grid": True, "grid.color": t["grid"], "grid.linewidth": 0.7, "xtick.direction": "in", "ytick.direction": "in", "xtick.top": True, "ytick.right": True,
+        "lines.linewidth": 1.8, "legend.frameon": False, "svg.fonttype": "path",
+    })
+
+
+def save(fig, name, theme, ext="svg"):
+    fig.savefig(OUT / f"{name}{'_dark' if theme == 'dark' else ''}.{ext}", bbox_inches="tight", dpi=200)
+    plt.close(fig)
+
+
+def compute():
+    import atomsim as am
+    import cantilever_resonator
+    import fbar
+    import pull_in_beam
+    import thermal_actuator
+    import ultrasound_pulse
+
+    data = {}
+    data["modes"], _ = cantilever_resonator.run("cpu")
+    data["pull"], _ = pull_in_beam.run("cpu")
+    (f, y, fit, _), _ = fbar.run("cpu")
+    area = (100e-6) ** 2 / fbar.A**2
+    data["fbar"] = (f, y * area, am.circuits.bvd_admittance(f, fit["rm"] / area, fit["lm"] / area, fit["cm"] * area, fit["c0"] * area))
+    data["actuator"], _ = thermal_actuator.run("cpu")
+    data["wave"], _ = ultrasound_pulse.run("cpu")
+    data["validation"] = am.validate("cpu", verbose=False)
+    return data
+
+
+def draw(data, theme):
+    import atomsim as am
+
+    t = THEMES[theme]
+    style(t)
+
+    # mode shapes of the cantilever
+    res = data["modes"]
+    f = res.frequencies
+    out_of_plane = [i for i in range(len(f)) if np.abs(res.modes[i][..., 2]).max() > np.abs(res.modes[i][..., 1]).max()][:3]
+    fig = plt.figure(figsize=(9.6, 2.5))
+    for k, i in enumerate(out_of_plane):
+        ax = fig.add_subplot(1, 3, k + 1, projection="3d")
+        am.plot.deformed(res, mode=i, ax=ax, component="z", elev=18, azim=-62, zoom=1.08)
+        ax.set_title(f"{f[i] / 1e3:.1f} kHz", fontsize=11)
+        ax.set_axis_off()
+        ax.set_facecolor(t["paper"])
+    fig.subplots_adjust(wspace=-0.1, left=0, right=1, top=0.95, bottom=0)
+    save(fig, "cantilever_modes", theme, "png")
+
+    # pull-in curve
+    p = data["pull"]
+    d, v = np.array(p.curve).T
+    fig, ax = plt.subplots(figsize=(4.6, 3.2))
+    stable = d <= p.displacement
+    ax.plot(d[stable] * 1e6, v[stable], color=t["accent"], label="stable")
+    ax.plot(d[~stable] * 1e6, v[~stable], color=t["accent"], ls="--", label="unstable")
+    ax.plot([p.displacement * 1e6], [p.voltage_factor], "o", color=t["accent2"], label=f"pull-in, {p.voltage_factor:.1f} V")
+    ax.set_xlabel(r"tip displacement ($\mu$m)")
+    ax.set_ylabel("voltage (V)")
+    ax.legend(loc="lower right")
+    save(fig, "pull_in", theme)
+
+    # admittance of the FBAR
+    fr, y, yb = data["fbar"]
+    fig, ax = plt.subplots(figsize=(4.6, 3.2))
+    ax.semilogy(fr / 1e9, np.abs(y), color=t["accent"], label="field solution")
+    ax.semilogy(fr / 1e9, np.abs(yb), color=t["accent2"], ls="--", label="equivalent circuit")
+    ax.set_xlabel("frequency (GHz)")
+    ax.set_ylabel(r"$|Y|$ (S)")
+    ax.legend()
+    save(fig, "fbar_admittance", theme)
+
+    # thermal actuator: top view of the deformed shape, coloured by temperature
+    from matplotlib.collections import PolyCollection
+
+    res = data["actuator"]
+    k = res.temperature.shape[2] - 1
+    scale = 8.0
+    xy = (res.nodes[:, :, k, :2] + scale * res.displacement[:, :, k, :2]) * 1e6
+    temp = res.temperature[:, :, k]
+    solid = res.solid[:, :, -1]
+    quads, vals = [], []
+    for i, j in np.argwhere(solid):
+        quads.append([xy[i, j], xy[i + 1, j], xy[i + 1, j + 1], xy[i, j + 1]])
+        vals.append(temp[i:i + 2, j:j + 2].mean())
+    fig, ax = plt.subplots(figsize=(7.4, 2.5))
+    coll = PolyCollection(quads, array=np.array(vals), cmap="inferno", edgecolors="face", linewidths=0.2)
+    ax.add_collection(coll)
+    ax.set_xlim(-25, 215)
+    ax.set_ylim(-12, 50)
+    ax.set_aspect("equal")
+    ax.grid(False)
+    ax.set_xlabel(r"$x$ ($\mu$m)")
+    ax.set_ylabel(r"$y$ ($\mu$m), displacement $\times 8$")
+    fig.colorbar(coll, ax=ax, label="temperature rise (K)", shrink=0.9, pad=0.02)
+    save(fig, "thermal_actuator", theme, "png")
+
+    # elastic pulse at the two probes
+    res = data["wave"]
+    fig, ax = plt.subplots(figsize=(4.6, 3.2))
+    scale = np.abs(res.probe_b[:, 0]).max()
+    ax.plot(res.time * 1e9, res.probe_a[:, 0] / scale, color=t["accent"], label=r"60 $\mu$m")
+    ax.plot(res.time * 1e9, res.probe_b[:, 0] / scale, color=t["accent2"], label=r"180 $\mu$m")
+    ax.set_xlabel("time (ns)")
+    ax.set_ylabel("displacement (normalised)")
+    ax.legend()
+    save(fig, "elastic_pulse", theme)
+
+    # validation: error of every check against its closed-form reference
+    rows = data["validation"]
+    fig, ax = plt.subplots(figsize=(6.2, 5.0))
+    names = [r["name"] for r in rows][::-1]
+    err = np.maximum([r["error"] for r in rows][::-1], 1e-9)
+    ax.barh(range(len(rows)), err * 100, color=t["accent"], height=0.62)
+    ax.set_xscale("log")
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels(names, fontsize=8.5)
+    ax.set_xlabel("deviation from the closed-form value (%)")
+    ax.grid(axis="y", visible=False)
+    ax.set_xlim(1e-7, 10)
+    save(fig, "validation", theme)
+
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    data = compute()
+    for theme in THEMES:
+        draw(data, theme)
+    print("wrote", sorted(p.name for p in OUT.iterdir()))

@@ -1,0 +1,147 @@
+# Studies
+
+Every study is a function of the Python package and a `type` of the
+[JSON specification](../reference/json-spec.md). All take a model and
+`device`, and return a `Result`.
+
+## Solid mechanics
+
+### Static
+
+```python
+res = am.static(model, fixed, loads)
+```
+
+Loads: `am.Force(region, [fx, fy, fz])` (a total force spread over the nodes
+of a region), `am.Pressure(region, "z+", p)` (on the free faces that face a
+direction), `am.Acceleration([ax, ay, az])` (gravity, inertial loads),
+`am.Thermal(delta_t)` (a uniform temperature change) and
+`am.ResidualStress()` (the residual stresses of the materials). Constraints:
+`am.Fixed(region, dofs="xyz", value=(0, 0, 0))`; `dofs="z"` on a plane is a
+sliding support or a symmetry plane.
+
+Results: `displacement`, `stress`, `von_mises`, `reactions`, `reaction` (the
+total), `strain_energy`, `max_displacement`, `max_von_mises`.
+
+### Modal
+
+```python
+res = am.modal(model, fixed, n_modes=6, prestress=[am.ResidualStress()])
+```
+
+Eigenfrequencies and mode shapes of unit modal mass, with the effective mass
+of each mode along x, y and z. Without constraints the six rigid-body modes
+come first. `shift_hz` searches around a frequency instead of from zero.
+
+`prestress` is a list of static loads; their stress field stiffens or softens
+the modes through the geometric stiffness. A negative `lambda` in the result
+is a buckled state.
+
+Three loss mechanisms add quality factors to the result (`q_thermoelastic`,
+`q_film`, `q_anchor`, and the total `q`):
+
+- `thermoelastic=True, temperature=300`: the heat conducted between the
+  compressed and the stretched side of a vibrating structure.
+- `film=am.SqueezeFilm(region, "z-", gap)`: the gas film between the faces of
+  the structure and a wall, from the compressible Reynolds equation, with the
+  effective viscosity of a rarefied gas. The film is open along its whole
+  boundary, holes included. Its stiffness is `film_stiffness`.
+- `pml={"thickness": [[lo, hi], [lo, hi], [lo, hi]], "strength": 6}`:
+  absorbing layers at the outer faces of the grid; the complex frequency of
+  the mode with the layers in place gives the anchor loss.
+
+### Harmonic
+
+```python
+res = am.harmonic(model, fixed, loads, freqs, probes={"tip": region})
+```
+
+The complex response at each frequency. Solved directly with the loss
+factors of the materials and Rayleigh damping (`alpha`, `beta`), or, with
+`n_modes` and `q`, by modal superposition. `fields=[i, ...]` returns the whole
+displacement field at the chosen frequency indices.
+
+### Transient
+
+```python
+res = am.transient(model, fixed, loads, {"type": "tone_burst", "freq": 20e6, "cycles": 5},
+                   duration=50e-9, probes={"a": region}, snapshots=[200, 400])
+```
+
+Explicit time stepping (central differences, lumped mass) for elastic waves,
+impacts and ring-down. The time step is `cfl` times the stable one. Signals:
+`step`, `sine`, `tone_burst`, `gaussian`, `ricker`, `samples`. `absorbing`
+damps outgoing waves in layers at the outer faces. The result reports the
+node updates per second of the run.
+
+## Electrostatics and electromechanics
+
+```python
+terminals = [am.Terminal("ground", region_a, 0.0), am.Terminal("plate", region_b, 1.0)]
+es = am.electrostatics(model, terminals)              # capacitance matrix, field, forces
+pi = am.pull_in(model, fixed, terminals, travel=1.2e-6)
+b = am.bias(model, fixed, terminals, scales=[5, 10, 15], n_modes=2, motional=(0, 1), q=1000)
+```
+
+A terminal is the set of nodes of a region held at one potential, driven or
+floating. The field is solved in the dielectrics and in empty space;
+`domain` limits the region. Materials flagged as conductors must be covered
+by terminals.
+
+`pull_in` treats the terminal voltages as a pattern and finds the factor on
+them at which the equilibrium is lost. It steps the displacement of a control
+point and solves for the voltage that holds each position, so it follows the
+equilibrium curve through its maximum; the air mesh moves with the structure.
+
+![Equilibrium curve of a cantilever over a ground plane](../img/pull_in.svg)
+
+`bias` solves the equilibrium at given factors and reports the displacement,
+the capacitance matrix, the modes softened by the field and, with
+`motional=(mode, terminal)`, the equivalent circuit of a mode
+([circuits](circuits.md)).
+
+## Piezoelectricity
+
+```python
+st = am.piezo_static(model, terminals, fixed, loads)
+pm = am.piezo_modal(model, terminals, fixed, n_modes=4, port=1)
+y = am.piezo_admittance(model, terminals, freqs, fixed, port=1).admittance
+```
+
+The potential is solved in the materials that have a piezoelectric matrix.
+`piezo_modal` returns the resonances (terminals shorted), the anti-resonances
+(terminal `port` open) and the effective coupling of each pair.
+`am.circuits.bvd_fit(freqs, y)` extracts the equivalent circuit.
+
+![Admittance of a thin-film resonator and of its equivalent circuit](../img/fbar_admittance.svg)
+
+## Heat and currents
+
+```python
+t = am.thermal(model, bcs)                             # steady; dt= and steps= for transient
+res = am.joule(model, terminals, bcs, fixed)           # current, heat, temperature, expansion
+```
+
+Thermal conditions are dicts: `{"type": "temperature", "region": r, "value":
+0}`, `{"type": "flux", "region": r, "face": "z+", "flux": q}`, `{"type":
+"convection", "region": r, "face": "z-", "h": h, "ambient": 0}`, `{"type":
+"source", "region": r, "power_density": q}`. `joule` returns the potential,
+the currents, the resistance, the dissipated power, the temperature and, when
+constraints are given, the displacement and stress of the thermal expansion.
+
+![A thermal actuator: temperature on the deformed shape](../img/thermal_actuator.png)
+
+## Acoustics
+
+```python
+m = am.acoustic_modal(model, n_modes=6)
+res = am.acoustic_harmonic(model, freqs, bcs, structure=True, fixed=fixed, loads=loads,
+                           probes={"mic": region})
+```
+
+The fluid is the part of the model made of fluids (`"air"`, `"water"`).
+Conditions: `radiation` (a plane-wave absorbing wall), `impedance`,
+`pressure` (0 for an open end) and `acceleration` (a vibrating wall). With
+`structure=True` the solid of the model and the fluid are solved together:
+the structure accelerates the fluid at their interface and the pressure loads
+the structure.

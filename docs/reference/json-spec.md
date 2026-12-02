@@ -1,0 +1,87 @@
+# Study specification
+
+A study is one JSON object with a `model` and a `study`. The command line
+runs it (`atomsim run study.json`); the Python package builds the same object
+(`model.spec()`, and `am.run(model, study)` for a study given as a dict).
+
+```json
+{
+  "model": {
+    "grid": {"min": [0, 0, 0], "max": [200e-6, 10e-6, 2e-6], "cell": [2.5e-6, 5e-6, 1e-6]},
+    "bodies": [{"type": "box", "min": [0, 0, 0], "max": [200e-6, 10e-6, 2e-6], "material": "polysilicon"}]
+  },
+  "study": {"type": "modal", "n_modes": 4, "fixed": [{"region": {"min": [0, -1, -1], "max": [0, 1, 1]}}]}
+}
+```
+
+## Model
+
+| Field | Meaning |
+|---|---|
+| `grid` | `{"min", "max", "cell", "snap"}`: a box meshed with cells no larger than `cell` (a number or one per axis), with grid lines on the flat faces of the bodies unless `snap` is false. Or `{"x": [...], "y": [...], "z": [...]}`: explicit grid lines. |
+| `materials` | name to material; names missing here are taken from the library |
+| `bodies` | shapes with a `material`, painted in order; `"void"` carves |
+| `min_fill` | cells filled to less than this fraction are left empty (default 0.001) |
+
+Shapes:
+
+| `type` | Fields |
+|---|---|
+| `box` | `min`, `max` |
+| `prism` | `polygon` (list of two coordinates), `span` (two heights), `axis` (default `"z"`) |
+| `cylinder` | `center`, `radius`, `span`, `inner_radius` (0), `axis` |
+| `sphere` | `center`, `radius` |
+
+Material fields (SI units, all optional): `density`, `stiffness` (6 x 6 Voigt
+matrix; absent for a fluid), `permittivity` (3 x 3, relative), `piezo` (3 x 6
+e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,
+`heat_capacity`, `expansion` (three values), `loss_factor`, `residual_stress`
+(six values), `sound_speed`, `viscosity`.
+
+A region is `{"min": [...], "max": [...], "material": "name"}`, each field
+optional.
+
+## Studies
+
+| `type` | Fields (defaults in parentheses) |
+|---|---|
+| `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `tol` (1e-8), `max_iter` |
+| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film`, `pml` |
+| `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields` |
+| `transient` | `fixed`, `loads`, `signal`, `steps` or `duration`, `cfl` (0.9), `dt`, `absorbing`, `probes`, `snapshots` |
+| `electrostatics` | `terminals`, `domain` |
+| `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
+| `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads` |
+| `piezo` | `analysis` (`static`, `modal`, `admittance`), `fixed`, `terminals`, `loads`, `n_modes`, `port`, `shift_hz`, `freqs`, `damping` |
+| `thermal` | `bcs`, `dt`, `steps`, `probes` |
+| `joule` | `terminals`, `bcs`, `fixed` |
+| `acoustic` | `analysis` (`modal`, `harmonic`), `bcs`, `n_modes`, `freqs`, `structure`, `fixed`, `loads`, `damping`, `probes`, `fields` |
+
+Constraints: `{"region": {...}, "dofs": "xyz", "value": [0, 0, 0]}`.
+
+Loads (`type`): `force` (`region`, `force`), `pressure` (`region`, `face`,
+`pressure`), `acceleration` (`accel`), `thermal` (`delta_t`),
+`residual_stress`.
+
+Terminals: `{"name", "region", "voltage", "floating"}`.
+
+Signals (`type`): `step`, `sine` (`freq`, `ramp`), `tone_burst` (`freq`,
+`cycles`), `gaussian` (`t0`, `sigma`), `ricker` (`freq`), `samples`
+(`values`).
+
+Thermal conditions (`type`): `temperature` (`region`, `value`), `flux`
+(`region`, `face`, `flux`), `convection` (`region`, `face`, `h`, `ambient`),
+`source` (`region`, `power_density`).
+
+Acoustic conditions (`type`): `radiation` (`region`, `face`), `impedance`
+(`region`, `face`, `z`), `pressure` (`region`, `value`), `acceleration`
+(`region`, `face`, `accel`).
+
+Probes: `{"name", "region"}`.
+
+## Results
+
+`atomsim run` writes a folder with `meta.json` (scalars and small tables),
+one `.npy` file per array and `fields.vtk`. Nodal arrays have the shape
+(nx, ny, nz[, components]), element arrays (nx - 1, ny - 1, nz - 1[,
+components]); complex arrays carry a last axis of length 2 (real, imaginary).

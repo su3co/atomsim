@@ -1,7 +1,9 @@
 """Studies: the analyses atomsim runs on a model.
 
 Each function takes a `Model` (or its spec), runs in the Rust core on the
-requested device (`"cpu"`, `"cuda:0"`, `"auto"`) and returns a `Result`.
+requested device and returns a `Result`. Devices: `"cpu"`, `"cuda:N"`, or
+`"auto"`, which uses a GPU only for models large enough to gain from it
+(static and modal studies from about 300 000 nodes, long transient runs).
 """
 
 from __future__ import annotations

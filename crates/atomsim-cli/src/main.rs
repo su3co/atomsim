@@ -135,7 +135,12 @@ fn run(args: &[String]) -> Result<()> {
     let path = args.first().ok_or_else(|| anyhow!("usage: atomsim run STUDY.json [--device ...] [--out DIR]"))?;
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
     let spec: Spec = serde_json::from_str(&text).with_context(|| format!("{path} is not a valid study"))?;
-    let device = opt(args, "--device").unwrap_or("auto");
+    // "auto" keeps small models on the CPU, where the direct solvers are faster
+    let device = match opt(args, "--device") {
+        Some(d) if d != "auto" => d,
+        _ if atomsim_core::run::auto_prefers_cpu(&spec) => "cpu",
+        _ => "auto",
+    };
     let t0 = std::time::Instant::now();
     let out = on_device!(device, |dev, gpu| atomsim_core::run::run(&spec, dev, gpu))?;
     summary(&out);
@@ -147,7 +152,8 @@ fn run(args: &[String]) -> Result<()> {
 }
 
 fn validate(args: &[String]) -> Result<()> {
-    let device = opt(args, "--device").unwrap_or("auto");
+    // the cases are small: without --device they run on the CPU
+    let device = opt(args, "--device").unwrap_or("cpu");
     let only = opt(args, "--case");
     let mut failed = 0;
     let mut total = 0;
