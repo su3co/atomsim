@@ -14,6 +14,8 @@
 pub mod blockop;
 pub mod eigen;
 pub mod element;
+pub mod emech;
+pub mod estat;
 pub mod geometry;
 pub mod grid;
 pub mod linsolve;
