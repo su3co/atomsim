@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/atomsim-core",
+]
+# The GPU kernel crate under kernels/ (cuda-oxide) is a separate standalone
+# project: it is compiled to PTX by scripts/build_kernels.sh, never as part of
+# the host workspace.
+exclude = ["kernels"]
+default-members = ["crates/atomsim-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["SU3 Labs"]
+repository = "https://github.com/su3co/atomsim"
+rust-version = "1.99"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+# float_roundtrip: coordinates written by Python (shortest round-trip repr)
+# are read back bit for bit
+serde_json = { version = "1", features = ["float_roundtrip"] }
+rayon = "1.10"
+anyhow = "1"
+thiserror = "2"
+num-complex = { version = "0.4", features = ["serde"] }
+log = "0.4"
+faer = { version = "0.24", default-features = false, features = ["std", "rayon", "sparse-linalg"] }
+cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "8046b9e9d696d5ea8e7c068d73061bf8b9b64f64" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = 1
+
+[profile.test]
+opt-level = 3

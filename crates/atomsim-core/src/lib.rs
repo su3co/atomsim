@@ -1,0 +1,28 @@
+//! # atomsim-core
+//!
+//! Structural mechanics, acoustics and MEMS multiphysics on a structured
+//! grid: the model, the elements, the solvers and the CPU reference engine
+//! of atomsim.
+//!
+//! * [`grid`], [`geometry`], [`material`]: the rectilinear grid, shapes and
+//!   their voxelisation, materials and their library.
+//! * [`element`], [`blockop`]: brick element matrices and the lattice
+//!   operator that applies them matrix-free or assembles them.
+//! * [`sparse`], [`linsolve`], [`eigen`]: sparse matrices, direct and
+//!   iterative solvers, eigen-solvers.
+
+pub mod blockop;
+pub mod eigen;
+pub mod element;
+pub mod grid;
+pub mod linsolve;
+pub mod material;
+pub mod scalar;
+pub mod sparse;
+
+pub use grid::{Aabb, Grid};
+pub use material::Material;
+pub use scalar::Scalar;
+
+/// Version of the crate.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

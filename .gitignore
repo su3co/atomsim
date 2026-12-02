@@ -1,0 +1,16 @@
+**/__pycache__/
+*.egg-info/
+*.pyd
+*.so
+.claude/
+.venv/
+.work/
+dist/
+kernels/*/*.ll
+kernels/*/*.ptx
+kernels/*/target/
+python/atomsim/*.so
+target/
+*.vtr
+*.vti
+examples/out/
