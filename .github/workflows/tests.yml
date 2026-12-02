@@ -1,0 +1,56 @@
+# Checks that fit free runners: the unit tests of the CPU crates (the
+# closed-form validation cases included), a build of the command-line program
+# and its validation suite, and the Python package with its tests, which run
+# every example. The CUDA crate needs GPUs: its tests are run by hand
+# (CONTRIBUTING.md).
+
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: cargo test atomsim-core, atomsim validate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test --locked -p atomsim-core
+      - run: cargo build --locked --release -p atomsim-cli
+      - run: ./target/release/atomsim validate
+
+  python:
+    name: python package and examples
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          python3 -m venv .venv
+          .venv/bin/pip install maturin numpy matplotlib pytest
+          . .venv/bin/activate
+          maturin develop --release --locked
+          python -m pytest tests -q
