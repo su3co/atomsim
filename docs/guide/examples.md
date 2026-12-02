@@ -1,6 +1,6 @@
 # Examples
 
-Nine scripts in `examples/`. Each prints its results next to a closed-form
+Ten scripts in `examples/`. Each prints its results next to a closed-form
 value where there is one; the test suite runs all of them. The numbers below
 are the output of the scripts on a CPU.
 
@@ -86,6 +86,24 @@ gap.
 The closed form is itself an approximation fitted to simulations; the two
 differ by 7 %. The exact one-dimensional case (a plate on a spring) is in
 the [validation record](../validation.md) at 0.002 %.
+
+## RF MEMS capacitive switch
+
+`rf_switch.py`: a 300 x 80 x 1 um gold bridge, clamped at both ends, 3 um
+above a signal line that carries 0.2 um of nitride.
+
+| Quantity | atomsim | Reference |
+|---|---|---|
+| Pull-in voltage | 20.3 V | 20.9 V (closed-form estimate for a clamped-clamped beam) |
+| Centre travel at pull-in | 0.42 of the gap | |
+| Up-state capacitance | 78.8 fF | 70.2 fF (parallel plates, no fringing) |
+| Down-state capacitance | 7.97 pF | bridge on the nitride: `eps A / t` |
+| Insertion loss at 30 GHz, up | 0.56 dB | |
+| Isolation at 30 GHz, down | 31.5 dB | |
+
+The RF figures come from the capacitances on a 50 ohm line
+(`am.circuits.shunt_s21`). The down state is the bridge lying flat on the
+dielectric: contact is not simulated.
 
 ## Accelerometer
 

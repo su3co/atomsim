@@ -46,8 +46,12 @@ field solution to four digits.
 The electromagnetic side of an RF MEMS device (the line a switch sits on, the
 antenna a resonator filters) is [lightsim](https://developer.su3labs.com/lightsim/)'s
 field: it solves Maxwell's equations on the same kind of layered layout.
-atomsim supplies what moves: the up- and down-state geometry and capacitance
-of a switch from `pull_in` and `bias`, the equivalent circuit of a resonator.
+atomsim supplies what moves: the pull-in voltage and the up- and down-state
+capacitance of a switch, the equivalent circuit of a resonator. For a switch
+that is small against the wavelength the lumped model is already useful:
+`am.circuits.shunt_s21(capacitance, freqs, z0=50)` gives the transmission of
+a line with the switch across it, and the example `rf_switch.py` reports
+0.56 dB of insertion loss and 31.5 dB of isolation at 30 GHz that way.
 A shared layout description for the two solvers is planned
 ([features](../features.md)); today the link is the capacitance values and
 the equivalent circuit.

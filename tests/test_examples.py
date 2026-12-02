@@ -21,6 +21,7 @@ EXAMPLES = {
     "pull_in_beam": 0.10,      # reference is a closed-form estimate
     "accelerometer": 0.06,     # reference neglects the compliance of the beam roots
     "ultrasound_pulse": 0.02,  # numerical dispersion at 16 cells per wavelength
+    "rf_switch": 0.15,         # references are a closed-form estimate and the parallel-plate capacitance
 }
 
 
