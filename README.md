@@ -93,7 +93,7 @@ print(round(res.q_film[0], 1))     # squeeze-film quality factor of the first mo
 - [Quick start](docs/guide/quickstart.md) and [studies](docs/guide/studies.md)
 - [Examples](docs/guide/examples.md): resonator, pressure sensor, comb drive,
   thin-film bulk acoustic resonator, thermal actuator, pull-in, accelerometer,
-  elastic pulse
+  elastic pulse, and a resonator carried into a filter circuit
 - [Validation](docs/validation.md)
 - [Features against a commercial multiphysics package](docs/features.md)
 - [electronsim](https://developer.su3labs.com/electronsim/), the circuit

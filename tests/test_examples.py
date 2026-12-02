@@ -36,6 +36,17 @@ def test_example(name):
     assert checked > 0
 
 
+def test_resonator_into_a_circuit():
+    """atomsim's equivalent circuit simulated by electronsim."""
+    pytest.importorskip("electronsim")
+    _, rows = importlib.import_module("resonator_circuit").run("cpu")
+    for quantity, value, ref, _unit in rows:
+        if ref is not None:
+            assert abs(value - ref) <= 1e-3 * abs(ref), f"{quantity}: {value} against {ref}"
+    loss, bandwidth = rows[2][1], rows[3][1]
+    assert 0 < loss < 1.0 and 5e7 < bandwidth < 4e8
+
+
 def test_validation_suite():
     rows = am.validate("cpu", verbose=False)
     assert len(rows) >= 20

@@ -34,10 +34,12 @@ Cm x2 n 5.798556840e-14
 ```
 
 The subcircuit is plain SPICE.
-[electronsim](https://developer.su3labs.com/electronsim/) reads it: its
-example `crystal_oscillator.py` sweeps exactly this resonator and finds the
-series resonance at 3.4925 GHz and the parallel one at 3.6105 GHz, the values
-of the field solution.
+[electronsim](https://developer.su3labs.com/electronsim/) reads it. The
+example `resonator_circuit.py` runs the whole chain: the field solution, the
+fit, and a circuit simulation of three such resonators as one stage of a
+ladder filter, whose passband is 178 MHz wide at 3.5 GHz with 0.13 dB of
+insertion loss. The circuit's series and parallel resonances are those of the
+field solution to four digits.
 
 ## RF structures
 

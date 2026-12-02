@@ -1,6 +1,6 @@
 # Examples
 
-Eight devices in `examples/`. Each prints its results next to a closed-form
+Nine scripts in `examples/`. Each prints its results next to a closed-form
 value where there is one; the test suite runs all of them. The numbers below
 are the output of the scripts on a CPU.
 
@@ -111,3 +111,18 @@ as rigidly held.
 | Throughput on 128 CPU threads | 33 million node updates per second | |
 
 ![The pulse at two probes](../img/elastic_pulse.svg)
+
+## From a field solution to a circuit
+
+`resonator_circuit.py` (needs electronsim): the equivalent circuit of the
+thin-film resonator above goes into
+[electronsim](https://developer.su3labs.com/electronsim/) as a SPICE
+subcircuit. Three resonators between 50 ohm terminations form one stage of a
+ladder filter.
+
+| Quantity | Circuit in electronsim | Field solution in atomsim |
+|---|---|---|
+| Series resonance | 3.4927 GHz | 3.4927 GHz |
+| Parallel resonance | 3.6107 GHz | 3.6106 GHz |
+| Ladder stage: insertion loss | 0.13 dB | |
+| Ladder stage: 3 dB bandwidth | 178 MHz around 3.500 GHz | |
