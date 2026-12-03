@@ -61,6 +61,7 @@ optional.
 | `electrostatics` | `terminals`, `domain` |
 | `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
 | `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads` |
+| `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells) |
 | `piezo` | `analysis` (`static`, `modal`, `admittance`), `fixed`, `terminals`, `loads`, `n_modes`, `port`, `shift_hz`, `freqs`, `damping` |
 | `thermal` | `bcs`, `dt`, `steps`, `probes` |
 | `joule` | `terminals`, `bcs`, `fixed` |
