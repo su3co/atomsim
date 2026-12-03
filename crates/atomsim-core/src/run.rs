@@ -484,9 +484,17 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 let dts = vec![dt; model.grid.n_elems()];
                 Some(mech.stress(&r.u, if dt != 0.0 { Some(&dts) } else { None }, prestress.iter().any(|l| matches!(l, Load::ResidualStress))))
             };
-            let modes = if iterative(*method) && stress.is_none() && shift_hz.is_none() { mech.modal_on(dev, *n_modes, tol.max(1e-9), *max_iter)? } else { mech.modal(*n_modes, *shift_hz, stress.as_deref())? };
+            // (a GPU in single precision leaves the modes to the direct method unless the study asks for the iterative one)
+            let on_device = iterative(*method) && (dev.double() || *method == Method::Iterative);
+            let modes = if on_device && stress.is_none() && shift_hz.is_none() { mech.modal_on(dev, *n_modes, tol.max(1e-9), *max_iter)? } else { mech.modal(*n_modes, *shift_hz, stress.as_deref())? };
             modal_meta(&mut out, &modes);
             out.set("lambda", json!(modes.lambda));
+            if let Some(info) = &modes.info {
+                // the block eigen-solver: how far it went
+                out.set("iterations", json!(info.iterations));
+                out.set("residual", json!(info.residual));
+                out.set("converged", json!(info.converged));
+            }
             let mut qinv = vec![0.0; modes.freqs.len()];
             if *thermoelastic {
                 let th = Thermal::new(&model)?;

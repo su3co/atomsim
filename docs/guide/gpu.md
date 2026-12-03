@@ -17,12 +17,40 @@ and the iterative solution of large, bulky models. `device="auto"` therefore
 stays on the CPU for static and modal studies below about 300 000 nodes and
 for short transient runs; name a device to override it.
 
-All GPU arithmetic is double precision.
+## Two backends
+
+| Device string | GPUs | Kernels | Arithmetic |
+|---|---|---|---|
+| `cuda:N` | NVIDIA | Rust compiled to PTX (cuda-oxide), crate `atomsim-cuda` | double precision |
+| `vulkan:N` | AMD, NVIDIA and Intel, through their Vulkan drivers | WGSL through wgpu, crate `atomsim-wgpu` | double precision |
+| `metal:N` | Apple | the same WGSL kernels through wgpu | single precision (Metal has no doubles) |
+
+`atomsim.devices()` and `atomsim info` list what a machine has. `device="auto"`
+takes a CUDA GPU when there is one, else a Vulkan or Metal GPU, else the CPU
+(and stays on the CPU for small models, as above). The Linux wheels carry
+both backends and the macOS wheels the Metal one; the drivers are opened at
+run time, so a wheel also runs on a machine without any GPU.
+
+On a GPU in single precision the numbers still cross to the host as doubles,
+and each solver does what single precision allows:
+
+- explicit time stepping runs as it is (a wave run agrees with the CPU to
+  2e-7 of its amplitude after 200 steps);
+- the conjugate gradients are refined in double precision: the GPU solves
+  for corrections, the CPU takes the residual of their sum in double
+  precision, and the static solution meets the same tolerance as on a GPU
+  with doubles (2e-11 from the direct solver in the test of the backend);
+- the block eigen-solver is refused with an error that says so (single
+  precision would leave it three digits of a frequency): modes are computed
+  by the direct method on the CPU, which `method="auto"` chooses there.
 
 ## The kernels
 
-The kernels are Rust (`kernels/cuda/src/main.rs`), compiled to PTX by
-NVIDIA's cuda-oxide and embedded in the `atomsim-cuda` crate. There are nine:
+There are nine of them, the same in both backends: in Rust for CUDA
+(`kernels/cuda/src/main.rs`, compiled to PTX by NVIDIA's cuda-oxide and
+embedded in `atomsim-cuda`), in WGSL for Vulkan and Metal
+(`crates/atomsim-wgpu/src/kernels.wgsl`, compiled by wgpu for the driver at
+start-up).
 
 | Kernel | Work |
 |---|---|
@@ -33,46 +61,64 @@ NVIDIA's cuda-oxide and embedded in the `atomsim-cuda` crate. There are nine:
 
 The solvers themselves (conjugate gradients, the block eigen-solver, the time
 loop) are written once in `atomsim-core` against a small device interface.
-The CPU implements the interface with threads, the GPU with these kernels, so
-a GPU run executes the algorithm of the CPU reference step for step.
+The CPU implements the interface with threads, the GPUs with these kernels,
+so a GPU run executes the algorithm of the CPU reference step for step.
 
-## State of the GPU backend in 0.1.0
+The Vulkan and Metal backend queues its kernels and submits them in short
+batches, each sized from the measured time of the one before: some drivers
+reset a GPU job that runs for seconds and tell no one, and the dropped work
+reads back as zeros. Every batch ends with a kernel that counts it, and a
+read that finds the count short fails instead of returning such numbers.
 
-The backend has been run on an NVIDIA RTX PRO 6000 Blackwell (CUDA 13,
-double precision):
+## What has been run
 
-- `cargo test -p atomsim-cuda` passes: the operator on the GPU equals the
-  CPU operator, the static and modal solutions equal those of the direct
-  solvers, and explicit runs agree with the CPU sample by sample.
-- `atomsim validate --device cuda:0` passes its 20 checks with the values
-  of the CPU run: the cases that iterate or step in time run on the GPU.
-- The node loop of the kernels (`kernels/cuda/src/rows.rs`, the code that is
-  compiled to PTX) is also compiled for the host by the test `kernel_logic`
-  and agrees with the CPU operator to 13 digits, for every operator shape in
-  use (3 x 3 stiffness, mass, scalar fields, the 3 x 1 and 1 x 3 couplings),
-  with absent and partly filled elements. That test needs no GPU and runs
-  everywhere.
-
-Throughput of the explicit solver (`atomsim bench --device cuda:0 --n
-NX,NY,NZ --steps 200`), in node updates per second:
-
-| Grid | Degrees of freedom | GPU | 128 CPU threads |
+| GPU | Backend | `cargo test` of the backend | `atomsim validate` on the device |
 |---|---|---|---|
-| 100 x 100 x 50 elements | 1.6 million | 998 million | |
-| 200 x 200 x 100 | 12.2 million | 902 million | 112 million |
-| 320 x 320 x 160 | 49.8 million | 901 million | |
+| NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | passes | 20 of 20 checks |
+| the same card | `vulkan:0` | passes | 20 of 20 checks |
+| NVIDIA GB10 (arm64, Linux) | `cuda:0` | | 20 of 20 checks |
+| AMD Radeon 8060S, integrated (x86-64, Linux, RADV) | `vulkan:0` | passes | 20 of 20 checks |
+| Apple M4 Pro (macOS) | `metal:0`, single precision | passes | 18 of 18 checks (the two of the block eigen-solver do not apply) |
 
-The step fused with the operator (one kernel launch per step) gives these
-numbers; with separate launches for the operator and the update
-(`--no-fused`) the middle grid runs at 827 million. The GPU is eight times as
-fast as the 128 threads on that grid, and holds its rate up to 50 million
-degrees of freedom. A small model does not gain: `device="auto"` keeps it on
-the CPU.
+The tests of a backend (`cargo test -p atomsim-cuda`, `cargo test -p
+atomsim-wgpu`) compare it with the CPU: the operator on the GPU equals the
+CPU operator, the static and modal solutions equal those of the direct
+solvers, and explicit runs agree with the CPU sample by sample (to 1e-9 in
+double precision). `atomsim validate --device NAME` runs the closed-form
+cases with the cases that iterate or step in time on the GPU.
 
-Not run yet: a second GPU model, and GPUs of other vendors (the backend is
-CUDA only).
+The node loop of the CUDA kernels (`kernels/cuda/src/rows.rs`, the code that
+is compiled to PTX) is also compiled for the host by the test `kernel_logic`
+and agrees with the CPU operator to 13 digits, for every operator shape in
+use (3 x 3 stiffness, mass, scalar fields, the 3 x 1 and 1 x 3 couplings),
+with absent and partly filled elements. That test needs no GPU and runs
+everywhere.
+
+Throughput of the explicit solver (`atomsim bench --device NAME --n
+NX,NY,NZ --steps 200`), in million node updates per second:
+
+| Grid | Degrees of freedom | RTX PRO 6000, CUDA | RTX PRO 6000, Vulkan | Radeon 8060S, Vulkan | M4 Pro, Metal |
+|---|---|---|---|---|---|
+| 100 x 100 x 50 elements | 1.6 million | 1003 | 803 | 204 | 227 |
+| 200 x 200 x 100 | 12.2 million | 910 | 831 | 208 | 230 |
+| 320 x 320 x 160 | 49.8 million | 917 | 833 | | |
+
+The CPUs of the same three machines reach 105 (128 threads, middle grid),
+37 (32 threads) and 17 (12 threads, both on the first grid): the RTX card is
+eight to nine times as fast as its 128 threads, the integrated Radeon five
+times as fast as its CPU, the M4 Pro's GPU thirteen times. The Vulkan
+backend runs at 80 to 91 % of the CUDA one on the same card. The step fused
+with the operator (one kernel launch per step) gives these numbers; with
+separate launches for the operator and the update (`--no-fused`) the middle
+grid runs at 842 (CUDA) and 755 (Vulkan). A small model does not gain:
+`device="auto"` keeps it on the CPU.
+
+Not run yet: Intel GPUs, the Vulkan backend on Windows (the Windows wheel is
+CPU only) and a run on more than one GPU.
 
 ## Building the kernels
+
+The WGSL kernels need no build step. The CUDA ones:
 
 ```bash
 scripts/build_kernels.sh         # writes crates/atomsim-cuda/ptx/atomsim_kernels.ptx

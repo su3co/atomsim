@@ -86,7 +86,7 @@ map of the gaps as much as of the coverage.
 
 | Capability | atomsim |
 |---|---|
-| GPU acceleration | conjugate gradients, the block eigen-solver and explicit time stepping on NVIDIA GPUs (CUDA), verified against the CPU; 900 million node updates per second in explicit runs |
+| GPU acceleration | conjugate gradients, the block eigen-solver and explicit time stepping on NVIDIA GPUs (CUDA), on AMD, NVIDIA and Intel GPUs (Vulkan) and on Apple GPUs (Metal, single precision with refinement in double), verified against the CPU on each; 900 million node updates per second in explicit runs on an RTX PRO 6000, 200 million on an integrated Radeon and on an M4 Pro |
 | Sparse direct solver | faer's supernodal Cholesky and LU; on one thread, or split into eight tasks when the elimination has a dense block of 5000 unknowns or more (a solid block of a hundred thousand unknowns), which the solver reads from the structure of the matrix |
 | Multigrid preconditioning | no (Jacobi) |
 | Several GPUs, several machines | no |

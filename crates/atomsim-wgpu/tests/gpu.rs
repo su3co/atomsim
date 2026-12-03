@@ -1,0 +1,192 @@
+//! CPU against a Vulkan or Metal device: the same solvers on both must
+//! agree. The device is the one named by `ATOMSIM_WGPU_DEVICE` (`vulkan:0`,
+//! `metal:0`, ...), else the first GPU listed (a software device such as
+//! llvmpipe is used only when named: it takes minutes); the tests pass
+//! trivially on a machine without any. A device in double precision must
+//! agree with the CPU as the CUDA backend does; one in single precision
+//! (Metal) to what single precision allows.
+
+use atomsim_core::device::{Cpu, Device, Source, explicit, signal};
+use atomsim_core::mech::{Fixed, Load, Mech, Solver};
+use atomsim_core::model::{Model, ModelSpec, Region};
+use atomsim_wgpu::{Api, Wgpu};
+
+fn gpu() -> Option<Wgpu> {
+    let named = std::env::var("ATOMSIM_WGPU_DEVICE").ok();
+    let (api, index) = match &named {
+        Some(s) => Api::parse(s).unwrap_or_else(|| panic!("ATOMSIM_WGPU_DEVICE={s}: expected vulkan:N or metal:N")),
+        None => match atomsim_wgpu::all_devices().iter().find(|d| d.kind != "CPU") {
+            Some(d) => (d.api, d.index),
+            None => {
+                eprintln!("no Vulkan or Metal GPU: skipping");
+                return None;
+            }
+        },
+    };
+    let dev = Wgpu::new(api, index).expect("opening the device");
+    eprintln!("device: {}", dev.name());
+    Some(dev)
+}
+
+/// Relative agreement asked of a device: rounding in double precision, a
+/// few digits in single precision.
+fn tol(dev: &Wgpu, double: f64, single: f64) -> f64 {
+    if dev.double() { double } else { single }
+}
+
+/// A silicon cantilever with a nitride strip on top and a hole through it:
+/// two materials, partly filled cells, a non-uniform grid.
+fn model(cell: f64) -> Model {
+    let spec: ModelSpec = serde_json::from_str(&format!(
+        r#"{{"grid": {{"min": [0,0,0], "max": [40e-6, 10e-6, 4.5e-6], "cell": {cell}}},
+            "bodies": [
+              {{"type": "box", "min": [0,0,0], "max": [40e-6, 10e-6, 4e-6], "material": "si_110"}},
+              {{"type": "box", "min": [5e-6, 2e-6, 4e-6], "max": [35e-6, 8e-6, 4.5e-6], "material": "si3n4"}},
+              {{"type": "cylinder", "center": [20e-6, 5e-6], "radius": 2.2e-6, "span": [0, 5e-6], "material": "void"}}
+            ]}}"#
+    ))
+    .unwrap();
+    Model::build(&spec).unwrap()
+}
+
+fn clamp() -> Vec<Fixed> {
+    vec![Fixed::clamp(Region::boxed([0.0, -1.0, -1.0], [0.0, 1.0, 1.0]))]
+}
+
+#[test]
+fn vector_kernels_match_the_cpu() {
+    let Some(dev) = gpu() else { return };
+    // more entries than one row of workgroups reaches on a small device, and not a multiple of the workgroup
+    let n = 300_007;
+    let a: Vec<f64> = (0..n).map(|i| ((i * 2654435761usize) % 1000) as f64 / 500.0 - 1.0).collect();
+    let b: Vec<f64> = (0..n).map(|i| ((i * 40503usize) % 997) as f64 / 400.0 - 1.2).collect();
+    let t = tol(&dev, 1e-13, 1e-5);
+    let close = |got: &[f64], want: &[f64], what: &str| {
+        let scale = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let err = got.iter().zip(want).fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
+        assert!(got.len() == want.len() && err <= t * scale, "{what} differs by {err} (scale {scale})");
+    };
+    let (da, db) = (dev.upload(&a).unwrap(), dev.upload(&b).unwrap());
+    close(&dev.download(&da).unwrap(), &a, "upload and download");
+    // dot products (also of a vector with itself)
+    let want = Cpu.dot(&a, &b).unwrap();
+    assert!((dev.dot(&da, &db).unwrap() - want).abs() <= tol(&dev, 1e-11, 1e-3) * a.len() as f64 * 1e-2, "dot");
+    let norm = Cpu.dot(&a, &a).unwrap();
+    assert!((dev.dot(&da, &da).unwrap() - norm).abs() <= tol(&dev, 1e-12, 1e-4) * norm, "norm");
+    // y += alpha x; y = x + beta y; y = a .* b; x *= d; x *= alpha; copy
+    let (mut y, mut dy) = (b.clone(), dev.upload(&b).unwrap());
+    Cpu.axpy(0.75, &a, &mut y).unwrap();
+    dev.axpy(0.75, &da, &mut dy).unwrap();
+    close(&dev.download(&dy).unwrap(), &y, "axpy");
+    Cpu.xpby(&a, -0.4, &mut y).unwrap();
+    dev.xpby(&da, -0.4, &mut dy).unwrap();
+    close(&dev.download(&dy).unwrap(), &y, "xpby");
+    let (mut p, mut dp) = (vec![0.0; n], dev.zeros(n).unwrap());
+    Cpu.mul(&a, &y, &mut p).unwrap();
+    dev.mul(&da, &dy, &mut dp).unwrap();
+    Cpu.mul_assign(&b, &mut p).unwrap();
+    dev.mul_assign(&db, &mut dp).unwrap();
+    Cpu.scale(-3.5, &mut p).unwrap();
+    dev.scale(-3.5, &mut dp).unwrap();
+    close(&dev.download(&dp).unwrap(), &p, "mul, mul_assign, scale");
+    let mut dc = dev.zeros(n).unwrap();
+    dev.copy(&dp, &mut dc).unwrap();
+    close(&dev.download(&dc).unwrap(), &p, "copy");
+    // the explicit update and a gather with an offset
+    let (mut uold, mut duold) = (b.clone(), dev.upload(&b).unwrap());
+    Cpu.leapfrog(&a, &mut uold, &y, &b, &a, &p).unwrap();
+    dev.leapfrog(&da, &mut duold, &dy, &db, &da, &dp).unwrap();
+    close(&dev.download(&duold).unwrap(), &uold, "leapfrog");
+    let idx: Vec<usize> = (0..1000).map(|i| (i * 7919) % n).collect();
+    let didx = dev.upload_indices(&idx).unwrap();
+    let (mut out, mut dout) = (vec![0.0; 1500], dev.zeros(1500).unwrap());
+    Cpu.gather(&a, &idx, 1000, &mut out, 400).unwrap();
+    dev.gather(&da, &didx, 1000, &mut dout, 400).unwrap();
+    close(&dev.download(&dout).unwrap(), &out, "gather");
+    // many kernels queued before a read: more than one submission, every number in its slot
+    let (mut z, mut dz) = (a.clone(), dev.upload(&a).unwrap());
+    for k in 0..3000 {
+        let alpha = 1e-3 * ((k % 17) as f64 - 8.0);
+        Cpu.axpy(alpha, &b, &mut z).unwrap();
+        dev.axpy(alpha, &db, &mut dz).unwrap();
+    }
+    let t = tol(&dev, 1e-12, 1e-3);
+    let scale = z.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let err = dev.download(&dz).unwrap().iter().zip(&z).fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
+    assert!(err <= t * scale, "3000 queued kernels differ by {err} (scale {scale})");
+}
+
+#[test]
+fn operator_matches_the_cpu() {
+    let Some(dev) = gpu() else { return };
+    let model = model(1e-6);
+    let mech = Mech::new(&model, &clamp(), true).unwrap();
+    let n = mech.n_lattice();
+    let x: Vec<f64> = (0..n).map(|d| (((d * 2654435761) % 1000) as f64 / 500.0 - 1.0) * 1e-9).collect();
+    for op in [&mech.k, &mech.m] {
+        let y_cpu = op.apply_vec(&x);
+        let a = dev.operator(op).unwrap();
+        let xd = dev.upload(&x).unwrap();
+        let mut yd = dev.zeros(n).unwrap();
+        dev.apply(&a, &xd, &mut yd).unwrap();
+        let y = dev.download(&yd).unwrap();
+        let scale = y_cpu.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let err = y.iter().zip(&y_cpu).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        eprintln!("operator: differs from the CPU by {:.1e} of its largest entry", err / scale);
+        assert!(err < tol(&dev, 1e-12, 2e-5) * scale, "operator differs by {err} (scale {scale})");
+        let d_cpu = Cpu.dot(&x, &y_cpu).unwrap();
+        let d_gpu = dev.dot(&xd, &yd).unwrap();
+        assert!((d_cpu - d_gpu).abs() < tol(&dev, 1e-11, 1e-4) * d_cpu.abs());
+    }
+}
+
+#[test]
+fn static_and_modal_match_the_direct_solvers() {
+    let Some(dev) = gpu() else { return };
+    let model = model(1e-6);
+    let mech = Mech::new(&model, &clamp(), true).unwrap();
+    let f = mech.load_vector(&[Load::Force { region: Region::boxed([40e-6, -1.0, -1.0], [40e-6, 1.0, 1.0]), force: [0.0, 2e-7, -1e-6] }], None).unwrap();
+    let direct = mech.solve_static(&f, Solver::Direct).unwrap();
+    // (a device in single precision solves for corrections, and the CPU refines them in double: the same tolerance holds)
+    let gpu = mech.solve_static_on(&dev, &f, 1e-10, 50_000).unwrap();
+    let scale = direct.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let err = direct.u.iter().zip(&gpu.u).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+    eprintln!("static solution: differs from the direct solver by {:.1e} of the largest displacement ({:?})", err / scale, gpu.info);
+    assert!(err < 1e-6 * scale, "static solution differs by {err} of {scale} ({:?})", gpu.info);
+    let modes = mech.modal(4, None, None).unwrap();
+    if !dev.double() {
+        // the block eigen-solver is refused in single precision, and says why
+        let e = mech.modal_on(&dev, 4, 1e-6, 5000).err().expect("refused").to_string();
+        assert!(e.contains("single precision") && e.contains("direct method"), "{e}");
+        return;
+    }
+    let block = mech.modal_on(&dev, 4, 1e-6, 5000).unwrap();
+    eprintln!("modes: frequencies differ from the direct solver by {:?} ({:?})", (0..4).map(|i| format!("{:.1e}", (modes.freqs[i] - block.freqs[i]).abs() / modes.freqs[i])).collect::<Vec<_>>(), block.info);
+    for i in 0..4 {
+        assert!((modes.freqs[i] - block.freqs[i]).abs() < 1e-5 * modes.freqs[i], "mode {i}: {} vs {}", block.freqs[i], modes.freqs[i]);
+    }
+}
+
+#[test]
+fn explicit_runs_match_the_cpu() {
+    let Some(dev) = gpu() else { return };
+    let model = model(1e-6);
+    let mech = Mech::new(&model, &clamp(), true).unwrap();
+    let f = mech.load_vector(&[Load::Force { region: Region::boxed([40e-6, -1.0, -1.0], [40e-6, 1.0, 1.0]), force: [0.0, 0.0, 1e-6] }], None).unwrap();
+    let mut run = mech.explicit(0.9, None, 400, None);
+    run.sources = vec![Source { pattern: f, signal: signal::tone_burst(20e6, 3.0, run.dt, 400) }];
+    let g = &model.grid;
+    run.probes = vec![3 * g.node(g.nn()[0] - 1, 2, 2) + 2, 3 * g.node(g.nn()[0] / 2, 1, 1)];
+    run.snapshots = vec![200];
+    let cpu = explicit(&Cpu, &run).unwrap();
+    for (name, r) in [("generic", explicit(&dev, &run).unwrap()), ("fused", dev.explicit_fused(&run).unwrap())] {
+        let scale = cpu.probes[0].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        for p in 0..2 {
+            let err = cpu.probes[p].iter().zip(&r.probes[p]).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+            assert!(err < tol(&dev, 1e-9, 2e-2) * scale, "{name}: probe {p} differs by {err} of {scale}");
+        }
+        let err = cpu.snapshots[0].iter().zip(&r.snapshots[0]).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        eprintln!("explicit run ({name}): the field after 200 steps differs from the CPU by {:.1e} of the largest probe value; {:.0} million entries per second", err / scale, r.rate / 1e6);
+        assert!(err < tol(&dev, 1e-9, 2e-2) * scale, "{name}: snapshot differs by {err}");
+    }
+}

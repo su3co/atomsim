@@ -54,6 +54,14 @@ pub trait Device {
     fn sync(&self) -> Result<()> {
         Ok(())
     }
+    /// Whether the device computes in double precision. One that does not
+    /// (a GPU without doubles) holds single-precision numbers behind the
+    /// same interface: explicit time stepping runs on it as it is, the
+    /// conjugate gradients are refined in double precision on the CPU, and
+    /// the block eigen-solver is refused.
+    fn double(&self) -> bool {
+        true
+    }
 }
 
 /// The CPU: vectors are `Vec<f64>`, operators are applied with threads.
@@ -149,6 +157,53 @@ impl Device for Cpu {
 /// the entries selected by `mask` (1: unknown, 0: fixed at zero). `dinv` is
 /// the inverse diagonal of `A`. Returns the solution on the host.
 pub fn pcg<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
+    if !dev.double() {
+        return pcg_refined(dev, op, b, mask, dinv, tol, maxit);
+    }
+    pcg_on(dev, op, b, mask, dinv, tol, maxit)
+}
+
+/// What a solve in single precision is asked for: the digits it can give.
+const SINGLE_TOL: f64 = 1e-4;
+
+/// Conjugate gradients on a device in single precision, refined in double:
+/// the device solves for corrections, each to the digits single precision
+/// gives, and the residual of their sum is taken on the CPU in double
+/// precision, until it meets the tolerance (iterative refinement).
+fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
+    let n = b.len();
+    let norm = |v: &[f64]| crate::sparse::dot(v, v).sqrt();
+    let bm: Vec<f64> = b.iter().zip(mask).map(|(v, m)| v * m).collect();
+    let bn = norm(&bm).max(1e-300);
+    let mut x = vec![0.0; n];
+    let mut r = bm.clone();
+    let (mut res, mut iterations) = (1.0f64, 0usize);
+    loop {
+        if res <= tol || iterations >= maxit {
+            break;
+        }
+        // the correction of a residual of unit size (single precision keeps its digits, whatever the size)
+        let size = norm(&r).max(1e-300);
+        let unit: Vec<f64> = r.iter().map(|v| v / size).collect();
+        let (d, info) = pcg_on(dev, op, &unit, mask, dinv, SINGLE_TOL.max(0.1 * tol / res), maxit - iterations)?;
+        iterations += info.iterations.max(1);
+        let mut next = x.clone();
+        for i in 0..n {
+            next[i] += size * d[i];
+        }
+        let kx = op.apply_vec(&next);
+        let rn: Vec<f64> = (0..n).map(|i| bm[i] - mask[i] * kx[i]).collect();
+        let got = norm(&rn) / bn;
+        if got >= res {
+            // single precision gives no more
+            break;
+        }
+        (x, r, res) = (next, rn, got);
+    }
+    Ok((x, IterInfo { iterations, residual: res, converged: res <= tol }))
+}
+
+fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
     let n = b.len();
     let a = dev.operator(op)?;
     let mask_d = dev.upload(mask)?;
@@ -198,6 +253,9 @@ pub struct LobpcgResult {
     pub converged: bool,
 }
 
+/// Iterations without progress of the residual after which [`lobpcg`] stops.
+const STALLED: usize = 400;
+
 /// Locally optimal block preconditioned conjugate gradients on a device:
 /// the lowest `nev` eigenpairs of `K x = lambda M x` on the entries selected
 /// by `mask`, using applications of the two operators only. `dinv` is the
@@ -209,6 +267,9 @@ pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f6
     let nb = guess.len();
     if nb < nev || nb == 0 {
         bail!("lobpcg needs at least nev start vectors");
+    }
+    if !dev.double() {
+        bail!("{} computes in single precision, which leaves the block eigen-solver three digits of a frequency: use the direct method (on the CPU), or a GPU with double precision", dev.name());
     }
     let (kd, md) = (dev.operator(k)?, dev.operator(m)?);
     let mask_d = dev.upload(mask)?;
@@ -291,6 +352,7 @@ pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f6
     let (mut p, mut kp, mut mp): (Vec<D::V>, Vec<D::V>, Vec<D::V>) = (vec![], vec![], vec![]);
     let mut resid: f64;
     let mut it = 0;
+    let (mut best, mut since) = (f64::INFINITY, 0usize);
     loop {
         let mut w: Vec<D::V> = vec![];
         resid = 0.0;
@@ -303,12 +365,26 @@ pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f6
             if i < nev {
                 resid = resid.max(rel);
             }
-            if rel > tol {
+            // Every vector stays in the search until the wanted ones have all
+            // converged: taking one out as it converges leaves the others to
+            // an iteration that no longer contracts (their residuals then
+            // wander above the tolerance for good). Only a residual at the
+            // level of rounding is left out: it has no direction.
+            if rel > 1e-14 {
                 dev.mul_assign(&pre_d, &mut r)?;
                 w.push(r);
             }
         }
-        if resid <= tol || it >= maxit || w.is_empty() {
+        // A tolerance below what rounding leaves of the residual is never
+        // met: when the best residual has not improved for a long stretch,
+        // the iteration has given what it can.
+        if resid < 0.9 * best {
+            best = resid;
+            since = 0;
+        } else {
+            since += 1;
+        }
+        if resid <= tol || it >= maxit || w.is_empty() || since >= STALLED {
             break;
         }
         it += 1;

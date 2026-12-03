@@ -1,5 +1,6 @@
 """Smoke test of an installed atomsim wheel: import, devices, a small study
-of each main kind on the CPU.
+of each main kind on the CPU, and on every Vulkan or Metal device the wheel
+lists a wave run and a static solution that must agree with the CPU.
 
     python smoke_test.py
 """
@@ -27,4 +28,19 @@ assert abs(static.max_displacement / tip - 1) < 0.03, (static.max_displacement, 
 # a study written as a file runs to the same result
 spec = am.modal(model, fixed, n_modes=2, device="spec")
 assert np.allclose(spec.run("cpu").frequencies, modes.frequencies, rtol=1e-12)
+# the portable GPU backend: a tone burst travelling along the beam and the static deflection, on each device listed
+load = [am.Force(am.where(x=200 * um), [0, 0, 1e-9])]
+burst = {"type": "tone_burst", "freq": 20e6, "cycles": 3}
+wave = am.transient(model, fixed, load, burst, steps=300, probes={"tip": am.where(x=200 * um)}, device="cpu")
+for name in am.devices()[1:]:
+    dev = name.split()[0]
+    if not dev.startswith(("vulkan:", "metal:")) or "llvmpipe" in name:
+        continue
+    on = am.transient(model, fixed, load, burst, steps=300, probes={"tip": am.where(x=200 * um)}, device=dev)
+    a, b = wave.arrays["probe_tip"], on.arrays["probe_tip"]
+    err = abs(a - b).max() / abs(a).max()
+    still = am.static(model, fixed, load, method="iterative", tol=1e-9, device=dev)
+    off = abs(still.max_displacement / static.max_displacement - 1)
+    print(f"  {name}: wave run differs from the CPU by {err:.1e}, static deflection by {off:.1e}")
+    assert err < 1e-3 and off < 1e-6, (name, err, off)
 print("smoke test passed")

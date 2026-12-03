@@ -14,10 +14,14 @@ crate-type = ["cdylib"]
 [features]
 default = []
 cuda = ["dep:atomsim-cuda"]
+# AMD, NVIDIA and Intel GPUs through Vulkan (vulkan:N), Apple GPUs through Metal (metal:N)
+vulkan = ["dep:atomsim-wgpu"]
+metal = ["dep:atomsim-wgpu"]
 
 [dependencies]
 atomsim-core = { path = "../atomsim-core" }
 atomsim-cuda = { path = "../atomsim-cuda", optional = true }
+atomsim-wgpu = { path = "../atomsim-wgpu", optional = true }
 anyhow.workspace = true
 serde_json.workspace = true
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }

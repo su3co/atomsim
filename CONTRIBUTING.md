@@ -6,6 +6,7 @@
 |---|---|
 | `crates/atomsim-core` | model, elements, lattice operator, solvers, the physics, the CPU device |
 | `crates/atomsim-cuda` | CUDA device: embedded PTX and its host side |
+| `crates/atomsim-wgpu` | Vulkan and Metal device: WGSL kernels through wgpu |
 | `crates/atomsim-cli` | the `atomsim` command |
 | `crates/atomsim-py` | Python extension module `atomsim._core` |
 | `kernels/cuda` | the GPU kernels in Rust (cuda-oxide), a standalone project |
@@ -25,6 +26,7 @@ On a machine with an NVIDIA GPU, also:
 
 ```bash
 cargo test -p atomsim-cuda                 # the GPU against the CPU
+cargo test -p atomsim-wgpu                 # a Vulkan or Metal GPU against the CPU (ATOMSIM_WGPU_DEVICE=vulkan:0 names one)
 atomsim validate --device cuda:0           # built with --features cuda
 ```
 

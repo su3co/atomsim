@@ -97,7 +97,8 @@ am.plot.deformed(res, mode=0, component="z")
 
 ## Devices
 
-Every study takes `device`: `"cpu"`, `"cuda:0"`, or `"auto"` (the default).
+Every study takes `device`: `"cpu"`, a GPU (`"cuda:0"`, `"vulkan:0"`,
+`"metal:0"`: `atomsim.devices()` lists them), or `"auto"` (the default).
 `"auto"` uses a GPU only when the model is large enough to gain from it; see
 [GPU backend](gpu.md). The command line runs the same studies from JSON:
 `atomsim run study.json` ([reference](../reference/json-spec.md)).

@@ -1,0 +1,18 @@
+[package]
+name = "atomsim-wgpu"
+description = "atomsim portable GPU backend: WGSL kernels run through wgpu on Vulkan (AMD, NVIDIA, Intel) and Metal (Apple)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+atomsim-core = { path = "../atomsim-core" }
+wgpu.workspace = true
+pollster.workspace = true
+anyhow.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

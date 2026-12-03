@@ -16,7 +16,7 @@
       {"file": "docs/guide/light.md", "title": "Structures and light", "summary": "A lightsim simulation's structures as a model, and a deformed structure back as an index grid."},
       {"file": "docs/guide/examples.md", "title": "Examples", "summary": "Eleven devices with their results against closed forms; two carried into circuits, one into a circuit and an optical mode solver."},
       {"file": "docs/guide/circuits.md", "title": "Circuits and RF", "summary": "Equivalent circuits for electronsim, and the link to lightsim."},
-      {"file": "docs/guide/gpu.md", "title": "GPU backend", "summary": "What runs on a GPU, the kernels, and the state of the backend."}
+      {"file": "docs/guide/gpu.md", "title": "GPU backend", "summary": "What runs on a GPU, the CUDA, Vulkan and Metal backends, their kernels, and what has been run on which GPU."}
     ]},
     {"id": "evidence", "title": "Evidence", "pages": [
       {"file": "docs/validation.md", "title": "Validation", "summary": "Twenty checks against closed-form results."},

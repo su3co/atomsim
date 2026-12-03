@@ -21,13 +21,24 @@ atomsim validate
 `atomsim validate` runs the closed-form cases of the
 [validation record](../validation.md) and must end with every check passed.
 
-## With NVIDIA GPUs
+## With GPUs
 
 ```bash
-maturin develop --release --features cuda
-cargo build --release -p atomsim-cli --features cuda
-atomsim validate --device cuda:0
+maturin develop --release --features cuda,vulkan            # Linux
+cargo build --release -p atomsim-cli --features cuda,vulkan
+atomsim info                                                # the devices of this machine
+atomsim validate --device cuda:0                            # or vulkan:0
 ```
+
+```bash
+maturin develop --release --features metal                  # macOS
+cargo build --release -p atomsim-cli --features metal
+atomsim validate --device metal:0
+```
+
+The Vulkan and Metal backend (`vulkan`, `metal`) needs nothing to build: its
+kernels are compiled at start-up for the driver the machine has (AMD, NVIDIA
+and Intel GPUs through Vulkan, Apple GPUs through Metal).
 
 The CUDA build needs the CUDA 13 toolkit (for the driver interface; no
 compiler is involved) and a GPU of the Ampere generation or newer. The

@@ -3,7 +3,7 @@
 //! ```text
 //! atomsim info
 //! atomsim materials [NAME]
-//! atomsim run STUDY.json [--device cpu|cuda[:N]|auto] [--out DIR]
+//! atomsim run STUDY.json [--device cpu|cuda[:N]|vulkan[:N]|metal[:N]|auto] [--out DIR]
 //! atomsim validate [--device ...] [--case NAME]
 //! atomsim bench [--device ...] [--n NX,NY,NZ] [--steps N]
 //! ```
@@ -23,6 +23,27 @@ enum Dev {
     Cpu,
     #[allow(dead_code)]
     Cuda(usize),
+    /// A Vulkan or Metal device: the API's name and the device's number.
+    #[allow(dead_code)]
+    Portable(&'static str, usize),
+}
+
+/// The Vulkan and Metal devices of this machine as `(api, number, name,
+/// whether it is a GPU and not a software device)`, for the APIs this build
+/// has.
+fn portable_devices() -> Vec<(&'static str, usize, String, bool)> {
+    #[cfg(any(feature = "vulkan", feature = "metal"))]
+    {
+        atomsim_wgpu::all_devices()
+            .into_iter()
+            .filter(|d| (d.api.name() == "vulkan" && cfg!(feature = "vulkan")) || (d.api.name() == "metal" && cfg!(feature = "metal")))
+            .map(|d| (d.api.name(), d.index, format!("{}{}", d.name, if d.double { "" } else { " (single precision)" }), d.kind != "CPU"))
+            .collect()
+    }
+    #[cfg(not(any(feature = "vulkan", feature = "metal")))]
+    {
+        vec![]
+    }
 }
 
 fn cuda_count() -> usize {
@@ -39,7 +60,15 @@ fn cuda_count() -> usize {
 fn parse_device(s: &str) -> Result<Dev> {
     match s {
         "cpu" => Ok(Dev::Cpu),
-        "auto" => Ok(if cuda_count() > 0 { Dev::Cuda(0) } else { Dev::Cpu }),
+        // a CUDA GPU, else a Vulkan or Metal one (a software device is no gain), else the CPU
+        "auto" => Ok(if cuda_count() > 0 {
+            Dev::Cuda(0)
+        } else {
+            match portable_devices().iter().find(|d| d.3) {
+                Some(d) => Dev::Portable(d.0, d.1),
+                None => Dev::Cpu,
+            }
+        }),
         _ if s == "cuda" || s.starts_with("cuda:") => {
             if !cfg!(feature = "cuda") {
                 bail!("this atomsim build has no CUDA support: build with --features cuda, or use --device cpu");
@@ -53,8 +82,29 @@ fn parse_device(s: &str) -> Result<Dev> {
             }
             Ok(Dev::Cuda(i))
         }
-        _ => bail!("unknown device {s:?}: use cpu, cuda, cuda:N or auto"),
+        _ if ["vulkan", "metal"].contains(&s.split(':').next().unwrap_or("")) => {
+            let api: &'static str = if s.starts_with("vulkan") { "vulkan" } else { "metal" };
+            if !((api == "vulkan" && cfg!(feature = "vulkan")) || (api == "metal" && cfg!(feature = "metal"))) {
+                bail!("this atomsim build has no {api} support: build with --features {api}, or use --device cpu");
+            }
+            let i: usize = match s.split_once(':') {
+                Some((_, n)) => n.parse().map_err(|_| anyhow!("device {s:?}: expected {api}:N"))?,
+                None => 0,
+            };
+            let found = portable_devices().iter().filter(|d| d.0 == api).count();
+            if i >= found {
+                bail!("{api}:{i} was requested, but this machine has {found} {api} device(s)");
+            }
+            Ok(Dev::Portable(api, i))
+        }
+        _ => bail!("unknown device {s:?}: use cpu, cuda, cuda:N, vulkan:N, metal:N or auto"),
     }
+}
+
+/// Open a Vulkan or Metal device.
+#[cfg(any(feature = "vulkan", feature = "metal"))]
+fn portable(api: &str, i: usize) -> Result<atomsim_wgpu::Wgpu> {
+    atomsim_wgpu::Wgpu::new(if api == "vulkan" { atomsim_wgpu::Api::Vulkan } else { atomsim_wgpu::Api::Metal }, i)
 }
 
 /// Run `$body` with `$dev` bound to the device and `$gpu` to whether it is a GPU.
@@ -75,6 +125,15 @@ macro_rules! on_device {
             }
             #[cfg(not(feature = "cuda"))]
             Dev::Cuda(_) => unreachable!(),
+            #[cfg(any(feature = "vulkan", feature = "metal"))]
+            Dev::Portable(api, i) => {
+                let gpu = portable(api, i)?;
+                let $dev = &gpu;
+                let $gpu = true;
+                $body
+            }
+            #[cfg(not(any(feature = "vulkan", feature = "metal")))]
+            Dev::Portable(..) => unreachable!(),
         }
     };
 }
@@ -91,8 +150,14 @@ fn info() {
     for i in 0..cuda_count() {
         println!("  cuda:{i} {}", atomsim_cuda::device_name(i).unwrap_or_else(|_| "GPU".into()));
     }
+    for (api, i, name, _) in portable_devices() {
+        println!("  {api}:{i} {name}");
+    }
     if !cfg!(feature = "cuda") {
         println!("  (built without CUDA support)");
+    }
+    if !cfg!(any(feature = "vulkan", feature = "metal")) {
+        println!("  (built without Vulkan and Metal support)");
     }
 }
 
@@ -219,6 +284,14 @@ fn bench(args: &[String]) -> Result<()> {
         }
         #[cfg(not(feature = "cuda"))]
         Dev::Cuda(_) => unreachable!(),
+        #[cfg(any(feature = "vulkan", feature = "metal"))]
+        Dev::Portable(api, i) => {
+            let gpu = portable(api, i)?;
+            println!("device: {}", gpu.name());
+            if fused { gpu.explicit_fused(&run)? } else { atomsim_core::device::explicit(&gpu, &run)? }
+        }
+        #[cfg(not(any(feature = "vulkan", feature = "metal")))]
+        Dev::Portable(..) => unreachable!(),
     };
     let _ = fused;
     println!("explicit elastodynamics, {} x {} x {} elements ({nodes} nodes, {} degrees of freedom), {steps} steps", n[0], n[1], n[2], 3 * nodes);
@@ -242,7 +315,7 @@ fn main() {
             Ok(())
         }
         _ => {
-            eprintln!("atomsim {}: structural mechanics, acoustics and MEMS multiphysics\n\nusage:\n  atomsim info\n  atomsim materials [NAME]\n  atomsim run STUDY.json [--device cpu|cuda[:N]|auto] [--out DIR]\n  atomsim validate [--device ...] [--case NAME]\n  atomsim bench [--device ...] [--n NX,NY,NZ] [--steps N]", atomsim_core::VERSION);
+            eprintln!("atomsim {}: structural mechanics, acoustics and MEMS multiphysics\n\nusage:\n  atomsim info\n  atomsim materials [NAME]\n  atomsim run STUDY.json [--device cpu|cuda[:N]|vulkan[:N]|metal[:N]|auto] [--out DIR]\n  atomsim validate [--device ...] [--case NAME]\n  atomsim bench [--device ...] [--n NX,NY,NZ] [--steps N]", atomsim_core::VERSION);
             std::process::exit(2);
         }
     };

@@ -124,6 +124,9 @@ pub struct ModalResult {
     pub shapes: Vec<Vec<f64>>,
     /// Effective modal mass along x, y, z per mode (kg).
     pub effective_mass: Vec<[f64; 3]>,
+    /// Iterations, residual and convergence of the block eigen-solver
+    /// (none for the direct method).
+    pub info: Option<crate::linsolve::IterInfo>,
 }
 
 impl<'m> Mech<'m> {
@@ -473,7 +476,7 @@ impl<'m> Mech<'m> {
         let mut order: Vec<usize> = (0..r.values.len()).collect();
         order.sort_by(|a, b| r.values[*a].partial_cmp(&r.values[*b]).unwrap());
         let n = self.n_lattice();
-        let mut out = ModalResult { freqs: vec![], lambda: vec![], shapes: vec![], effective_mass: vec![] };
+        let mut out = ModalResult { freqs: vec![], lambda: vec![], shapes: vec![], effective_mass: vec![], info: None };
         for i in order {
             let lam = r.values[i];
             let mut shape = vec![0.0; n];
@@ -666,7 +669,8 @@ impl<'m> Mech<'m> {
         if !r.converged {
             log::warn!("the block eigen-solver on {} stopped at a relative residual of {:.2e} after {} iterations", dev.name(), r.residual, r.iterations);
         }
-        let mut out = ModalResult { freqs: vec![], lambda: vec![], shapes: vec![], effective_mass: vec![] };
+        let mut out = ModalResult { freqs: vec![], lambda: vec![], shapes: vec![], effective_mass: vec![], info: None };
+        out.info = Some(crate::linsolve::IterInfo { iterations: r.iterations, residual: r.residual, converged: r.converged });
         for (lam, shape) in r.values.iter().zip(r.vectors) {
             let mphi = self.m.apply_vec(&shape);
             let mut eff = [0.0; 3];
@@ -893,6 +897,31 @@ mod tests {
         let rp = plain.solve_static(&f1, Solver::Direct).unwrap();
         let gotp = -rp.u[3 * model1.grid.node(model1.grid.nn()[0] - 1, 0, 0) + 2];
         assert!(gotp < 0.8 * exact, "the plain element should lock: {gotp} vs {exact}");
+    }
+
+    #[test]
+    fn the_block_eigen_solver_ends_when_it_has_converged() {
+        // A stub of a cantilever, stiff and thin. Vectors used to leave the
+        // search one by one as they converged, and the others then wandered
+        // above the tolerance until the iteration limit, at some tolerances
+        // and not at others.
+        let (l, w, t, e, rho) = (50e-6, 10e-6, 2e-6, 160e9, 2320.0);
+        let model = beam_model(l, w, t, [20, 2, 2], Material::isotropic("m", e, 0.0, rho));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let direct = mech.modal(3, None, None).unwrap();
+        for tol in [1e-5, 1e-6, 1e-7] {
+            let r = mech.modal_on(&crate::device::Cpu, 3, tol, 50_000).unwrap();
+            let info = r.info.clone().unwrap();
+            assert!(info.converged && info.iterations < 3000, "tolerance {tol}: {info:?}");
+            for i in 0..3 {
+                assert!((r.freqs[i] - direct.freqs[i]).abs() < 1e-6 * direct.freqs[i], "tolerance {tol}, mode {i}");
+            }
+        }
+        // a tolerance that rounding does not allow: the iteration stops when it no longer gains, with the modes
+        let r = mech.modal_on(&crate::device::Cpu, 3, 1e-13, 50_000).unwrap();
+        let info = r.info.clone().unwrap();
+        assert!(!info.converged && info.iterations < 5000 && info.residual < 1e-5, "{info:?}");
+        assert!((r.freqs[0] - direct.freqs[0]).abs() < 1e-8 * direct.freqs[0]);
     }
 
     #[test]

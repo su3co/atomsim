@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/atomsim-core",
     "crates/atomsim-cuda",
+    "crates/atomsim-wgpu",
     "crates/atomsim-cli",
     "crates/atomsim-py",
 ]
@@ -32,6 +33,10 @@ num-complex = { version = "0.4", features = ["serde"] }
 log = "0.4"
 faer = { version = "0.24", default-features = false, features = ["std", "rayon", "sparse-linalg"] }
 cuda-core = { git = "https://github.com/NVIDIA/cuda-rust.git", rev = "8046b9e9d696d5ea8e7c068d73061bf8b9b64f64" }
+# Vulkan and Metal through wgpu; the kernels are WGSL, compiled by naga for
+# the backend. The Vulkan loader is opened at run time: building needs no SDK.
+wgpu = { version = "30", default-features = false, features = ["vulkan", "metal", "wgsl", "std", "parking_lot"] }
+pollster = "0.4"
 
 [profile.release]
 opt-level = 3

@@ -92,6 +92,8 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let b = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "static", "method": "iterative", "tol": 1e-10, "fixed": {clamp}, "loads": {load}}}}}"#), dev, is_gpu)?;
             vec![chk("conjugate gradients on the device against the direct solver", f(&b, "max_displacement"), f(&a, "max_displacement"), 1e-6, "m")]
         }
+        // (the block eigen-solver needs double precision: a device without it has no such case)
+        "cantilever-block-modes" if !dev.double() => vec![],
         "cantilever-block-modes" => {
             let stub = beam.replace(&format!("{l}"), "5e-05");
             let a = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "modal", "method": "direct", "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;

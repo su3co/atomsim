@@ -255,7 +255,7 @@ impl<'a, 'm> Emech<'a, 'm> {
         let c0 = cap(u)?;
         let vbias = self.estat.terminals[terminal].voltage * scale;
         let eta = vbias * dcdq;
-        let lam = modes.lambda[mode] + self.softening(u, scale, &ModalResult { freqs: vec![modes.freqs[mode]], lambda: vec![modes.lambda[mode]], shapes: vec![s.clone()], effective_mass: vec![modes.effective_mass[mode]] })?[0];
+        let lam = modes.lambda[mode] + self.softening(u, scale, &ModalResult { freqs: vec![modes.freqs[mode]], lambda: vec![modes.lambda[mode]], shapes: vec![s.clone()], effective_mass: vec![modes.effective_mass[mode]], info: None })?[0];
         if eta == 0.0 || lam <= 0.0 {
             bail!("mode {mode} is not transduced by terminal {terminal} at this bias (or is unstable)");
         }
@@ -346,7 +346,7 @@ mod tests {
         // (the plate also shears and rocks on the layer at lower frequencies)
         let all = mech.modal(6, None, None).unwrap();
         let i = (0..all.freqs.len()).max_by(|a, b| all.effective_mass[*a][2].partial_cmp(&all.effective_mass[*b][2]).unwrap()).unwrap();
-        let modes = ModalResult { freqs: vec![all.freqs[i]], lambda: vec![all.lambda[i]], shapes: vec![all.shapes[i].clone()], effective_mass: vec![all.effective_mass[i]] };
+        let modes = ModalResult { freqs: vec![all.freqs[i]], lambda: vec![all.lambda[i]], shapes: vec![all.shapes[i].clone()], effective_mass: vec![all.effective_mass[i]], info: None };
         let g = &model.grid;
         let plate = g.node(1, 1, g.z.iter().position(|z| (z - (T + GAP)).abs() < 1e-12).unwrap());
         let gd = GAP + b.u[3 * plate + 2];

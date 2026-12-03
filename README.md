@@ -7,9 +7,9 @@ one structured grid, on CPUs and GPUs.**
 atomsim is to mechanics what [lightsim](https://developer.su3labs.com/lightsim/)
 is to light. A device is a stack of patterned layers on a rectilinear grid;
 every physics is a sum of brick-element matrices over that grid, applied
-matrix-free on a GPU (kernels written in Rust, compiled to PTX with NVIDIA's
-cuda-oxide) or assembled and factorised on a CPU. No mesher and no external
-solver are involved.
+matrix-free on a GPU (NVIDIA through CUDA; AMD, NVIDIA and Intel through
+Vulkan; Apple through Metal) or assembled and factorised on a CPU. No mesher
+and no external solver are involved.
 
 ![The first three flexural modes of a polysilicon cantilever](docs/img/cantilever_modes.png)
 
@@ -17,10 +17,12 @@ solver are involved.
 
 Version 0.1.0 is a private preview. What is in it is validated against
 closed-form results: `atomsim validate` runs 20 checks, all within tolerance,
-most within 0.02 % ([validation](docs/validation.md)). The CUDA backend
-agrees with the CPU on an NVIDIA RTX PRO 6000 (its tests and the same 20
-checks pass there) and advances 900 million nodes per second in explicit
-runs, eight times the rate of 128 CPU threads
+most within 0.02 % ([validation](docs/validation.md)). The GPU backends
+agree with the CPU on an NVIDIA RTX PRO 6000 and a GB10 (CUDA), an AMD
+Radeon 8060S (Vulkan) and an Apple M4 Pro (Metal): their tests and the same
+checks pass there. An explicit run advances 900 million nodes per second on
+the RTX card, eight times the rate of 128 CPU threads, and 200 million on
+the integrated Radeon and on the M4 Pro
 ([GPU backend](docs/guide/gpu.md)). The
 [feature table](docs/features.md) says what is covered against the modules of
 a commercial multiphysics package, and what is not yet.
@@ -51,7 +53,8 @@ a commercial multiphysics package, and what is not yet.
   Reynolds equation with rarefaction), anchor loss through perfectly matched
   layers, material loss factors.
 - **GPU:** the lattice operator, conjugate gradients, the block eigen-solver
-  and explicit time stepping as CUDA kernels in double precision.
+  and explicit time stepping as kernels for CUDA and, through wgpu, for
+  Vulkan and Metal; double precision wherever the GPU has it.
 - **Layouts:** models from polygons on layers with a layer stack, or from a
   gdsfactory component.
 
@@ -62,16 +65,18 @@ GPUs, CUDA 13):
 
 ```bash
 pip install maturin
-maturin develop --release                    # CPU
-maturin develop --release --features cuda    # with the CUDA backend
-cargo build --release -p atomsim-cli         # the `atomsim` command (same --features)
+maturin develop --release                           # CPU
+maturin develop --release --features cuda,vulkan    # Linux: NVIDIA through CUDA; AMD, NVIDIA, Intel through Vulkan
+maturin develop --release --features metal          # macOS: Apple GPUs
+cargo build --release -p atomsim-cli                # the `atomsim` command (same --features)
 ```
 
 It builds and passes its tests and its validation suite on Linux (x86_64 and
 aarch64), macOS (Apple silicon and Intel) and Windows (x86_64): the `wheels`
-workflow builds a wheel for each (the Linux ones with the CUDA backend, whose
-driver is loaded at run time), installs it in a clean environment with
-Python 3.10 and 3.14 and runs the tests there on the CPU.
+workflow builds a wheel for each (the Linux ones with the CUDA and Vulkan
+backends, the macOS ones with the Metal backend; the drivers are loaded at
+run time), installs it in a clean environment with Python 3.10 and 3.14 and
+runs the tests there on the CPU, and on the runner's Metal device on macOS.
 
 ## Example
 
@@ -95,7 +100,8 @@ print(round(res.q_film[0], 1))     # squeeze-film quality factor of the first mo
 14.6
 ```
 
-`device="cuda:0"` runs the iterative and time-domain solvers on a GPU. The
+`device="cuda:0"` (or `"vulkan:0"`, `"metal:0"`) runs the iterative and
+time-domain solvers on a GPU. The
 [quick start](docs/guide/quickstart.md) continues from here.
 
 ## Links
