@@ -76,7 +76,7 @@ def test_gyroscope_and_its_circuit_model():
     assert 2.4e4 < f[0] < 2.6e4 and 1.02 < f[1] / f[0] < 1.07
     assert checked >= (9 if out else 5)
     if out:
-        assert "B0f" in out["netlist"] and ".subckt gyro t_mass t_anchor t_dp t_dn t_sp t_sn wx wy wz" in out["netlist"]
+        assert "B0f" in out["netlist"] and ".subckt gyro t_mass t_anchor t_dp t_dn t_sp t_sn wx wy wz q0=1000 q1=1000" in out["netlist"]
 
 
 def test_validation_suite():

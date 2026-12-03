@@ -122,9 +122,11 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
     The model is nonlinear in the voltages, so the bias is applied in the
     circuit, not here.
 
-    `q` is the quality factor of every mode, or one per mode. `modes` keeps
-    some modes (indices); the default is all. Couplings smaller than `drop`
-    times the largest of their kind are left out.
+    `q` is the quality factor of every mode, or one per mode: the default of
+    the subcircuit parameter `q<mode>` (an instance may set it, as in
+    `X1 ... mems q0=5000`). `modes` keeps some modes (indices); the default
+    is all. Couplings smaller than `drop` times the largest of their kind are
+    left out.
     """
     m = rom.meta
     lam = list(m["lambda"])
@@ -149,7 +151,7 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
     bigg = max((abs(g[i][j]).max() for i in keep for j in keep), default=0.0)
     out = [f"* reduced-order model written by atomsim: {len(keep)} modes, terminals {', '.join(terms)}",
            f"* modal coordinates of unit modal mass; mode k: velocity i(V{{k}}q), displacement v(d{{k}})/lambda",
-           f".subckt {name} {' '.join(pins + extra)}"]
+           f".subckt {name} {' '.join(pins + extra)} {' '.join(f'q{i}={qs[n]:g}' for n, i in enumerate(keep))}"]
     for p in extra:
         out.append(f"R{p} {p} 0 1g")
     disp = {i: f"(v(d{i})*{1.0 / lam[i]:.12e})" for i in keep}
@@ -175,7 +177,7 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
                 f"B{i}f f{i} 0 V = {_terms(force)}",
                 f"V{i}q f{i} a{i} 0",
                 f"L{i} a{i} b{i} 1",
-                f"R{i} b{i} d{i} {w / qs[n]:.12e}",
+                f"R{i} b{i} d{i} {{{w:.12e}/q{i}}}",
                 f"C{i} d{i} 0 {1.0 / lam[i]:.12e}"]
     for k in range(nt):
         charge = []

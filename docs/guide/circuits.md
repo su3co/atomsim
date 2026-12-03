@@ -53,6 +53,11 @@ kept mode, every terminal, and the rotation and acceleration of the chip.
 | `wx wy wz` | rotation rate of the chip: 1 V is 1 rad/s (with `rate=True`, the default) |
 | `ax ay az` | acceleration of the chip: 1 V is 1 m/s^2 (with `acceleration=True`) |
 
+The quality factor of each mode is a parameter of the subcircuit, `q0`,
+`q1`, ... (named by the mode's index), with the values given to
+`rom_netlist` as defaults: `X1 ... gyro q0=5000 q1=5000` changes them for one
+instance, for example for another package pressure.
+
 Inside, each mode is a loop whose current is the modal velocity and whose
 voltages are modal forces: 1 H (unit modal mass), a capacitor `1 / lambda`
 (the stiffness) and a resistor `omega / Q` (the damping, whose thermal noise
