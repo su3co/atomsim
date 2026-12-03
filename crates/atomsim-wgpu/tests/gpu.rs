@@ -1,10 +1,10 @@
 //! CPU against a Vulkan or Metal device: the same solvers on both must
-//! agree. The device is the one named by `ATOMSIM_WGPU_DEVICE` (`vulkan:0`,
-//! `metal:0`, ...), else the first GPU listed (a software device such as
-//! llvmpipe is used only when named: it takes minutes); the tests pass
-//! trivially on a machine without any. A device in double precision must
-//! agree with the CPU as the CUDA backend does; one in single precision
-//! (Metal) to what single precision allows.
+//! agree. The tests run on the device named by `ATOMSIM_WGPU_DEVICE`
+//! (`vulkan:0`, `metal:0`, ...; `auto` takes the first GPU listed) and pass
+//! without running when it is not set: a test run must not take a GPU that
+//! someone else is using. A device in double precision must agree with the
+//! CPU as the CUDA backend does; one in single precision (Metal) to what
+//! single precision allows.
 
 use atomsim_core::device::{Cpu, Device, Source, explicit, signal};
 use atomsim_core::mech::{Fixed, Load, Mech, Solver};
@@ -12,16 +12,23 @@ use atomsim_core::model::{Model, ModelSpec, Region};
 use atomsim_wgpu::{Api, Wgpu};
 
 fn gpu() -> Option<Wgpu> {
-    let named = std::env::var("ATOMSIM_WGPU_DEVICE").ok();
-    let (api, index) = match &named {
-        Some(s) => Api::parse(s).unwrap_or_else(|| panic!("ATOMSIM_WGPU_DEVICE={s}: expected vulkan:N or metal:N")),
-        None => match atomsim_wgpu::all_devices().iter().find(|d| d.kind != "CPU") {
+    let named = match std::env::var("ATOMSIM_WGPU_DEVICE") {
+        Ok(s) => s,
+        Err(_) => {
+            eprintln!("ATOMSIM_WGPU_DEVICE is not set: skipping");
+            return None;
+        }
+    };
+    let (api, index) = if named == "auto" {
+        match atomsim_wgpu::all_devices().iter().find(|d| d.kind != "CPU") {
             Some(d) => (d.api, d.index),
             None => {
                 eprintln!("no Vulkan or Metal GPU: skipping");
                 return None;
             }
-        },
+        }
+    } else {
+        Api::parse(&named).unwrap_or_else(|| panic!("ATOMSIM_WGPU_DEVICE={named}: expected vulkan:N, metal:N or auto"))
     };
     let dev = Wgpu::new(api, index).expect("opening the device");
     eprintln!("device: {}", dev.name());

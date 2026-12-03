@@ -326,6 +326,8 @@ jobs:
       - run: cargo test --locked --release -p atomsim-core
       # the portable backend: on the Metal device of the macOS runner (single precision); Windows runners have no Vulkan device, the tests pass without one
       - run: cargo test --locked --release -p atomsim-wgpu -- --test-threads 1 --nocapture
+        env:
+          ATOMSIM_WGPU_DEVICE: auto
       - run: cargo run --locked --release -p atomsim-cli -- validate
 
   # ----------------------------------------------------------------- release

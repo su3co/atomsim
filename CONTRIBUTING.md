@@ -26,7 +26,7 @@ On a machine with an NVIDIA GPU, also:
 
 ```bash
 cargo test -p atomsim-cuda                 # the GPU against the CPU
-cargo test -p atomsim-wgpu                 # a Vulkan or Metal GPU against the CPU (ATOMSIM_WGPU_DEVICE=vulkan:0 names one)
+ATOMSIM_WGPU_DEVICE=vulkan:0 cargo test -p atomsim-wgpu   # a Vulkan or Metal GPU against the CPU (skipped unless a device is named; auto takes the first)
 atomsim validate --device cuda:0           # built with --features cuda
 ```
 
