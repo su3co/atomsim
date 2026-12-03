@@ -1,0 +1,2 @@
+# The sources are formatted by hand (long lines, as in lightsim); `cargo fmt` must not rewrite them.
+disable_all_formatting = true

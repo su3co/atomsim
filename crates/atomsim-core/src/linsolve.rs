@@ -1,16 +1,18 @@
 //! Linear solvers, all faer's: sparse direct factorisations (supernodal
-//! Cholesky and LU, multithreaded) and preconditioned conjugate gradients
-//! over an operator given as a function ([`FnOp`]).
+//! Cholesky and LU) and preconditioned conjugate gradients over an operator
+//! given as a function ([`FnOp`]).
 
 use crate::scalar::Scalar;
 use crate::sparse::Csr;
 use anyhow::{Result, anyhow};
-use faer::linalg::solvers::Solve;
+use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::sparse::SparseColMat;
+use faer::sparse::linalg::{cholesky as faer_cholesky, lu as faer_lu};
+use faer::{Conj, MatMut, Par, Side};
 
 enum Fact<T: Scalar> {
-    Lu(faer::sparse::linalg::solvers::Lu<usize, T>),
-    Llt(faer::sparse::linalg::solvers::Llt<usize, T>),
+    Lu { symbolic: faer_lu::SymbolicLu<usize>, numeric: faer_lu::NumericLu<usize, T> },
+    Llt { symbolic: faer_cholesky::SymbolicCholesky<usize>, values: Vec<T> },
 }
 
 /// A factorised sparse matrix.
@@ -19,15 +21,37 @@ pub struct Direct<T: Scalar> {
     n: usize,
     /// symmetric scaling applied before the factorisation (empty: none)
     scale: Vec<f64>,
+    work: Work,
 }
 
-/// Number of tasks faer splits its factorisations into: fixed, so that the
-/// results have the same bits whatever the number of threads.
-pub const FAER_TASKS: usize = 8;
+/// What a factorisation costs, from the structure of the matrix alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Work {
+    /// Multiplications of the factorisation.
+    pub flops: f64,
+    /// Size of the largest dense block (front) of the elimination.
+    pub front: usize,
+    /// Tasks the factorisation and the solves are split into.
+    pub tasks: usize,
+}
 
+/// Tasks of a factorisation with large dense blocks: fixed, so that the
+/// results have the same bits whatever the number of threads.
+pub const TASKS: usize = 8;
+/// Size of the largest dense block from which a factorisation is split into
+/// [`TASKS`]: below it the blocks are too small to share out and one thread
+/// is faster. Measured with `examples/direct_bench.rs` (Cholesky, one thread
+/// against eight tasks): a plate of 120 x 120 x 2 elements (largest block
+/// 1899) in 1.0 s against 2.9 s, a block of 16^3 (2184) in 0.22 s against
+/// 0.33 s, a block of 28^3 (6504) in 4.4 s against 2.9 s, a block of 36^3
+/// (11 553) in 19.8 s against 8.5 s.
+pub const SPLIT_FRONT: usize = 5000;
+
+/// faer's own parallelism (the dense eigen-solver of a projected problem):
+/// one thread, set once.
 pub(crate) fn fixed_parallelism() {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| faer::set_global_parallelism(faer::Par::rayon(FAER_TASKS)));
+    ONCE.call_once(|| faer::set_global_parallelism(Par::Seq));
 }
 
 fn to_faer<T: Scalar>(a: &Csr<T>) -> Result<SparseColMat<usize, T>> {
@@ -35,12 +59,55 @@ fn to_faer<T: Scalar>(a: &Csr<T>) -> Result<SparseColMat<usize, T>> {
     SparseColMat::try_new_from_triplets(a.nrows, a.ncols, &a.faer_triplets()).map_err(|e| anyhow!("sparse matrix: {e:?}"))
 }
 
+/// The cost of eliminating a matrix with the pattern of a symbolic Cholesky
+/// factorisation: per supernode of `w` columns with `r` rows below them,
+/// `w^3 / 3 + w^2 r + w r^2` multiplications in a block of size `w + r`.
+fn work_of(symbolic: &faer_cholesky::SymbolicCholesky<usize>) -> (f64, usize) {
+    match symbolic.raw() {
+        faer_cholesky::SymbolicCholeskyRaw::Supernodal(s) => {
+            let (begin, end, rows) = (s.supernode_begin(), s.supernode_end(), s.col_ptr_for_row_idx());
+            let (mut flops, mut front) = (0.0f64, 0usize);
+            for k in 0..s.n_supernodes() {
+                let (w, r) = (end[k] - begin[k], rows[k + 1] - rows[k]);
+                let (wf, rf) = (w as f64, r as f64);
+                flops += wf * wf * wf / 3.0 + wf * wf * rf + wf * rf * rf;
+                front = front.max(w + r);
+            }
+            (flops, front)
+        }
+        // column by column: faer found no dense blocks worth forming
+        faer_cholesky::SymbolicCholeskyRaw::Simplicial(_) => (symbolic.len_val() as f64, 1),
+    }
+}
+
+fn par_of(tasks: usize) -> Par {
+    if tasks <= 1 { Par::Seq } else { Par::rayon(tasks) }
+}
+
 impl<T: Scalar> Direct<T> {
     /// LU with partial pivoting (any square non-singular matrix).
     pub fn lu(a: &Csr<T>) -> Result<Self> {
+        Direct::lu_with(a, None)
+    }
+
+    /// [`Direct::lu`] split into `tasks` (none: by the size of the dense
+    /// blocks, see [`SPLIT_FRONT`]).
+    pub fn lu_with(a: &Csr<T>, tasks: Option<usize>) -> Result<Self> {
         let m = to_faer(a)?;
-        let lu = m.sp_lu().map_err(|e| anyhow!("sparse LU failed (singular matrix: is the model fully constrained?): {e:?}"))?;
-        Ok(Direct { fact: Fact::Lu(lu), n: a.nrows, scale: vec![] })
+        let n = a.nrows;
+        let fail = |e: &dyn std::fmt::Debug| anyhow!("sparse LU failed (singular matrix: is the model fully constrained?): {e:?}");
+        // the dense blocks of the elimination, from the Cholesky analysis of the same pattern
+        let (flops, front) = match tasks {
+            Some(_) => (0.0, 0),
+            None => work_of(&faer_cholesky::factorize_symbolic_cholesky(m.symbolic(), Side::Lower, Default::default(), Default::default()).map_err(|e| fail(&e))?),
+        };
+        let tasks = tasks.unwrap_or(if front >= SPLIT_FRONT { TASKS } else { 1 });
+        let par = par_of(tasks);
+        let symbolic = faer_lu::factorize_symbolic_lu(m.symbolic(), Default::default()).map_err(|e| fail(&e))?;
+        let mut numeric = faer_lu::NumericLu::new();
+        let mut mem = MemBuffer::try_new(symbolic.factorize_numeric_lu_scratch::<T>(par, Default::default())).map_err(|e| fail(&e))?;
+        symbolic.factorize_numeric_lu(&mut numeric, m.as_ref(), par, MemStack::new(&mut mem), Default::default()).map_err(|e| fail(&e))?;
+        Ok(Direct { fact: Fact::Lu { symbolic, numeric }, n, scale: vec![], work: Work { flops: 2.0 * flops, front, tasks } })
     }
 
     /// LU of the symmetrically equilibrated matrix `D a D`, `D = 1 / sqrt|a_ii|`:
@@ -64,14 +131,34 @@ impl<T: Scalar> Direct<T> {
 
     /// Cholesky (Hermitian positive definite).
     pub fn cholesky(a: &Csr<T>) -> Result<Self> {
+        Direct::cholesky_with(a, None)
+    }
+
+    /// [`Direct::cholesky`] split into `tasks` (none: by the size of the
+    /// dense blocks, see [`SPLIT_FRONT`]).
+    pub fn cholesky_with(a: &Csr<T>, tasks: Option<usize>) -> Result<Self> {
         let m = to_faer(a)?;
-        let l = m.sp_cholesky(faer::Side::Lower).map_err(|e| anyhow!("sparse Cholesky failed (matrix not positive definite: is the model constrained against rigid motion?): {e:?}"))?;
-        Ok(Direct { fact: Fact::Llt(l), n: a.nrows, scale: vec![] })
+        let n = a.nrows;
+        let fail = |e: &dyn std::fmt::Debug| anyhow!("sparse Cholesky failed (matrix not positive definite: is the model constrained against rigid motion?): {e:?}");
+        let symbolic = faer_cholesky::factorize_symbolic_cholesky(m.symbolic(), Side::Lower, Default::default(), Default::default()).map_err(|e| fail(&e))?;
+        let (flops, front) = work_of(&symbolic);
+        let tasks = tasks.unwrap_or(if front >= SPLIT_FRONT { TASKS } else { 1 });
+        let par = par_of(tasks);
+        let mut values = vec![T::default(); symbolic.len_val()];
+        let mut mem = MemBuffer::try_new(symbolic.factorize_numeric_llt_scratch::<T>(par, Default::default())).map_err(|e| fail(&e))?;
+        symbolic.factorize_numeric_llt::<T>(&mut values, m.as_ref(), Side::Lower, Default::default(), par, MemStack::new(&mut mem), Default::default()).map_err(|e| fail(&e))?;
+        Ok(Direct { fact: Fact::Llt { symbolic, values }, n, scale: vec![], work: Work { flops, front, tasks } })
     }
 
     /// Cholesky when it succeeds, else LU.
     pub fn spd_or_lu(a: &Csr<T>) -> Result<Self> {
         Direct::cholesky(a).or_else(|_| Direct::lu(a))
+    }
+
+    /// What this factorisation cost (an LU reports twice the multiplications
+    /// of the Cholesky factorisation of its pattern).
+    pub fn work(&self) -> Work {
+        self.work
     }
 
     pub fn solve_in_place(&self, b: &mut [T]) {
@@ -81,10 +168,17 @@ impl<T: Scalar> Direct<T> {
                 *v = v.scale(*s);
             }
         }
-        let v = faer::MatMut::from_column_major_slice_mut(b, self.n, 1);
+        let par = par_of(self.work.tasks);
+        let v = MatMut::from_column_major_slice_mut(b, self.n, 1);
         match &self.fact {
-            Fact::Lu(f) => f.solve_in_place(v),
-            Fact::Llt(f) => f.solve_in_place(v),
+            Fact::Lu { symbolic, numeric } => {
+                let mut mem = MemBuffer::new(symbolic.solve_in_place_scratch::<T>(1, par));
+                faer_lu::LuRef::<'_, usize, T>::new_unchecked(symbolic, numeric).solve_in_place_with_conj(Conj::No, v, par, MemStack::new(&mut mem));
+            }
+            Fact::Llt { symbolic, values } => {
+                let mut mem = MemBuffer::new(symbolic.solve_in_place_scratch::<T>(1, par));
+                faer_cholesky::LltRef::<'_, usize, T>::new(symbolic, values).solve_in_place_with_conj(Conj::No, v, par, MemStack::new(&mut mem));
+            }
         }
         if !self.scale.is_empty() {
             for (v, s) in b.iter_mut().zip(&self.scale) {

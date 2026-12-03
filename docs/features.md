@@ -87,9 +87,27 @@ map of the gaps as much as of the coverage.
 | Capability | atomsim |
 |---|---|
 | GPU acceleration | conjugate gradients, the block eigen-solver and explicit time stepping on NVIDIA GPUs (CUDA), verified against the CPU; 900 million node updates per second in explicit runs |
+| Sparse direct solver | faer's supernodal Cholesky and LU; on one thread, or split into eight tasks when the elimination has a dense block of 5000 unknowns or more (a solid block of a hundred thousand unknowns), which the solver reads from the structure of the matrix |
 | Multigrid preconditioning | no (Jacobi) |
 | Several GPUs, several machines | no |
 | Reduced-order models | equivalent circuits of single modes; modal models with every terminal, the capacitance to second order, rotation and acceleration, written as SPICE subcircuits |
+
+`cargo run --release -p atomsim-core --example direct_bench` factorises the
+stiffness matrix of six structures on one thread and in eight tasks (seconds,
+best of three, on a workstation of 128 threads):
+
+| Structure (elements) | Unknowns | Largest dense block | One thread | Eight tasks | The solver takes |
+|---|---|---|---|---|---|
+| Beam, 200 x 4 x 4 | 15 000 | 195 | 0.044 | 0.152 | one thread |
+| Plate, 60 x 60 x 2 | 32 940 | 873 | 0.20 | 0.58 | one thread |
+| Plate, 120 x 120 x 2 | 130 680 | 1 899 | 1.03 | 2.92 | one thread |
+| Block, 16 x 16 x 16 | 13 872 | 2 184 | 0.22 | 0.33 | one thread |
+| Block, 28 x 28 x 28 | 70 644 | 6 504 | 4.39 | 2.88 | eight tasks |
+| Block, 36 x 36 x 36 | 147 852 | 11 553 | 19.8 | 8.45 | eight tasks |
+
+The thin structures of MEMS have small dense blocks, which eight tasks only
+slow down; the number of tasks is fixed, so a result has the same bits on
+any number of threads.
 
 ## Roadmap
 
