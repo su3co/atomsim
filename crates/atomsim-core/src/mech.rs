@@ -491,6 +491,38 @@ impl<'m> Mech<'m> {
         Ok(out)
     }
 
+    /// The Coriolis coupling of two displacement fields in a rotating frame:
+    /// `g = integral rho (a x b) dV`. For mode shapes of unit modal mass, a
+    /// rotation rate `Omega` (rad/s) puts the force `2 (Omega . g) dq_b/dt`
+    /// on mode `a` and the opposite on mode `b`. Two orthogonal rigid
+    /// translations of the same mass have `|g| = 1`: the angular gain of an
+    /// ideal vibratory gyroscope.
+    pub fn coriolis(&self, a: &[f64], b: &[f64]) -> [f64; 3] {
+        let mb = self.m.apply_vec(b);
+        let mut g = [0.0; 3];
+        for (x, y) in a.chunks(3).zip(mb.chunks(3)) {
+            g[0] += x[1] * y[2] - x[2] * y[1];
+            g[1] += x[2] * y[0] - x[0] * y[2];
+            g[2] += x[0] * y[1] - x[1] * y[0];
+        }
+        g
+    }
+
+    /// Participation of a displacement field in a rigid translation along
+    /// each axis, `integral rho a . e dV`: an acceleration `acc` of the frame
+    /// puts the force `-(participation . acc)` on a mode of unit modal mass.
+    /// Its squares are the effective masses.
+    pub fn participation(&self, a: &[f64]) -> [f64; 3] {
+        let ma = self.m.apply_vec(a);
+        let mut p = [0.0; 3];
+        for c in ma.chunks(3) {
+            p[0] += c[0];
+            p[1] += c[1];
+            p[2] += c[2];
+        }
+        p
+    }
+
     /// Frequency response to the load `f` (the amplitude of a harmonic
     /// force) at each of `freqs` (Hz), solved directly with the complex
     /// dynamic stiffness `K (1 + i eta) + i omega C - omega^2 M`. `visit`
@@ -756,6 +788,32 @@ mod tests {
             assert!((rx + p * w * t).abs() < 1e-6 * p * w * t);
             assert!((r.strain_energy - 0.5 * p * p / e * l * w * t).abs() < 1e-6 * r.strain_energy);
         }
+    }
+
+    #[test]
+    fn coriolis_coupling_and_participation_of_rigid_motions() {
+        let (l, w, t, rho) = (30e-6, 20e-6, 10e-6, 2320.0);
+        let model = beam_model(l, w, t, [6, 4, 2], Material::isotropic("m", 160e9, 0.2, rho));
+        let mech = Mech::new(&model, &[], true).unwrap();
+        let n = mech.n_lattice();
+        let mass = rho * l * w * t;
+        let field = |f: &dyn Fn([f64; 3]) -> [f64; 3]| -> Vec<f64> { (0..n / 3).flat_map(|k| f(model.grid.node_pos(k))).collect() };
+        let s = 1.0 / mass.sqrt();
+        let (tx, ty) = (field(&|_| [s, 0.0, 0.0]), field(&|_| [0.0, s, 0.0]));
+        // two orthogonal translations of unit modal mass: the angular gain is one, about z
+        let g = mech.coriolis(&tx, &ty);
+        assert!(g[0].abs() < 1e-12 && g[1].abs() < 1e-12 && (g[2] - 1.0).abs() < 1e-12, "{g:?}");
+        let back = mech.coriolis(&ty, &tx);
+        assert!((back[2] + 1.0).abs() < 1e-12);
+        assert!(mech.coriolis(&tx, &tx).iter().all(|v| v.abs() < 1e-12));
+        // a translation and the rotation about z through the origin: z times mass times the centroid's x
+        let rot = field(&|p| [-p[1], p[0], 0.0]);
+        let ux = field(&|_| [1.0, 0.0, 0.0]);
+        let gr = mech.coriolis(&ux, &rot);
+        assert!((gr[2] - mass * l / 2.0).abs() < 1e-9 * mass * l, "{gr:?}");
+        // participation: the mass along the direction of a unit translation
+        let px = mech.participation(&ux);
+        assert!((px[0] - mass).abs() < 1e-12 * mass && px[1].abs() < 1e-24 && px[2].abs() < 1e-24, "{px:?}");
     }
 
     #[test]

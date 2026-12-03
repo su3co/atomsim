@@ -213,6 +213,24 @@ pub enum Study {
         #[serde(default = "yes")]
         incompatible: bool,
     },
+    /// A reduced-order model for a circuit simulator: the modes, their
+    /// Coriolis couplings and participation factors, and the capacitance
+    /// matrix of the terminals with its first and second derivatives along
+    /// every mode (the terminal voltages are not used: the model holds for
+    /// any).
+    Rom {
+        fixed: Vec<Fixed>,
+        terminals: Vec<Terminal>,
+        #[serde(default)]
+        domain: Region,
+        n_modes: usize,
+        /// Largest displacement of a mode in the differences of the
+        /// capacitance, as a fraction of the smallest cell.
+        #[serde(default = "default_rom_step")]
+        step: f64,
+        #[serde(default = "yes")]
+        incompatible: bool,
+    },
     /// Equilibrium at bias voltages: displacement, capacitance and the
     /// softened modes at each factor on the terminal voltages.
     Bias {
@@ -307,6 +325,10 @@ pub enum Study {
 
 fn default_pull_steps() -> usize {
     30
+}
+
+fn default_rom_step() -> f64 {
+    0.02
 }
 
 /// An array of the results: row-major `data` of the given `shape`. Complex
@@ -606,6 +628,42 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.set("displacement", json!(p.displacement));
             out.set("curve", json!(p.curve));
             out.set("control_position", json!(model.grid.node_pos(p.control / 3)));
+        }
+        Study::Rom { fixed, terminals, domain, n_modes, step, incompatible } => {
+            let mech = Mech::new(&model, fixed, *incompatible)?;
+            let es = Estat::new(&model, terminals, domain)?;
+            let modes = mech.modal(*n_modes, None, None)?;
+            let h = model.grid.min_cell();
+            let cap = |u: &[f64]| -> Result<Vec<Vec<f64>>> {
+                let d = es.mesh_displacement(&mech.active, u)?;
+                es.capacitance(Some(&d))
+            };
+            // the undeformed state through the same moving-mesh evaluation as the displaced ones,
+            // so that the second difference holds the curvature and nothing else
+            let c0 = cap(&vec![0.0; mech.n_lattice()])?;
+            let nt = c0.len();
+            let (mut dc, mut d2c) = (vec![], vec![]);
+            for shape in &modes.shapes {
+                // central differences at a displacement of `step` cells
+                let top = shape.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                let a = *step * h / top;
+                let up: Vec<f64> = shape.iter().map(|v| a * v).collect();
+                let dn: Vec<f64> = shape.iter().map(|v| -a * v).collect();
+                let (cp, cm) = (cap(&up)?, cap(&dn)?);
+                dc.push((0..nt).map(|i| (0..nt).map(|j| (cp[i][j] - cm[i][j]) / (2.0 * a)).collect::<Vec<f64>>()).collect::<Vec<_>>());
+                d2c.push((0..nt).map(|i| (0..nt).map(|j| (cp[i][j] - 2.0 * c0[i][j] + cm[i][j]) / (a * a)).collect::<Vec<f64>>()).collect::<Vec<_>>());
+            }
+            let nm = modes.shapes.len();
+            let coriolis: Vec<Vec<[f64; 3]>> = (0..nm).map(|i| (0..nm).map(|j| mech.coriolis(&modes.shapes[i], &modes.shapes[j])).collect()).collect();
+            let participation: Vec<[f64; 3]> = modes.shapes.iter().map(|s| mech.participation(s)).collect();
+            out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
+            out.set("lambda", json!(modes.lambda));
+            out.set("capacitance", json!(c0));
+            out.set("dcapacitance", json!(dc));
+            out.set("d2capacitance", json!(d2c));
+            out.set("coriolis", json!(coriolis));
+            out.set("participation", json!(participation));
+            modal_meta(&mut out, &modes);
         }
         Study::Bias { fixed, terminals, domain, scales, n_modes, motional, q, loads, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;

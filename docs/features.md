@@ -53,7 +53,8 @@ map of the gaps as much as of the coverage.
 | Anchor loss with perfectly matched layers | partly: implemented, checked in one dimension only |
 | Joule heating and thermal expansion | yes |
 | Temperature-dependent material properties | no |
-| Lumped ports and circuits | equivalent circuits exported to SPICE |
+| Lumped ports and circuits | equivalent circuits and reduced-order models exported to SPICE |
+| Rotating frame: Coriolis coupling of modes (gyroscopes) | yes, in the reduced-order model; no centrifugal softening |
 | Electrostriction, ferroelectric hysteresis | no |
 | Fluid-structure interaction with flow | no |
 
@@ -87,7 +88,7 @@ map of the gaps as much as of the coverage.
 | GPU acceleration | written for conjugate gradients, the block eigen-solver and explicit time stepping; not yet verified on a GPU |
 | Multigrid preconditioning | no (Jacobi) |
 | Several GPUs, several machines | no |
-| Reduced-order models | equivalent circuits of single modes |
+| Reduced-order models | equivalent circuits of single modes; modal models with every terminal, the capacitance to second order, rotation and acceleration, written as SPICE subcircuits |
 
 ## Roadmap
 

@@ -48,6 +48,37 @@ def test_resonator_into_a_circuit():
     assert 0 < loss < 1.0 and 5e7 < bandwidth < 4e8
 
 
+def test_gyroscope_and_its_circuit_model():
+    """The reduced-order model of the gyroscope against closed forms, and its
+    SPICE subcircuit (run by electronsim, if installed) against the model."""
+    (rom, out), rows = importlib.import_module("gyroscope").run("cpu")
+    tolerance = {
+        "moving mass": 0.02,
+        "angular gain": 0.01,
+        "drive electrode capacitance": 0.35,    # the reference has no fringing field
+        "its slope": 0.20,
+        "its curvature": 0.15,
+        "drive resonance at 10 V bias": 2e-4,
+        "drive velocity amplitude": 2e-3,
+        "scale factor (circuit": 2e-3,
+        "Brownian rate noise": 5e-3,
+    }
+    checked = 0
+    for quantity, value, ref, _unit in rows:
+        assert np.isfinite(value), quantity
+        if ref is None:
+            continue
+        tol = next(t for key, t in tolerance.items() if quantity.startswith(key))
+        assert abs(value - ref) <= tol * abs(ref), f"{quantity}: {value} against {ref}"
+        checked += 1
+    # the two modes are the two in-plane translations, a few per cent apart
+    f = rom.frequencies
+    assert 2.4e4 < f[0] < 2.6e4 and 1.02 < f[1] / f[0] < 1.07
+    assert checked >= (9 if out else 5)
+    if out:
+        assert "B0f" in out["netlist"] and ".subckt gyro t_mass t_anchor t_dp t_dn t_sp t_sn wx wy wz" in out["netlist"]
+
+
 def test_validation_suite():
     rows = am.validate("cpu", verbose=False)
     assert len(rows) >= 20

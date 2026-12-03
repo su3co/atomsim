@@ -34,8 +34,10 @@ a commercial multiphysics package, and what is not yet.
   stiffness of beam theory, without shear locking.
 - **Electrostatics and electromechanics:** capacitance matrices, floating
   electrodes, Maxwell-stress forces, a moving mesh in the air gap, bias
-  points, pull-in voltage, electrostatic spring softening and the equivalent
-  circuit (Rm, Lm, Cm, C0) of a resonator.
+  points, pull-in voltage, electrostatic spring softening, the equivalent
+  circuit (Rm, Lm, Cm, C0) of a resonator, and reduced-order models of whole
+  devices (several modes, every electrode, rotation and acceleration of the
+  chip) written as SPICE subcircuits.
 - **Piezoelectricity:** actuation and sensing, resonance and anti-resonance,
   effective coupling, admittance curves, and a Butterworth-Van Dyke fit
   written as a SPICE subcircuit.
@@ -93,7 +95,8 @@ print(round(res.q_film[0], 1))     # squeeze-film quality factor of the first mo
 - [Quick start](docs/guide/quickstart.md) and [studies](docs/guide/studies.md)
 - [Examples](docs/guide/examples.md): resonator, pressure sensor, comb drive,
   thin-film bulk acoustic resonator, thermal actuator, pull-in, RF switch,
-  accelerometer, elastic pulse, and a resonator carried into a filter circuit
+  accelerometer, gyroscope (with its circuit model and read-out), elastic
+  pulse, and a resonator carried into a filter circuit
 - [Validation](docs/validation.md)
 - [Features against a commercial multiphysics package](docs/features.md)
 - [electronsim](https://developer.su3labs.com/electronsim/), the circuit

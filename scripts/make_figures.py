@@ -165,9 +165,64 @@ def draw(data, theme):
     save(fig, "validation", theme)
 
 
+def compute_gyroscope():
+    """The gyroscope example, and the output of its read-out at 1 rad/s over
+    the drive frequency (needs electronsim)."""
+    import electronsim as es
+    import gyroscope
+
+    (rom, out), _ = gyroscope.run("cpu")
+    f = np.linspace(24.2e3, 26.6e3, 1201)
+    resp = []
+    for rate in (0.0, 1.0):
+        net = gyroscope.bench(out["netlist"], rate=rate).replace("{fdrive}", f"{out['fd']:.6f}")
+        resp.append(es.Circuit(net).ac("lin", len(f), f[0], f[-1])["v(out)"])
+    bodies = [(shape["min"], shape["max"], body["material"]) for shape, body in gyroscope.gyroscope().bodies]
+    return {"bodies": bodies, "f": f, "per_rate": np.abs(resp[1] - resp[0]), "fd": out["fd"], "sf": out["scale_factor"]}
+
+
+def draw_gyroscope(d, theme):
+    t = THEMES[theme]
+    style(t)
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(9.6, 4.6), gridspec_kw={"width_ratios": [0.72, 1.4]})
+    colour = {"silicon": t["accent"], "anchor": t["ink2"], "dp": t["accent2"], "dn": t["accent2"], "sp": t["ink"], "sn": t["ink"]}
+    for lo, hi, mat in d["bodies"]:
+        ax.add_patch(plt.Rectangle((lo[0] * 1e6, lo[1] * 1e6), (hi[0] - lo[0]) * 1e6, (hi[1] - lo[1]) * 1e6, facecolor=colour[mat], edgecolor="none", alpha=0.9 if mat == "silicon" else 0.75))
+    ax.set_xlim(-200, 200)
+    ax.set_ylim(-290, 290)
+    ax.set_aspect("equal")
+    ax.grid(False)
+    ax.set_xlabel("x (um)")
+    ax.set_ylabel("y (um)")
+    for x, y, label in ((0, 0, "proof mass"), (167, 0, "drive"), (-167, 0, "drive"), (0, 167, "sense"), (0, -167, "sense")):
+        ax.text(x, y, label, ha="center", va="center", fontsize=8.5, rotation=90 if abs(x) > 100 else 0, color=t["paper"])
+    for y in (232, -232):
+        ax.text(0, y, "anchors", ha="center", va="center", fontsize=8.5, color=t["ink"])
+    ax.text(-140, 205, "springs", ha="left", va="center", fontsize=8.5, color=t["ink"])
+    bx.semilogy(d["f"] / 1e3, d["per_rate"] * 1e6, color=t["accent"])
+    bx.axvline(d["fd"] / 1e3, color=t["accent2"], linewidth=1.0, linestyle="--")
+    bx.annotate(f"driven here:\n{d['sf'] * 1e6:.1f} uV per rad/s", (d["fd"] / 1e3, d["sf"] * 1e6), xytext=(24.95, d["sf"] * 1e6 * 0.45), fontsize=9, arrowprops={"arrowstyle": "-", "color": t["ink2"], "linewidth": 0.8})
+    bx.text(26.28, d["sf"] * 1e6 * 0.4, "sense\nmode", ha="center", fontsize=9, color=t["ink2"])
+    bx.set_xlabel("drive frequency (kHz)")
+    bx.set_ylabel("read-out per rotation rate (uV per rad/s)")
+    bx.set_xlim(d["f"][0] / 1e3, d["f"][-1] / 1e3)
+    fig.tight_layout()
+    save(fig, "gyroscope", theme)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", choices=["gyroscope"], help="draw this figure alone")
+    only = ap.parse_args().only
     OUT.mkdir(parents=True, exist_ok=True)
-    data = compute()
+    if only != "gyroscope":
+        data = compute()
+        for theme in THEMES:
+            draw(data, theme)
+    gyro = compute_gyroscope()
     for theme in THEMES:
-        draw(data, theme)
+        draw_gyroscope(gyro, theme)
     print("wrote", sorted(p.name for p in OUT.iterdir()))

@@ -100,6 +100,30 @@ the capacitance matrix, the modes softened by the field and, with
 `motional=(mode, terminal)`, the equivalent circuit of a mode
 ([circuits](circuits.md)).
 
+### Reduced-order model
+
+```python
+rom = am.rom(model, fixed, terminals, n_modes=2)
+```
+
+`rom` reduces a device to what a circuit simulator needs, for any voltages on
+its terminals. With modal coordinates `q` of unit modal mass it returns:
+
+| Result | Meaning |
+|---|---|
+| `frequencies`, `meta["lambda"]` | the modes without field: `lambda = omega^2` |
+| `coriolis[i][j]` | the vector `g = integral rho (phi_i x phi_j) dV`: a rotation rate `W` of the chip puts the force `2 W . g dq_j/dt` on mode `i`. For the two modes of a gyroscope its length is the angular gain. |
+| `participation[i]` | `integral rho phi_i dV` along x, y, z: an acceleration `a` of the chip puts the force `-a . participation` on mode `i` |
+| `capacitance` | the capacitance matrix of the terminals, undeformed |
+| `dcapacitance[i]`, `d2capacitance[i]` | its first and second derivatives along mode `i` |
+
+The derivatives are central differences of the field solution with the air
+mesh moved along the mode (by `step` of the smallest cell, 0.02 by default).
+The first derivative is the transduction (force per volt squared, motional
+current per velocity), the second the softening of the mode by the field.
+`am.circuits.rom_netlist(rom)` writes the model as a SPICE subcircuit
+([circuits](circuits.md#a-whole-device-the-reduced-order-model)).
+
 ## Piezoelectricity
 
 ```python

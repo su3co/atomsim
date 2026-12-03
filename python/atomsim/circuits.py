@@ -1,10 +1,13 @@
-"""Equivalent circuits of resonators, for circuit simulation.
+"""Equivalent circuits of resonators and sensors, for circuit simulation.
 
 A mode of a resonator seen from an electrode is a series R-L-C branch in
 parallel with the static capacitance (Butterworth-Van Dyke). `atomsim.bias`
 computes the branch of an electrostatic resonator; `bvd_fit` extracts it
-from the admittance of a piezoelectric one. The netlists are plain SPICE
-and run in electronsim (or any SPICE).
+from the admittance of a piezoelectric one. `rom_netlist` writes a whole
+reduced-order model (`atomsim.rom`): several modes, every electrode, the
+rotation and the acceleration of the frame. The netlists are SPICE; the
+reduced-order model uses formula sources (`B` elements with `Q = ...`),
+which electronsim reads.
 """
 
 from __future__ import annotations
@@ -92,3 +95,98 @@ def shunt_s21(capacitance, freqs, z0=50.0, series_r=0.0, series_l=0.0):
     w = 2 * math.pi * np.asarray(freqs, dtype=float)
     z = series_r + 1j * w * series_l + 1.0 / (1j * w * capacitance)
     return 2.0 / (2.0 + z0 / z)
+
+
+def _terms(pairs):
+    """`a*x + b*y` from (coefficient, factor) pairs, without the zero terms."""
+    out = [f"{c:.12e}*{f}" if f else f"{c:.12e}" for c, f in pairs if c != 0.0]
+    return " + ".join(out) if out else "0"
+
+
+def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=False, drop=1e-9):
+    """SPICE subcircuit of a reduced-order model (the result of `atomsim.rom`).
+
+    Pins: one per terminal, in the order of the study; then `wx wy wz`, the
+    rotation rate of the frame (1 V is 1 rad/s) when `rate`; then `ax ay az`,
+    its acceleration (1 V is 1 m/s^2) when `acceleration`. Unused rate and
+    acceleration pins are grounded by the user.
+
+    Each mode is a loop whose current is the modal velocity and whose
+    voltages are modal forces (unit modal mass: 1 H, a capacitor `1/lambda`,
+    a resistor `omega/Q`). Its force is that of the field,
+    `1/2 sum V_k V_l dC_kl/dq`, of the rotation, `2 W . g dq/dt` from the
+    other modes, and of the acceleration. Each terminal carries the charge
+    `sum_l C_kl(q) V_l`, with the capacitance matrix to second order in the
+    modal coordinates: the motional currents, the electrostatic softening and
+    the drive at twice the frequency of an unbiased electrode follow from it.
+    The model is nonlinear in the voltages, so the bias is applied in the
+    circuit, not here.
+
+    `q` is the quality factor of every mode, or one per mode. `modes` keeps
+    some modes (indices); the default is all. Couplings smaller than `drop`
+    times the largest of their kind are left out.
+    """
+    m = rom.meta
+    lam = list(m["lambda"])
+    keep = list(range(len(lam))) if modes is None else [int(i) for i in modes]
+    qs = [float(q)] * len(keep) if np.isscalar(q) else [float(x) for x in q]
+    if len(qs) != len(keep):
+        raise ValueError(f"{len(keep)} modes are kept and {len(qs)} quality factors given")
+    if any(lam[i] <= 0 for i in keep):
+        raise ValueError("a kept mode has no restoring stiffness (zero or negative lambda): constrain the structure or leave the mode out")
+    terms = [str(t).lower() for t in m["terminals"]]
+    nt = len(terms)
+    c0 = np.asarray(m["capacitance"], float)
+    c1 = np.asarray(m["dcapacitance"], float)
+    c2 = np.asarray(m["d2capacitance"], float)
+    g = np.asarray(m["coriolis"], float)
+    part = np.asarray(m["participation"], float)
+    freqs = np.asarray(m["frequencies"], float)
+    pins = [f"t_{t}" for t in terms]
+    extra = (["wx", "wy", "wz"] if rate else []) + (["ax", "ay", "az"] if acceleration else [])
+    big1 = max((abs(c1[i]).max() for i in keep), default=0.0)
+    big2 = max((abs(c2[i]).max() for i in keep), default=0.0)
+    bigg = max((abs(g[i][j]).max() for i in keep for j in keep), default=0.0)
+    out = [f"* reduced-order model written by atomsim: {len(keep)} modes, terminals {', '.join(terms)}",
+           f"* modal coordinates of unit modal mass; mode k: velocity i(V{{k}}q), displacement v(d{{k}})/lambda",
+           f".subckt {name} {' '.join(pins + extra)}"]
+    for p in extra:
+        out.append(f"R{p} {p} 0 1g")
+    disp = {i: f"(v(d{i})*{1.0 / lam[i]:.12e})" for i in keep}
+    for n, i in enumerate(keep):
+        w = math.sqrt(lam[i])
+        force = []
+        for k in range(nt):
+            for l in range(k, nt):
+                half = 0.5 if k == l else 1.0
+                vv = f"v({pins[k]})*v({pins[l]})"
+                if abs(c1[i][k][l]) > drop * big1:
+                    force.append((half * c1[i][k][l], vv))
+                if abs(c2[i][k][l]) > drop * big2:
+                    force.append((half * c2[i][k][l], f"{disp[i]}*{vv}"))
+        if rate:
+            for j in keep:
+                if j != i and abs(g[i][j]).max() > drop * bigg:
+                    w3 = _terms([(2.0 * g[i][j][a], f"v({'wx wy wz'.split()[a]})") for a in range(3)])
+                    force.append((1.0, f"({w3})*i(V{j}q)"))
+        if acceleration:
+            force.extend((-part[i][a], f"v({'ax ay az'.split()[a]})") for a in range(3))
+        out += [f"* mode {i}: {freqs[i]:.6g} Hz, Q {qs[n]:g}",
+                f"B{i}f f{i} 0 V = {_terms(force)}",
+                f"V{i}q f{i} a{i} 0",
+                f"L{i} a{i} b{i} 1",
+                f"R{i} b{i} d{i} {w / qs[n]:.12e}",
+                f"C{i} d{i} 0 {1.0 / lam[i]:.12e}"]
+    for k in range(nt):
+        charge = []
+        for l in range(nt):
+            coef = [(c0[k][l], "")]
+            for i in keep:
+                if abs(c1[i][k][l]) > drop * big1:
+                    coef.append((c1[i][k][l], disp[i]))
+                if abs(c2[i][k][l]) > drop * big2:
+                    coef.append((0.5 * c2[i][k][l], f"{disp[i]}*{disp[i]}"))
+            charge.append(f"({_terms(coef)})*v({pins[l]})")
+        out.append(f"B{terms[k]}c {pins[k]} 0 Q = {' + '.join(charge)}")
+    out.append(f".ends {name}")
+    return "\n".join(out) + "\n"

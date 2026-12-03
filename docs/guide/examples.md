@@ -118,6 +118,50 @@ thick, given as layout polygons.
 The model is 4 % softer than the formula, which takes the ends of the beams
 as rigidly held.
 
+## Gyroscope
+
+`gyroscope.py`: a vibratory rate gyroscope. A 300 um silicon proof mass,
+25 um thick, hangs on four L-shaped springs (120 x 3 um beams), so that it
+moves along x (the drive mode) and along y (the sense mode, made 4.7 %
+higher by 2 % wider beams). Electrodes face its four sides across 2 um gaps.
+`am.rom` reduces it to two modes; the mesh has 8 um cells.
+
+| Quantity | atomsim | Reference |
+|---|---|---|
+| Drive mode, sense mode | 24 905 Hz, 26 075 Hz | |
+| Moving mass | 5.30 ng | 5.24 ng (the plate alone) |
+| Angular gain | 0.995 | 1 (two translations of one rigid mass) |
+| Capacitance of a drive electrode | 34.6 fF | 26.6 fF (parallel plates, no fringing field) |
+| Its slope dC/dx | 15.1 nF/m | 13.3 nF/m (parallel plates) |
+| Its curvature d2C/dx2 | 0.0146 F/m2 | 0.0133 F/m2 (parallel plates) |
+
+The angular gain is below one because the springs move too and the mass
+turns slightly. The capacitance values lie above the parallel-plate ones by
+the fringing fields. With 5 um cells the frequencies change by 0.4 % and the
+capacitance values by 2.5 %.
+
+The model then goes to
+[electronsim](https://developer.su3labs.com/electronsim/) as a subcircuit
+(if it is installed): 10 V on the proof mass, 50 mV of drive on each drive
+electrode, a charge amplifier with 0.2 pF on each sense electrode, quality
+factors of 1000.
+
+| Quantity | Circuit in electronsim | From the model's numbers |
+|---|---|---|
+| Drive resonance at 10 V bias | 24 764 Hz | 24 764 Hz (the mode softened by the field) |
+| Drive amplitude | 0.117 um | |
+| Scale factor | 22.86 uV per rad/s (0.399 uV per deg/s) | 22.87 uV per rad/s |
+| Brownian rate noise | 0.0508 deg/s/rtHz | 0.0508 deg/s/rtHz (force noise over Coriolis force) |
+| Rate noise with the 1 gigaohm feedback resistors | 0.66 deg/s/rtHz | |
+
+![The gyroscope from above, and the output of its read-out per rotation rate over the drive frequency](../img/gyroscope.svg)
+
+The circuit reproduces the model to 0.05 %. The last row is a result about
+the read-out, not the structure: with 0.2 pF and 1 gigaohm in the feedback of
+each amplifier, the resistors' noise is thirteen times the Brownian noise of
+the sense mode. `python examples/gyroscope.py --netlist gyroscope.cir`
+writes the subcircuit.
+
 ## Elastic pulse
 
 `ultrasound_pulse.py`: a pulse through 240 um of single-crystal silicon along

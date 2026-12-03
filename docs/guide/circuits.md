@@ -41,6 +41,55 @@ ladder filter, whose passband is 178 MHz wide at 3.5 GHz with 0.13 dB of
 insertion loss. The circuit's series and parallel resonances are those of the
 field solution to four digits.
 
+## A whole device: the reduced-order model
+
+`am.circuits.rom_netlist(rom, name, q=..., modes=...)` writes the result of
+`am.rom` ([studies](studies.md#reduced-order-model)) as one subcircuit: every
+kept mode, every terminal, and the rotation and acceleration of the chip.
+
+| Pin | Meaning |
+|---|---|
+| `t_<name>` | one per terminal, in the order of the study |
+| `wx wy wz` | rotation rate of the chip: 1 V is 1 rad/s (with `rate=True`, the default) |
+| `ax ay az` | acceleration of the chip: 1 V is 1 m/s^2 (with `acceleration=True`) |
+
+Inside, each mode is a loop whose current is the modal velocity and whose
+voltages are modal forces: 1 H (unit modal mass), a capacitor `1 / lambda`
+(the stiffness) and a resistor `omega / Q` (the damping, whose thermal noise
+is the Brownian force). A formula source drives the loop with
+
+```text
+force_i = 1/2 sum_kl V_k V_l (dC_kl/dq_i + q_i d2C_kl/dq_i^2)
+        + 2 sum_j (W . g_ij) dq_j/dt  -  a . participation_i
+```
+
+and each terminal carries the charge `Q_k = sum_l C_kl(q) V_l`, with the
+capacitance matrix to second order in the modal coordinates. The model is
+therefore nonlinear in the voltages: the bias is applied in the circuit, and
+the motional currents, the softening of a mode by its bias, the force at
+twice the frequency of an unbiased electrode and the Coriolis coupling all
+follow from the same two formulas. It holds for motions that are small
+against the gaps (the capacitance is a quadratic in `q`, so it does not
+reach pull-in) and for the modes that were kept.
+
+The subcircuit uses formula sources (`B` elements, with `Q = ...` for the
+charges), which [electronsim](https://developer.su3labs.com/electronsim/)
+reads. A bench for a gyroscope with terminals `mass, anchor, dp, dn, sp, sn`:
+
+```text
+Vb tm 0 dc 10                    ; bias of the proof mass
+Vd dp 0 ac 0.05                  ; drive, with the opposite phase on the other electrode
+Ed dn 0 dp 0 -1
+Ep op 0 0 sp 1e6                 ; a charge amplifier on a sense electrode
+Cp op sp 0.2p
+Rp op sp 1g
+Vw wz 0 dc 1                     ; the chip turns at 1 rad/s about z
+X1 tm tm dp dn sp sn 0 0 wz gyro
+```
+
+The example `gyroscope.py` builds such a device, checks the model against
+closed forms and runs this bench ([examples](examples.md#gyroscope)).
+
 ## RF structures
 
 The electromagnetic side of an RF MEMS device (the line a switch sits on, the

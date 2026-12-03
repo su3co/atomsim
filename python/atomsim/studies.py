@@ -144,6 +144,21 @@ def bias(model, fixed, terminals, scales, domain=None, n_modes=0, motional=None,
     return run(model, study, device)
 
 
+def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto"):
+    """A reduced-order model for a circuit simulator: the first `n_modes`
+    modes (`frequencies`, `lambda`), their Coriolis couplings
+    (`coriolis[i][j]`, a vector: a rotation rate W adds the force
+    `2 W . coriolis[i][j] dq_j/dt` to mode i), their participation in rigid
+    translations (`participation[i]`: an acceleration a adds `-a .
+    participation[i]`), and the capacitance matrix of the terminals with
+    its first and second derivatives along each mode (`capacitance`,
+    `dcapacitance[mode]`, `d2capacitance[mode]`). The modal coordinates
+    have unit modal mass. `atomsim.circuits.rom_netlist` turns the result
+    into a SPICE subcircuit."""
+    study = {"type": "rom", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "n_modes": n_modes, "step": step}
+    return run(model, study, device)
+
+
 def piezo_static(model, terminals, fixed=(), loads=(), device="auto"):
     """Static piezoelectric response: actuation by the terminal voltages,
     sensing of the loads (charges, open-circuit voltages of floating
