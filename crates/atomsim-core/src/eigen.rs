@@ -6,8 +6,14 @@
 //!   the lowest modes of a structure are found. `M` may be singular (massless
 //!   electric degrees of freedom).
 //! * [`arnoldi`]: the complex non-Hermitian problem `A x = lambda B x`
-//!   (damping, perfectly matched layers) by shift-invert Arnoldi near a
-//!   shift, started from the undamped mode.
+//!   (damping, perfectly matched layers) near a shift, started from the
+//!   undamped mode: faer's restarted Krylov-Schur iteration on the
+//!   shift-invert operator.
+//!
+//! The dense eigen-decompositions and the sparse factorisations are faer's.
+//! The Lanczos iteration is written here because it runs in the inner
+//! product of a mass matrix that may be singular, which a solver for a
+//! standard symmetric problem cannot take.
 //!
 //! The factorisation-free block solver of the GPU backends is
 //! [`crate::device::lobpcg`].
@@ -165,60 +171,38 @@ pub struct ComplexEig {
     pub vectors: Vec<Vec<C>>,
 }
 
-fn dotc(a: &[C], b: &[C]) -> C {
-    crate::sparse::dot(a, b)
-}
-
-/// Shift-invert Arnoldi for `A x = lambda B x`: `op(x)` returns
-/// `(A - sigma B)^-1 B x`. Runs `dim` steps from `start` and returns the
-/// `nev` eigenvalues closest to `sigma`. No restart: meant for a few modes
-/// next to a good shift (the undamped eigenvalue), where a Krylov space of a
-/// few tens of vectors converges.
-pub fn arnoldi(n: usize, sigma: C, op: &mut dyn FnMut(&[C]) -> Vec<C>, start: &[C], nev: usize, dim: usize) -> Result<ComplexEig> {
+/// The eigenvalues of `A x = lambda B x` closest to the shift `sigma`, by
+/// faer's restarted Krylov-Schur iteration on the shift-invert operator:
+/// `op(x)` returns `(A - sigma B)^-1 B x`, whose eigenvalues of largest
+/// magnitude `theta` give `lambda = sigma + 1 / theta`. `start` is the first
+/// Krylov vector (the undamped mode, for a damped one) and `dim` the largest
+/// dimension of the Krylov space between restarts.
+pub fn arnoldi(n: usize, sigma: C, op: &mut (dyn FnMut(&[C]) -> Vec<C> + Send), start: &[C], nev: usize, dim: usize) -> Result<ComplexEig> {
+    use faer::matrix_free::eigen::{PartialEigenParams, partial_eigen, partial_eigen_scratch};
     fixed_parallelism();
-    let m = dim.min(n).max(nev.min(n));
-    let mut v: Vec<Vec<C>> = vec![];
-    let mut h = vec![C::new(0.0, 0.0); (m + 1) * m];
-    let nrm = crate::sparse::norm(start);
-    if !(nrm > 0.0) {
+    if !(crate::sparse::norm(start) > 0.0) {
         bail!("zero start vector");
     }
-    v.push(start.iter().map(|x| x / nrm).collect());
-    let mut used = m;
-    for j in 0..m {
-        let mut w = op(&v[j]);
-        for _ in 0..2 {
-            for i in 0..=j {
-                let c = dotc(&v[i], &w);
-                h[i * m + j] += c;
-                crate::sparse::axpy(-c, &v[i], &mut w);
-            }
-        }
-        let b = crate::sparse::norm(&w);
-        h[(j + 1) * m + j] = C::new(b, 0.0);
-        if b <= 1e-14 * h[j * m + j].norm().max(1e-300) {
-            used = j + 1;
-            break;
-        }
-        v.push(w.iter().map(|x| x / b).collect());
+    let nev = nev.min(n);
+    let mut apply = |x: &[C], y: &mut [C]| y.copy_from_slice(&op(x));
+    let a = crate::linsolve::FnOp::new(n, &mut apply);
+    let params = PartialEigenParams { max_dim: dim.min(n), ..Default::default() };
+    let par = faer::Par::Seq;
+    let mut mem = faer::dyn_stack::MemBuffer::new(partial_eigen_scratch(&a, nev, par, params));
+    let mut vecs = faer::Mat::<C>::zeros(n, nev);
+    let mut theta = vec![C::new(0.0, 0.0); nev];
+    let info = partial_eigen(vecs.as_mut(), &mut theta, &a, faer::ColRef::from_slice(start), 1e-12, par, faer::dyn_stack::MemStack::new(&mut mem), params);
+    if info.n_converged_eigen < nev {
+        bail!("the eigen-solver found {} of {nev} eigenvalues near the shift", info.n_converged_eigen);
     }
-    let k = used;
-    let hm = faer::Mat::<C>::from_fn(k, k, |i, j| h[i * m + j]);
-    let e = hm.eigen().map_err(|e| anyhow!("dense eigen-decomposition failed: {e:?}"))?;
-    let (s, u) = (e.S(), e.U());
-    let mut order: Vec<usize> = (0..k).collect();
-    order.sort_by(|a, b| s[*b].norm().partial_cmp(&s[*a].norm()).unwrap());
+    // closest to the shift first
+    let mut order: Vec<usize> = (0..nev).filter(|i| theta[*i].norm() > 0.0).collect();
+    order.sort_by(|a, b| theta[*b].norm().total_cmp(&theta[*a].norm()));
     let mut values = vec![];
     let mut vectors = vec![];
-    for &i in order.iter().take(nev) {
-        if s[i].norm() == 0.0 {
-            continue;
-        }
-        values.push(sigma + C::new(1.0, 0.0) / s[i]);
-        let mut x = vec![C::new(0.0, 0.0); n];
-        for q in 0..k {
-            crate::sparse::axpy(u[(q, i)], &v[q], &mut x);
-        }
+    for i in order {
+        values.push(sigma + C::new(1.0, 0.0) / theta[i]);
+        let mut x: Vec<C> = (0..n).map(|r| vecs[(r, i)]).collect();
         let nx = crate::sparse::norm(&x);
         x.iter_mut().for_each(|c| *c /= nx);
         vectors.push(x);

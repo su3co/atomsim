@@ -1,8 +1,9 @@
-//! Linear solvers: sparse direct factorisations (faer's supernodal Cholesky
-//! and LU, multithreaded) and conjugate gradients over an abstract operator.
+//! Linear solvers, all faer's: sparse direct factorisations (supernodal
+//! Cholesky and LU, multithreaded) and preconditioned conjugate gradients
+//! over an operator given as a function ([`FnOp`]).
 
 use crate::scalar::Scalar;
-use crate::sparse::{Csr, axpy, dot, norm};
+use crate::sparse::Csr;
 use anyhow::{Result, anyhow};
 use faer::linalg::solvers::Solve;
 use faer::sparse::SparseColMat;
@@ -111,42 +112,81 @@ pub struct IterInfo {
     pub converged: bool,
 }
 
-/// Preconditioned conjugate gradients for a Hermitian positive definite
-/// operator given by `apply` (`y = A x`) and the preconditioner `precond`
-/// (`z = M^-1 r`). `x` holds the initial guess and receives the solution;
-/// stops at `||r|| <= rtol ||b||`.
-pub fn pcg<T: Scalar>(apply: &mut dyn FnMut(&[T], &mut [T]), precond: &mut dyn FnMut(&[T], &mut [T]), b: &[T], x: &mut [T], rtol: f64, maxit: usize) -> IterInfo {
+/// A linear operator given by a function `y = A x`, as faer's matrix-free
+/// solvers take one. The function is called for one vector at a time.
+pub struct FnOp<'a, T: Scalar> {
+    n: usize,
+    f: std::sync::Mutex<&'a mut (dyn FnMut(&[T], &mut [T]) + Send)>,
+}
+
+impl<'a, T: Scalar> FnOp<'a, T> {
+    pub fn new(n: usize, f: &'a mut (dyn FnMut(&[T], &mut [T]) + Send)) -> Self {
+        FnOp { n, f: std::sync::Mutex::new(f) }
+    }
+    fn call(&self, mut out: faer::MatMut<'_, T>, rhs: faer::MatRef<'_, T>, conj: bool) {
+        let mut f = self.f.lock().unwrap();
+        let (mut x, mut y) = (vec![T::zero(); self.n], vec![T::zero(); self.n]);
+        for j in 0..rhs.ncols() {
+            for i in 0..self.n {
+                x[i] = if conj { rhs[(i, j)].cj() } else { rhs[(i, j)] };
+            }
+            (*f)(&x, &mut y);
+            for i in 0..self.n {
+                out[(i, j)] = if conj { y[i].cj() } else { y[i] };
+            }
+        }
+    }
+}
+
+impl<T: Scalar> std::fmt::Debug for FnOp<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "FnOp({})", self.n)
+    }
+}
+
+impl<T: Scalar> faer::matrix_free::LinOp<T> for FnOp<'_, T> {
+    fn apply_scratch(&self, _rhs_ncols: usize, _par: faer::Par) -> faer::dyn_stack::StackReq {
+        faer::dyn_stack::StackReq::EMPTY
+    }
+    fn nrows(&self) -> usize {
+        self.n
+    }
+    fn ncols(&self) -> usize {
+        self.n
+    }
+    fn apply(&self, out: faer::MatMut<'_, T>, rhs: faer::MatRef<'_, T>, _par: faer::Par, _stack: &mut faer::dyn_stack::MemStack) {
+        self.call(out, rhs, false)
+    }
+    /// The conjugate operator: `conj(A) x = conj(A conj(x))`.
+    fn conj_apply(&self, out: faer::MatMut<'_, T>, rhs: faer::MatRef<'_, T>, _par: faer::Par, _stack: &mut faer::dyn_stack::MemStack) {
+        self.call(out, rhs, true)
+    }
+}
+
+impl<T: Scalar> faer::matrix_free::Precond<T> for FnOp<'_, T> {}
+
+/// Preconditioned conjugate gradients (faer's) for a Hermitian positive
+/// definite operator given by `apply` (`y = A x`) and the preconditioner
+/// `precond` (`z = M^-1 r`). `x` holds the initial guess and receives the
+/// solution; stops at `||r|| <= rtol ||b||`.
+pub fn pcg<T: Scalar>(apply: &mut (dyn FnMut(&[T], &mut [T]) + Send), precond: &mut (dyn FnMut(&[T], &mut [T]) + Send), b: &[T], x: &mut [T], rtol: f64, maxit: usize) -> IterInfo {
+    use faer::matrix_free::conjugate_gradient::{CgError, CgParams, conjugate_gradient, conjugate_gradient_scratch};
+    fixed_parallelism();
     let n = b.len();
-    let bn = norm(b).max(1e-300);
-    let mut r = vec![T::zero(); n];
-    apply(x, &mut r);
-    for i in 0..n {
-        r[i] = b[i] - r[i];
+    let (a, m) = (FnOp::new(n, apply), FnOp::new(n, precond));
+    let par = faer::Par::Seq;
+    let params = CgParams { rel_tolerance: rtol, abs_tolerance: 0.0, max_iters: maxit, ..Default::default() };
+    let mut mem = faer::dyn_stack::MemBuffer::new(conjugate_gradient_scratch(&m, &a, 1, par));
+    let rhs = faer::MatRef::from_column_major_slice(b, n, 1);
+    let out = faer::MatMut::from_column_major_slice_mut(x, n, 1);
+    let mut iterations = 0;
+    let r = conjugate_gradient(out, &m, &a, rhs, params, |_| iterations += 1, par, faer::dyn_stack::MemStack::new(&mut mem));
+    match r {
+        Ok(info) => IterInfo { iterations: info.iter_count, residual: info.rel_residual, converged: true },
+        Err(CgError::NoConvergence { rel_residual, .. }) => IterInfo { iterations: maxit, residual: rel_residual, converged: false },
+        // an operator that is not positive definite: the iteration cannot go on
+        Err(_) => IterInfo { iterations, residual: f64::INFINITY, converged: false },
     }
-    let mut z = vec![T::zero(); n];
-    precond(&r, &mut z);
-    let mut p = z.clone();
-    let mut ap = vec![T::zero(); n];
-    let mut rz = dot(&r, &z);
-    for it in 0..maxit {
-        let res = norm(&r) / bn;
-        if res <= rtol {
-            return IterInfo { iterations: it, residual: res, converged: true };
-        }
-        apply(&p, &mut ap);
-        let alpha = rz / dot(&p, &ap);
-        axpy(alpha, &p, x);
-        axpy(-alpha, &ap, &mut r);
-        precond(&r, &mut z);
-        let rz_new = dot(&r, &z);
-        let beta = rz_new / rz;
-        rz = rz_new;
-        for i in 0..n {
-            p[i] = z[i] + beta * p[i];
-        }
-    }
-    let res = norm(&r) / bn;
-    IterInfo { iterations: maxit, residual: res, converged: res <= rtol }
 }
 
 #[cfg(test)]

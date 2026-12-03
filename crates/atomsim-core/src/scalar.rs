@@ -23,7 +23,7 @@ pub trait Scalar:
     + AddAssign
     + SubAssign
     + MulAssign
-    + faer::traits::ComplexField
+    + faer::traits::ComplexField<Real = f64>
 {
     const IS_COMPLEX: bool;
     fn fr(x: f64) -> Self;
