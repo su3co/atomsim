@@ -38,12 +38,16 @@ and each solver does what single precision allows:
   2e-7 of its amplitude after 200 steps);
 - the conjugate gradients are refined in double precision: the GPU solves
   for corrections, the CPU takes the residual of their sum in double
-  precision. On a compact structure the static solution then meets the same
-  tolerance as on a GPU with doubles (2e-11 from the direct solver in the
-  test of the backend). On a thin one (a beam a hundred times longer than
-  thick: a condition number beyond what single precision resolves) the
-  corrections stop gaining, and the solve ends with an error that says so
-  and names the direct solver;
+  precision, and the tolerance is compared with that true residual (down to
+  the rounding of its own evaluation, where the solve ends as converged).
+  On a compact structure the static solution then meets the same tolerance
+  as on a GPU with doubles (2e-11 from the direct solver in the test of the
+  backend). A slender one takes several rounds of corrections and with them
+  more iterations than in double precision (the stub of the validation, 25
+  times longer than thick, is such a case and passes). On a thin one (a beam
+  a hundred times longer than thick: a condition number beyond what single
+  precision resolves) the corrections stop gaining, and the solve ends with
+  an error that says so and names the direct solver;
 - the block eigen-solver is refused with an error that says so (single
   precision would leave it three digits of a frequency).
 

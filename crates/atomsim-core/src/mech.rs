@@ -1011,6 +1011,29 @@ mod tests {
     }
 
     #[test]
+    fn single_precision_solves_a_stub_and_refuses_a_thin_beam() {
+        use crate::device::single::Single;
+        let (w, t, e, rho) = (10e-6, 2e-6, 160e9, 2320.0);
+        // a stub 25 thicknesses long: single precision reaches the tolerance through refinement in double
+        let model = beam_model(50e-6, w, t, [20, 2, 2], Material::isotropic("m", e, 0.0, rho));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let f = mech.load_vector(&[Load::Force { region: face(0, 50e-6), force: [0.0, 0.0, 1e-7] }], None).unwrap();
+        let direct = mech.solve_static(&f, Solver::Direct).unwrap();
+        let cg = mech.solve_static_on(&Single, &f, 1e-10, 20000).unwrap();
+        let scale = direct.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let off = direct.u.iter().zip(&cg.u).fold(0.0f64, |m, (a, b)| m.max((a - b).abs())) / scale;
+        assert!(off < 1e-6, "the refined solution differs from the direct one by {off:.1e}");
+        // a beam 100 thicknesses long is beyond single precision: the solve says so instead of iterating to the limit
+        let model = beam_model(200e-6, w, t, [40, 2, 4], Material::isotropic("m", e, 0.0, rho));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let f = mech.load_vector(&[Load::Force { region: face(0, 200e-6), force: [0.0, 0.0, 1e-9] }], None).unwrap();
+        let err = mech.solve_static_on(&Single, &f, 1e-9, 200_000).err().expect("a thin beam in single precision").to_string();
+        assert!(err.contains("single precision does not reach the tolerance"), "{err}");
+        let spent: usize = err.split(" after ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).expect("iterations in the message");
+        assert!(spent < 20_000, "{err}");
+    }
+
+    #[test]
     fn device_solvers_match_the_direct_ones() {
         use crate::device::Cpu;
         let (l, w, t, e, rho) = (40e-6, 8e-6, 4e-6, 160e9, 2320.0);

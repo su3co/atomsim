@@ -274,4 +274,17 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn every_case_passes_in_single_precision() {
+        // what a GPU without doubles (Metal) computes, on the CPU: every case but the block eigen-solver, which needs doubles
+        let mut checks = 0;
+        for n in names() {
+            for c in run_case(n, &crate::device::single::Single, true).unwrap_or_else(|e| panic!("{n}: {e:#}")) {
+                assert!(c.passed(), "{n}: {} = {} against {} (error {:.2e}, tolerance {:.0e})", c.name, c.value, c.reference, c.error(), c.tolerance);
+                checks += 1;
+            }
+        }
+        assert_eq!(checks, 18);
+    }
 }

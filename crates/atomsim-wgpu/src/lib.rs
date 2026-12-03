@@ -107,6 +107,13 @@ fn adapters(api: Api) -> Vec<wgpu::Adapter> {
     pollster::block_on(inst.enumerate_adapters(api.backends()))
 }
 
+/// `ATOMSIM_WGPU_SINGLE=1` runs the kernels in single precision on a device
+/// that has double precision too: the arithmetic of a Metal device on any
+/// Vulkan GPU, to test the solvers' single-precision paths without a Mac.
+fn single_asked() -> bool {
+    std::env::var_os("ATOMSIM_WGPU_SINGLE").is_some_and(|v| v == "1")
+}
+
 fn info_of(api: Api, index: usize, a: &wgpu::Adapter) -> DeviceInfo {
     let i = a.get_info();
     let l = a.limits();
@@ -123,7 +130,7 @@ fn info_of(api: Api, index: usize, a: &wgpu::Adapter) -> DeviceInfo {
         }
         .to_string(),
         driver: format!("{} {}", i.driver, i.driver_info).trim().to_string(),
-        double: a.features().contains(wgpu::Features::SHADER_F64),
+        double: a.features().contains(wgpu::Features::SHADER_F64) && !single_asked(),
         max_buffer: l.max_buffer_size.min(l.max_storage_buffer_binding_size),
         max_storage_buffers: l.max_storage_buffers_per_shader_stage,
         max_immediates: l.max_immediate_size,

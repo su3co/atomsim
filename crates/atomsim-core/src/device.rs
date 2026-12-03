@@ -9,8 +9,11 @@
 //! trait, so that a run on the GPU executes the algorithm of the CPU
 //! reference step for step.
 //!
-//! All device arithmetic is double precision: the stiffness matrix of a thin
-//! structure has a condition number of 1e8 and more.
+//! Device arithmetic is double precision wherever the device has it: the
+//! stiffness matrix of a thin structure has a condition number of 1e8 and
+//! more. A device without doubles ([`Device::double`]) holds single
+//! precision numbers behind the same interface, and the solvers do what
+//! that allows: see [`pcg`].
 
 use crate::blockop::BlockOp;
 use crate::eigen::sym_eig;
@@ -155,7 +158,9 @@ impl Device for Cpu {
 
 /// Jacobi-preconditioned conjugate gradients on a device for `A x = b` on
 /// the entries selected by `mask` (1: unknown, 0: fixed at zero). `dinv` is
-/// the inverse diagonal of `A`. Returns the solution on the host.
+/// the inverse diagonal of `A`. Returns the solution on the host. On a
+/// device in single precision the solution is refined in double precision
+/// on the CPU, to the same tolerance.
 pub fn pcg<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
     if !dev.double() {
         return pcg_refined(dev, op, b, mask, dinv, tol, maxit);
@@ -169,27 +174,45 @@ const SINGLE_TOL: f64 = 1e-4;
 /// stops. The residual of conjugate gradients stays level for hundreds of
 /// iterations on a stiff system before it falls: the stretch is long.
 const SINGLE_STALLED: usize = 3000;
+/// How far above its estimate the rounding level of a residual may lie (the
+/// estimate counts one entry of a row of the matrix, a row holds dozens).
+const ROUNDING_SLACK: f64 = 16.0;
 
 /// Conjugate gradients on a device in single precision, refined in double:
 /// the device solves for corrections, each to the digits single precision
 /// gives, and the residual of their sum is taken on the CPU in double
 /// precision, until it meets the tolerance (iterative refinement).
+///
+/// The residual here is the true one, `b - K x` evaluated in double
+/// precision, where the iteration in double precision counts its own
+/// recurrence, which falls below the true residual on a stiff system. The
+/// evaluation resolves no residual smaller than its own rounding, about
+/// `eps |K| |x| / |b|`: a solve that has come down to that level has given
+/// what double precision holds, and ends as converged.
+///
+/// What a cycle gains says whether single precision is enough. The first
+/// cycle of a flexible structure may gain less than a factor of 2 where the
+/// later ones gain 40: the load drives the soft modes, the solution is large
+/// and the rounding with it, while the residual left over drives them
+/// little. So one poor cycle is no verdict: two in a row are, or one whose
+/// own iteration stalled.
 fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
     let n = b.len();
     let norm = |v: &[f64]| crate::sparse::dot(v, v).sqrt();
     let bm: Vec<f64> = b.iter().zip(mask).map(|(v, m)| v * m).collect();
     let bn = norm(&bm).max(1e-300);
+    // the rounding level of the residual of `x`, relative to the load (the largest diagonal entry for the size of K)
+    let kmax = dinv.iter().zip(mask).filter(|(d, m)| **m != 0.0 && **d > 0.0).map(|(d, _)| 1.0 / d).fold(0.0f64, f64::max);
+    let rounding = |x: &[f64]| f64::EPSILON * kmax * norm(x) / bn;
     let mut x = vec![0.0; n];
     let mut r = bm.clone();
-    let (mut res, mut iterations) = (1.0f64, 0usize);
-    loop {
-        if res <= tol || iterations >= maxit {
-            break;
-        }
-        // the correction of a residual of unit size (single precision keeps its digits, whatever the size)
+    let (mut res, mut iterations, mut poor) = (1.0f64, 0usize, 0usize);
+    while res > tol.max(rounding(&x)) && iterations < maxit {
+        // the correction of a residual of unit size (single precision keeps its digits, whatever the size);
+        // the residual the device counts is smaller than the true one: it is asked for a hundredth of what is left
         let size = norm(&r).max(1e-300);
         let unit: Vec<f64> = r.iter().map(|v| v / size).collect();
-        let (d, info) = pcg_on(dev, op, &unit, mask, dinv, SINGLE_TOL.max(0.1 * tol / res), maxit - iterations)?;
+        let (d, info) = pcg_on(dev, op, &unit, mask, dinv, SINGLE_TOL.max(0.01 * tol / res), maxit - iterations)?;
         iterations += info.iterations.max(1);
         let mut next = x.clone();
         for i in 0..n {
@@ -198,16 +221,18 @@ fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], d
         let kx = op.apply_vec(&next);
         let rn: Vec<f64> = (0..n).map(|i| bm[i] - mask[i] * kx[i]).collect();
         let got = norm(&rn) / bn;
-        if got >= 0.5 * res {
-            // single precision gives no more: the system is too ill-conditioned for it
-            if got < res {
-                (x, res) = (next, got);
-            }
+        if got >= res {
             break;
         }
+        poor = if got >= 0.5 * res { poor + 1 } else { 0 };
         (x, r, res) = (next, rn, got);
+        if poor >= 2 || (poor == 1 && !info.converged) {
+            // single precision gives no more
+            break;
+        }
     }
-    Ok((x, IterInfo { iterations, residual: res, converged: res <= tol }))
+    let converged = res <= tol.max(ROUNDING_SLACK * rounding(&x));
+    Ok((x, IterInfo { iterations, residual: res, converged }))
 }
 
 fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
@@ -589,6 +614,141 @@ pub mod signal {
     }
 }
 
+/// The arithmetic of a GPU without double precision, on the CPU: vectors and
+/// element matrices are `f32` and so is every product and sum, dot products
+/// are summed as the kernels sum them (partial sums in `f32`). The tests of
+/// the single-precision paths of the solvers run on it on every machine.
+#[cfg(test)]
+pub(crate) mod single {
+    use super::*;
+
+    pub struct Single;
+
+    pub struct SingleOp {
+        op: BlockOp<f64>,
+        table: Vec<f32>,
+    }
+
+    impl Device for Single {
+        type V = Vec<f32>;
+        type Op = SingleOp;
+        type Idx = Vec<usize>;
+
+        fn name(&self) -> String {
+            "cpu in single precision".into()
+        }
+        fn zeros(&self, n: usize) -> Result<Vec<f32>> {
+            Ok(vec![0.0; n])
+        }
+        fn upload(&self, x: &[f64]) -> Result<Vec<f32>> {
+            Ok(x.iter().map(|v| *v as f32).collect())
+        }
+        fn download(&self, v: &Vec<f32>) -> Result<Vec<f64>> {
+            Ok(v.iter().map(|x| *x as f64).collect())
+        }
+        fn upload_indices(&self, idx: &[usize]) -> Result<Vec<usize>> {
+            Ok(idx.to_vec())
+        }
+        fn operator(&self, op: &BlockOp<f64>) -> Result<SingleOp> {
+            Ok(SingleOp { op: op.clone(), table: op.table.iter().map(|v| *v as f32).collect() })
+        }
+        /// [`BlockOp::apply`] in `f32`.
+        fn apply(&self, a: &SingleOp, x: &Vec<f32>, y: &mut Vec<f32>) -> Result<()> {
+            let op = &a.op;
+            let (dr, dc) = (op.dr, op.dc);
+            let [nx, ny, nz] = op.nn;
+            let (ex, ey, ez) = (nx - 1, ny - 1, nz - 1);
+            let ms = op.msize();
+            for (n, yn) in y.chunks_mut(dr).enumerate() {
+                let (i, j, k) = (n / (ny * nz), (n / nz) % ny, n % nz);
+                yn.fill(0.0);
+                for o in 0..8usize {
+                    let (ox, oy, oz) = (o & 1, (o >> 1) & 1, (o >> 2) & 1);
+                    if i + ox < 1 || j + oy < 1 || k + oz < 1 {
+                        continue;
+                    }
+                    let (ei, ej, ek) = (i + ox - 1, j + oy - 1, k + oz - 1);
+                    if ei >= ex || ej >= ey || ek >= ez {
+                        continue;
+                    }
+                    let e = (ei * ey + ej) * ez + ek;
+                    let id = op.eidx[e] as usize;
+                    if id == 0 {
+                        continue;
+                    }
+                    let s = if op.escale.is_empty() { 1.0 } else { op.escale[e] as f32 };
+                    let ke = &a.table[(id - 1) * ms..id * ms];
+                    let an = (1 - ox) | ((1 - oy) << 1) | ((1 - oz) << 2);
+                    for b in 0..8usize {
+                        let m = ((ei + (b & 1)) * ny + ej + ((b >> 1) & 1)) * nz + ek + ((b >> 2) & 1);
+                        if op.kron {
+                            let w = ke[an * 8 + b] * s;
+                            for c in 0..dr {
+                                yn[c] += w * x[m * dr + c];
+                            }
+                        } else {
+                            for r in 0..dr {
+                                let row = &ke[(an * dr + r) * 8 * dc + b * dc..][..dc];
+                                let mut acc = 0.0f32;
+                                for c in 0..dc {
+                                    acc += row[c] * x[m * dc + c];
+                                }
+                                yn[r] += acc * s;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        fn dot(&self, a: &Vec<f32>, b: &Vec<f32>) -> Result<f64> {
+            Ok(a.chunks(256).zip(b.chunks(256)).map(|(p, q)| p.iter().zip(q).fold(0.0f32, |s, (u, v)| s + u * v) as f64).sum())
+        }
+        fn axpy(&self, alpha: f64, x: &Vec<f32>, y: &mut Vec<f32>) -> Result<()> {
+            let alpha = alpha as f32;
+            y.iter_mut().zip(x).for_each(|(yi, xi)| *yi += alpha * xi);
+            Ok(())
+        }
+        fn xpby(&self, x: &Vec<f32>, beta: f64, y: &mut Vec<f32>) -> Result<()> {
+            let beta = beta as f32;
+            y.iter_mut().zip(x).for_each(|(yi, xi)| *yi = xi + beta * *yi);
+            Ok(())
+        }
+        fn mul(&self, a: &Vec<f32>, b: &Vec<f32>, y: &mut Vec<f32>) -> Result<()> {
+            y.iter_mut().zip(a.iter().zip(b)).for_each(|(yi, (ai, bi))| *yi = ai * bi);
+            Ok(())
+        }
+        fn mul_assign(&self, d: &Vec<f32>, x: &mut Vec<f32>) -> Result<()> {
+            x.iter_mut().zip(d).for_each(|(xi, di)| *xi *= di);
+            Ok(())
+        }
+        fn copy(&self, x: &Vec<f32>, y: &mut Vec<f32>) -> Result<()> {
+            y.copy_from_slice(x);
+            Ok(())
+        }
+        fn scale(&self, alpha: f64, x: &mut Vec<f32>) -> Result<()> {
+            let alpha = alpha as f32;
+            x.iter_mut().for_each(|v| *v *= alpha);
+            Ok(())
+        }
+        fn leapfrog(&self, u: &Vec<f32>, uold: &mut Vec<f32>, r: &Vec<f32>, ca: &Vec<f32>, cb: &Vec<f32>, cc: &Vec<f32>) -> Result<()> {
+            for (i, o) in uold.iter_mut().enumerate() {
+                *o = cc[i] * u[i] - cb[i] * *o - ca[i] * r[i];
+            }
+            Ok(())
+        }
+        fn gather(&self, x: &Vec<f32>, idx: &Vec<usize>, n: usize, out: &mut Vec<f32>, offset: usize) -> Result<()> {
+            for i in 0..n {
+                out[offset + i] = x[idx[i]];
+            }
+            Ok(())
+        }
+        fn double(&self) -> bool {
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,6 +782,21 @@ mod tests {
         let dinv: Vec<f64> = k.diagonal().iter().map(|d| 1.0 / d).collect();
         let (x, info) = pcg(&Cpu, &k, &b, &mask, &dinv, 1e-12, 2000).unwrap();
         assert!(info.converged);
+        for i in 0..n {
+            assert!((x[i] - grid.node_pos(i)[0]).abs() < 1e-8, "{} at {}", x[i], grid.node_pos(i)[0]);
+        }
+    }
+
+    #[test]
+    fn single_precision_is_refined_to_the_tolerance() {
+        // the same problem on a device without doubles: corrections in single precision, residuals in double
+        let (grid, k, _) = rod(60);
+        let n = grid.n_nodes();
+        let mask: Vec<f64> = (0..n).map(|i| if grid.node_pos(i)[0] == 0.0 { 0.0 } else { 1.0 }).collect();
+        let b: Vec<f64> = (0..n).map(|i| if grid.node_pos(i)[0] == 60.0 { 0.25 } else { 0.0 }).collect();
+        let dinv: Vec<f64> = k.diagonal().iter().map(|d| 1.0 / d).collect();
+        let (x, info) = pcg(&single::Single, &k, &b, &mask, &dinv, 1e-12, 5000).unwrap();
+        assert!(info.converged && info.residual <= 1e-12, "{info:?}");
         for i in 0..n {
             assert!((x[i] - grid.node_pos(i)[0]).abs() < 1e-8, "{} at {}", x[i], grid.node_pos(i)[0]);
         }

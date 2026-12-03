@@ -17,7 +17,7 @@
 ## Checks before a change is merged
 
 ```bash
-cargo test -p atomsim-core                 # unit tests, the validation suite and the kernel node loop on the host
+cargo test -p atomsim-core                 # unit tests, the validation suite (in double and in single precision) and the kernel node loop on the host
 cargo build --release -p atomsim-cli && ./target/release/atomsim validate
 maturin develop --release && python -m pytest tests
 ```
@@ -27,6 +27,7 @@ On a machine with an NVIDIA GPU, also:
 ```bash
 cargo test -p atomsim-cuda                 # the GPU against the CPU
 ATOMSIM_WGPU_DEVICE=vulkan:0 cargo test -p atomsim-wgpu   # a Vulkan or Metal GPU against the CPU (skipped unless a device is named; auto takes the first)
+ATOMSIM_WGPU_SINGLE=1 ATOMSIM_WGPU_DEVICE=vulkan:0 cargo test -p atomsim-wgpu   # the same in single precision: the arithmetic of a Metal GPU on any Vulkan device
 atomsim validate --device cuda:0           # built with --features cuda
 ```
 

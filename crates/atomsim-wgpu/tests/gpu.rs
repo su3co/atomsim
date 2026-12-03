@@ -175,6 +175,22 @@ fn static_and_modal_match_the_direct_solvers() {
 }
 
 #[test]
+fn the_validation_cases_pass_on_the_device() {
+    // every closed-form case of `atomsim validate`, as the command runs it on a GPU
+    let Some(dev) = gpu() else { return };
+    let mut checks = 0;
+    for name in atomsim_core::validation::names() {
+        for c in atomsim_core::validation::run_case(name, &dev, true).unwrap_or_else(|e| panic!("{name}: {e:#}")) {
+            assert!(c.passed(), "{name}: {} = {} against {} (error {:.2e}, tolerance {:.0e})", c.name, c.value, c.reference, c.error(), c.tolerance);
+            checks += 1;
+        }
+    }
+    eprintln!("validation: {checks} checks passed");
+    // (the two of the block eigen-solver do not apply in single precision)
+    assert_eq!(checks, if dev.double() { 20 } else { 18 });
+}
+
+#[test]
 fn explicit_runs_match_the_cpu() {
     let Some(dev) = gpu() else { return };
     let model = model(1e-6);
