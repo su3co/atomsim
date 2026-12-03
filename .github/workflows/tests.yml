@@ -53,4 +53,5 @@ jobs:
           .venv/bin/pip install maturin numpy matplotlib pytest
           . .venv/bin/activate
           maturin develop --release --locked
+          cargo build --locked --release -p atomsim-cli
           python -m pytest tests -q

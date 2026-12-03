@@ -46,6 +46,9 @@ field solution to four digits.
 `am.circuits.rom_netlist(rom, name, q=..., modes=...)` writes the result of
 `am.rom` ([studies](studies.md#reduced-order-model)) as one subcircuit: every
 kept mode, every terminal, and the rotation and acceleration of the chip.
+`rom` is the result, or the `meta.json` that `atomsim run` wrote for a study
+of type `rom` (its path or its folder), so the circuit model can be written
+long after the field simulation, or on another machine.
 
 | Pin | Meaning |
 |---|---|

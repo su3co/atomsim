@@ -2,7 +2,10 @@
 
 Every study is a function of the Python package and a `type` of the
 [JSON specification](../reference/json-spec.md). All take a model and
-`device`, and return a `Result`.
+`device`, and return a `Result`. With `device="spec"` a function runs nothing
+and returns the study as the file the command line runs
+(`am.modal(..., device="spec").save("study.json")`), for a queue, another
+machine or a program that runs atomsim for you.
 
 ## Solid mechanics
 

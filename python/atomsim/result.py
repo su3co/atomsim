@@ -23,7 +23,7 @@ class Result:
         self.arrays = {}
         complex_keys = _complex_keys(study)
         for k, a in arrays.items():
-            if a.shape and a.shape[-1] == 2 and _is_complex(k, complex_keys):
+            if a.shape and a.shape[-1] == 2 and not np.iscomplexobj(a) and _is_complex(k, complex_keys):
                 a = a[..., 0] + 1j * a[..., 1]
             self.arrays[k] = a
         g = meta["grid"]
@@ -77,6 +77,19 @@ class Result:
         for k, a in self.arrays.items():
             np.save(folder / f"{k}.npy", a)
         return folder
+
+    @classmethod
+    def load(cls, folder, study=None):
+        """Read a folder written by `save` or by `atomsim run --out`:
+        `meta.json` and one `.npy` file per array. `study` (the study dict,
+        or the path of the study file) tells which arrays written by the
+        command-line program are complex."""
+        folder = Path(folder)
+        meta = json.loads((folder / "meta.json").read_text())
+        if isinstance(study, (str, Path)):
+            study = json.loads(Path(study).read_text())["study"]
+        arrays = {f.stem: np.load(f) for f in sorted(folder.glob("*.npy"))}
+        return cls(meta, arrays, study)
 
     def to_vtk(self, path, scale=1.0):
         """Write the real nodal and element fields as a legacy VTK

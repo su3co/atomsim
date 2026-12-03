@@ -3,6 +3,15 @@
 A study is one JSON object with a `model` and a `study`. The command line
 runs it (`atomsim run study.json`); the Python package builds the same object
 (`model.spec()`, and `am.run(model, study)` for a study given as a dict).
+Every study function writes it instead of running when called with
+`device="spec"`:
+
+```python
+am.modal(model, fixed, n_modes=4, device="spec").save("study.json")
+```
+
+`am.Result.load(folder, "study.json")` reads back what `atomsim run` wrote
+into its `--out` folder.
 
 ```json
 {

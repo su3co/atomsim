@@ -12,7 +12,10 @@ which electronsim reads.
 
 from __future__ import annotations
 
+import json
 import math
+import os
+from pathlib import Path
 
 import numpy as np
 
@@ -103,8 +106,23 @@ def _terms(pairs):
     return " + ".join(out) if out else "0"
 
 
+def _meta(rom):
+    """The scalars and tables of a result: a `Result`, its `meta`, or the
+    path of a `meta.json` (or of the folder that holds it)."""
+    if isinstance(rom, (str, os.PathLike)):
+        path = Path(rom)
+        rom = json.loads((path / "meta.json" if path.is_dir() else path).read_text())
+    m = rom if isinstance(rom, dict) else rom.meta
+    missing = [k for k in ("lambda", "terminals", "capacitance", "dcapacitance", "d2capacitance", "coriolis", "participation") if k not in m]
+    if missing:
+        raise ValueError(f"this is not the result of a `rom` study: it has no {', '.join(missing)}")
+    return m
+
+
 def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=False, drop=1e-9):
-    """SPICE subcircuit of a reduced-order model (the result of `atomsim.rom`).
+    """SPICE subcircuit of a reduced-order model: the result of
+    `atomsim.rom`, or the `meta.json` that `atomsim run` wrote for a study of
+    type `rom` (its path, its folder, or its content).
 
     Pins: one per terminal, in the order of the study; then `wx wy wz`, the
     rotation rate of the frame (1 V is 1 rad/s) when `rate`; then `ax ay az`,
@@ -128,7 +146,7 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
     is all. Couplings smaller than `drop` times the largest of their kind are
     left out.
     """
-    m = rom.meta
+    m = _meta(rom)
     lam = list(m["lambda"])
     keep = list(range(len(lam))) if modes is None else [int(i) for i in modes]
     qs = [float(q)] * len(keep) if np.isscalar(q) else [float(x) for x in q]

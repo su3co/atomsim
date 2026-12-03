@@ -4,6 +4,8 @@ Each function takes a `Model` (or its spec), runs in the Rust core on the
 requested device and returns a `Result`. Devices: `"cpu"`, `"cuda:N"`, or
 `"auto"`, which uses a GPU only for models large enough to gain from it
 (static and modal studies from about 300 000 nodes, long transient runs).
+With `device="spec"` a function runs nothing and returns the study file
+(`Spec`) that the command-line program runs.
 """
 
 from __future__ import annotations
@@ -67,9 +69,32 @@ def _probes(probes):
 
 # --- running ----------------------------------------------------------------
 
+class Spec(dict):
+    """A study with its model, `{"model": ..., "study": ...}`: the file that
+    `atomsim run` and the programs that run atomsim take. Every study
+    function returns one instead of running when called with
+    `device="spec"`:
+
+        am.modal(model, fixed, n_modes=4, device="spec").save("beam.json")
+    """
+
+    def save(self, path):
+        """Write the specification as JSON; returns the path."""
+        with open(path, "w") as f:
+            json.dump(self, f, indent=1)
+        return path
+
+    def run(self, device="auto"):
+        """Run it on a device."""
+        return run(self["model"], self["study"], device)
+
+
 def run(model, study, device="auto"):
-    """Run a study (a dict as in the JSON specification) on a model."""
+    """Run a study (a dict as in the JSON specification) on a model. With
+    `device="spec"` nothing is run and the specification is returned."""
     spec = {"model": model.spec() if isinstance(model, Model) else model, "study": study}
+    if device == "spec":
+        return Spec(spec)
     meta, arrays = _core.run(json.dumps(spec), device)
     return Result(json.loads(meta), dict(arrays), study)
 
