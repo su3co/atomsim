@@ -87,8 +87,15 @@ read that finds the count short fails instead of returning such numbers.
 | NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | passes | 20 of 20 checks |
 | the same card | `vulkan:0` | passes | 20 of 20 checks |
 | NVIDIA GB10 (arm64, Linux) | `cuda:0` | | 20 of 20 checks |
-| AMD Radeon 8060S, integrated (x86-64, Linux, RADV) | `vulkan:0` | passes | 20 of 20 checks |
+| the same GPU | `vulkan:0` | | 20 of 20 checks |
+| AMD Radeon 8065S, integrated (x86-64, Linux, RADV) | `vulkan:0` | passes | 20 of 20 checks |
 | Apple M4 Pro (macOS) | `metal:0`, single precision | passes | 18 of 18 checks (the two of the block eigen-solver do not apply) |
+
+The `atomsim validate` column is from the wheels the release workflow
+builds (Linux x86-64 and arm64, macOS arm64), each installed in a clean
+environment on a machine with that GPU. The Metal row's arithmetic, single
+precision, is also run on the CPU by the tests of `atomsim-core` on every
+platform, and on any Vulkan device with `ATOMSIM_WGPU_SINGLE=1`.
 
 The tests of a backend (`cargo test -p atomsim-cuda`, `cargo test -p
 atomsim-wgpu`) compare it with the CPU: the operator on the GPU equals the
@@ -107,7 +114,7 @@ everywhere.
 Throughput of the explicit solver (`atomsim bench --device NAME --n
 NX,NY,NZ --steps 200`), in million node updates per second:
 
-| Grid | Degrees of freedom | RTX PRO 6000, CUDA | RTX PRO 6000, Vulkan | Radeon 8060S, Vulkan | M4 Pro, Metal |
+| Grid | Degrees of freedom | RTX PRO 6000, CUDA | RTX PRO 6000, Vulkan | Radeon 8065S, Vulkan | M4 Pro, Metal |
 |---|---|---|---|---|---|
 | 100 x 100 x 50 elements | 1.6 million | 1003 | 803 | 204 | 227 |
 | 200 x 200 x 100 | 12.2 million | 910 | 831 | 208 | 230 |

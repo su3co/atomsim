@@ -19,7 +19,7 @@ Version 0.1.0 is a private preview. What is in it is validated against
 closed-form results: `atomsim validate` runs 20 checks, all within tolerance,
 most within 0.02 % ([validation](docs/validation.md)). The GPU backends
 agree with the CPU on an NVIDIA RTX PRO 6000 and a GB10 (CUDA), an AMD
-Radeon 8060S (Vulkan) and an Apple M4 Pro (Metal): their tests and the same
+Radeon 8065S (Vulkan) and an Apple M4 Pro (Metal): their tests and the same
 checks pass there. An explicit run advances 900 million nodes per second on
 the RTX card, eight times the rate of 128 CPU threads, and 200 million on
 the integrated Radeon and on the M4 Pro
