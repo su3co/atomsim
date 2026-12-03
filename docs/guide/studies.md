@@ -77,6 +77,21 @@ impacts and ring-down. The time step is `cfl` times the stable one. Signals:
 damps outgoing waves in layers at the outer faces. The result reports the
 node updates per second of the run.
 
+A slow motion of a small structure does not have to pay for the fastest wave
+of its mesh: `method="implicit"` steps with the Newmark rule (average
+acceleration, consistent mass, one factorisation on the CPU), which is stable
+for any time step `dt` and adds no damping of its own. `alpha` and `beta`
+give Rayleigh damping, `C = alpha M + beta K`:
+
+```python
+# the step response of a beam whose first mode is at f1, forty steps per period
+res = am.transient(model, fixed, loads, {"type": "step"}, method="implicit", dt=1 / (40 * f1), steps=400,
+                   alpha=2 * 0.05 * 2 * 3.14159 * f1, probes={"tip": tip})
+```
+
+The rule lengthens a period by `(omega dt)^2 / 12`: 0.2 % at forty steps per
+period.
+
 ## Electrostatics and electromechanics
 
 ```python

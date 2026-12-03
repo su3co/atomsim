@@ -568,6 +568,56 @@ impl<'m> Mech<'m> {
         Ok(())
     }
 
+    /// Implicit time stepping of `M u'' + C u' + K u = f s(t)` from rest:
+    /// the Newmark scheme with the average acceleration, which is stable for
+    /// every time step, second-order accurate and adds no damping of its
+    /// own. `C = alpha M + beta K` is the Rayleigh damping, `signal[n]` the
+    /// load factor at the time `(n + 1) dt`. The matrix
+    /// `K + 4/dt^2 M + 2/dt C` is factorised once. `visit` receives the
+    /// step and the displacement (lattice vector) after it.
+    pub fn implicit(&self, f: &[f64], signal: &[f64], dt: f64, damping: Damping, visit: &mut dyn FnMut(usize, &[f64])) -> Result<()> {
+        if !(dt > 0.0) {
+            anyhow::bail!("the time step of an implicit run must be positive");
+        }
+        let k = self.assemble(&self.k);
+        let m = self.assemble(&self.m);
+        let (a0, a1, a2) = (4.0 / (dt * dt), 2.0 / dt, 4.0 / dt);
+        let a = k.add_scaled(1.0 + a1 * damping.beta, &m, a0 + a1 * damping.alpha);
+        let fact = Direct::spd_or_lu(&a)?;
+        // a prescribed displacement is held from the start
+        let kp = self.k.apply_vec(&self.prescribed);
+        let load = self.gather(f);
+        let held = self.gather(&kp);
+        let nf = self.nfree;
+        let (mut u, mut v, mut acc) = (vec![0.0; nf], vec![0.0; nf], vec![0.0; nf]);
+        let mut full = self.prescribed.clone();
+        for (step, s) in signal.iter().enumerate() {
+            // M (a0 u + a2 v + acc) + C (a1 u + v), with C = alpha M + beta K
+            let wm: Vec<f64> = (0..nf).map(|i| a0 * u[i] + a2 * v[i] + acc[i] + damping.alpha * (a1 * u[i] + v[i])).collect();
+            let mut rhs = m.matvec(&wm);
+            if damping.beta != 0.0 {
+                let wk: Vec<f64> = (0..nf).map(|i| damping.beta * (a1 * u[i] + v[i])).collect();
+                for (r, x) in rhs.iter_mut().zip(k.matvec(&wk)) {
+                    *r += x;
+                }
+            }
+            for i in 0..nf {
+                rhs[i] += s * load[i] - held[i];
+            }
+            let un = fact.solve(&rhs);
+            for i in 0..nf {
+                let an = a0 * (un[i] - u[i]) - a2 * v[i] - acc[i];
+                v[i] += 0.5 * dt * (acc[i] + an);
+                acc[i] = an;
+            }
+            u = un;
+            full.copy_from_slice(&self.prescribed);
+            self.scatter(&u, &mut full);
+            visit(step, &full);
+        }
+        Ok(())
+    }
+
     /// The mask of the unknowns (1) against fixed and inactive entries (0).
     pub fn mask(&self) -> Vec<f64> {
         self.free.iter().map(|f| if *f { 1.0 } else { 0.0 }).collect()
@@ -975,6 +1025,46 @@ mod tests {
         let cross: Vec<f64> = (1..s.len()).filter(|i| s[i - 1] < stat.u[tip] && s[*i] >= stat.u[tip]).map(|i| i as f64 * run.dt).collect();
         let period = (cross[cross.len() - 1] - cross[0]) / (cross.len() - 1) as f64;
         assert!((1.0 / period - f1).abs() < 0.02 * f1, "{} vs {f1}", 1.0 / period);
+    }
+
+    #[test]
+    fn implicit_run_takes_steps_far_above_the_explicit_limit() {
+        // a slender cantilever under a step load: forty steps per period of
+        // its first mode, each some hundreds of times the explicit limit
+        let (l, w, t, e, rho) = (100e-6, 4e-6, 2e-6, 160e9, 2320.0);
+        let model = beam_model(l, w, t, [25, 1, 2], Material::isotropic("m", e, 0.0, rho));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let f = mech.load_vector(&[Load::Force { region: face(0, l), force: [0.0, 0.0, 1e-7] }], None).unwrap();
+        let f1 = mech.modal(1, None, None).unwrap().freqs[0];
+        let stat = mech.solve_static(&f, Solver::Direct).unwrap();
+        let tip = 3 * model.grid.node(model.grid.nn()[0] - 1, 0, 1) + 2;
+        let dt = 1.0 / (40.0 * f1);
+        assert!(dt > 100.0 * mech.stable_dt(), "{dt} against {}", mech.stable_dt());
+        let steps = 400;
+        let mut s = vec![];
+        mech.implicit(&f, &vec![1.0; steps], dt, Damping::default(), &mut |_, u| s.push(u[tip])).unwrap();
+        // undamped: the tip swings between zero and about twice the static deflection (the first
+        // mode carries 97 % of it; the faster modes do not peak together with it), for ten periods
+        let peak = |part: &[f64]| part.iter().fold(0.0f64, |m, v| m.max(*v));
+        assert!((peak(&s[..40]) - 2.0 * stat.u[tip]).abs() < 0.04 * 2.0 * stat.u[tip], "{} against {}", peak(&s[..40]), 2.0 * stat.u[tip]);
+        // the scheme adds no damping of its own: after ten periods the tip still swings over the full range
+        let low = s[320..].iter().fold(f64::INFINITY, |m, v| m.min(*v));
+        assert!(peak(&s[320..]) > 1.9 * stat.u[tip] && low < 0.1 * stat.u[tip], "{} {low} against {}", peak(&s[320..]), stat.u[tip]);
+        let mean = s.iter().sum::<f64>() / s.len() as f64;
+        assert!((mean - stat.u[tip]).abs() < 0.02 * stat.u[tip], "mean {mean} against {}", stat.u[tip]);
+        let cross: Vec<f64> = (1..s.len()).filter(|i| s[i - 1] < stat.u[tip] && s[*i] >= stat.u[tip]).map(|i| (i as f64 - (s[i] - stat.u[tip]) / (s[i] - s[i - 1])) * dt).collect();
+        let period = (cross[cross.len() - 1] - cross[0]) / (cross.len() - 1) as f64;
+        // the average-acceleration rule lengthens a period by (omega dt)^2 / 12: 0.2 % here
+        assert!((1.0 / period - f1).abs() < 0.005 * f1, "{} vs {f1}", 1.0 / period);
+        // with damping (a quarter of critical at the first mode) the tip settles on the static deflection
+        let alpha = 2.0 * 0.25 * 2.0 * std::f64::consts::PI * f1;
+        let mut d = vec![];
+        mech.implicit(&f, &vec![1.0; steps], dt, Damping { alpha, beta: 0.0 }, &mut |_, u| d.push(u[tip])).unwrap();
+        assert!((d[steps - 1] - stat.u[tip]).abs() < 1e-3 * stat.u[tip], "{} against {}", d[steps - 1], stat.u[tip]);
+        // overshoot of a second-order system with that damping ratio
+        let over = (peak(&d) - stat.u[tip]) / stat.u[tip];
+        let expect = (-std::f64::consts::PI * 0.25 / (1.0f64 - 0.25 * 0.25).sqrt()).exp();
+        assert!((over - expect).abs() < 0.03, "{over} against {expect}");
     }
 
     #[test]

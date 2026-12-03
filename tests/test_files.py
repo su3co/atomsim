@@ -76,3 +76,27 @@ def test_a_circuit_model_from_a_saved_result(tmp_path):
     assert ".subckt beam t_beam t_plate" in direct
     with pytest.raises(ValueError, match="not the result of a `rom` study"):
         am.circuits.rom_netlist({"frequencies": [1.0]})
+
+
+def test_implicit_time_stepping_of_a_step_load():
+    # the beam under a step force at its end: it swings about the static deflection at its first mode
+    fixed = [am.Fixed(am.where(x=0))]
+    load = [am.Force(am.where(x=100e-6), [0, 0, 1e-9])]
+    f1 = am.modal(beam(), fixed, n_modes=1, device="cpu").frequencies[0]
+    static = am.static(beam(), fixed, load, device="cpu")
+    tip = am.where(x=100e-6)
+    dt = 1 / (40 * f1)
+    res = am.transient(beam(), fixed, load, {"type": "step"}, method="implicit", dt=dt, steps=240, probes={"tip": tip}, device="cpu")
+    assert res.meta["method"] == "implicit" and dt > 50 * res.meta["stable_dt"]
+    u = res.arrays["probe_tip"][:, 2]
+    u_static = static.max_displacement
+    assert abs(u.mean() / u_static - 1) < 0.05
+    up = [i for i in range(1, len(u)) if u[i - 1] < u_static <= u[i]]
+    period = (up[-1] - up[0]) / (len(up) - 1) * dt
+    assert abs(1 / period / f1 - 1) < 0.02
+    # a quarter of critical damping at the first mode: the tip settles on the static deflection
+    damped = am.transient(beam(), fixed, load, {"type": "step"}, method="implicit", dt=dt, steps=240, alpha=2 * 0.25 * 2 * np.pi * f1, probes={"tip": tip}, device="cpu")
+    assert abs(damped.arrays["probe_tip"][-1, 2] / u_static - 1) < 0.01
+    with pytest.raises(RuntimeError, match="needs its time step"):
+        am.transient(beam(), fixed, load, {"type": "step"}, method="implicit", steps=10, device="cpu")
+

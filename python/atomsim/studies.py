@@ -132,13 +132,23 @@ def harmonic(model, fixed, loads, freqs, alpha=0.0, beta=0.0, n_modes=None, q=No
     return run(model, study, device)
 
 
-def transient(model, fixed, loads, signal, steps=0, duration=None, cfl=0.9, dt=None, absorbing=None, probes=None, snapshots=(), device="auto"):
-    """Explicit time-domain response: `loads` scaled in time by `signal`, a
-    dict such as `{"type": "tone_burst", "freq": 20e6, "cycles": 5}` (also
-    `step`, `sine`, `gaussian`, `ricker`, `samples`). `absorbing` damps waves
-    at the outer faces: `{"thickness": [[lo, hi]] * 3, "peak": rate}`."""
+def transient(model, fixed, loads, signal, steps=0, duration=None, cfl=0.9, dt=None, absorbing=None, probes=None, snapshots=(), method="explicit", alpha=0.0, beta=0.0,
+              device="auto"):
+    """Time-domain response: `loads` scaled in time by `signal`, a dict such
+    as `{"type": "tone_burst", "freq": 20e6, "cycles": 5}` (also `step`,
+    `sine`, `gaussian`, `ricker`, `samples`).
+
+    `method="explicit"` (the default) steps with central differences on the
+    device, below the stability limit of the mesh (`cfl` times it, or `dt`):
+    the method for waves. `absorbing` damps waves at the outer faces:
+    `{"thickness": [[lo, hi]] * 3, "peak": rate}`.
+
+    `method="implicit"` is the Newmark scheme with a direct solver on the
+    CPU: any time step `dt`, so a slow motion (a step response, a shock) does
+    not pay for the fastest wave of the mesh. `alpha` and `beta` are its
+    Rayleigh damping (`C = alpha M + beta K`)."""
     study = {"type": "transient", "fixed": fixed, "loads": loads, "signal": signal, "steps": steps, "duration": duration, "cfl": cfl, "dt": dt,
-             "absorbing": absorbing, "probes": _probes(probes), "snapshots": list(snapshots)}
+             "absorbing": absorbing, "probes": _probes(probes), "snapshots": list(snapshots), "method": method, "damping": {"alpha": alpha, "beta": beta}}
     return run(model, study, device)
 
 

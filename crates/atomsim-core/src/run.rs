@@ -36,6 +36,10 @@ fn default_tol() -> f64 {
 fn default_iters() -> usize {
     100_000
 }
+fn default_explicit() -> String {
+    "explicit".into()
+}
+
 fn default_cfl() -> f64 {
     0.9
 }
@@ -189,6 +193,14 @@ pub enum Study {
         snapshots: Vec<usize>,
         #[serde(default = "yes")]
         incompatible: bool,
+        /// `explicit` (central differences on the device, a time step below
+        /// the stability limit) or `implicit` (Newmark with a direct solver
+        /// on the CPU, any time step `dt`).
+        #[serde(default = "default_explicit")]
+        method: String,
+        /// Rayleigh damping of an implicit run.
+        #[serde(default)]
+        damping: Damping,
     },
     /// Potential, capacitance matrix and forces.
     Electrostatics {
@@ -559,7 +571,57 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.nodal_complex(&format!("displacement_{i}"), &u, 3);
             }
         }
-        Study::Transient { fixed, loads, signal: sig, steps, duration, cfl, dt, absorbing, probes, snapshots, incompatible } => {
+        Study::Transient { fixed, loads, signal: sig, steps, duration, dt, probes, snapshots, incompatible, method, damping, absorbing, .. } if method == "implicit" => {
+            if absorbing.is_some() {
+                bail!("absorbing layers belong to the explicit method (use Rayleigh damping with the implicit one)");
+            }
+            let mech = Mech::new(&model, fixed, *incompatible)?;
+            let f = mech.load_vector(loads, None)?;
+            let dt = dt.ok_or_else(|| anyhow!("an implicit transient needs its time step `dt`"))?;
+            let n_steps = match duration {
+                Some(t) => (t / dt).ceil() as usize,
+                None => *steps,
+            };
+            if n_steps == 0 {
+                bail!("a transient study needs `steps` or `duration`");
+            }
+            let pn = probe_nodes(&model, probes, Some(&mech.active))?;
+            let mut series: Vec<Vec<f64>> = vec![Vec::with_capacity(3 * n_steps); probes.len()];
+            let mut kept: Vec<(usize, Vec<f64>)> = vec![];
+            let mut last = vec![];
+            let t0 = std::time::Instant::now();
+            mech.implicit(&f, &sig.sample(dt, n_steps), dt, *damping, &mut |step, u| {
+                for (p, nodes) in pn.iter().enumerate() {
+                    for c in 0..3 {
+                        series[p].push(nodes.iter().map(|n| u[3 * n + c]).sum::<f64>() / nodes.len() as f64);
+                    }
+                }
+                // snapshots count steps from 1, as in the explicit method
+                if snapshots.contains(&(step + 1)) {
+                    kept.push((step + 1, u.to_vec()));
+                }
+                if step + 1 == n_steps {
+                    last = u.to_vec();
+                }
+            })?;
+            out.set("dt", json!(dt));
+            out.set("steps", json!(n_steps));
+            out.set("seconds", json!(t0.elapsed().as_secs_f64()));
+            out.set("stable_dt", json!(mech.stable_dt()));
+            out.set("method", json!("implicit"));
+            for (p, data) in probes.iter().zip(series) {
+                out.arrays.insert(format!("probe_{}", p.name), Array { shape: vec![n_steps, 3], data });
+            }
+            out.arrays.insert("time".into(), Array { shape: vec![n_steps], data: (1..=n_steps).map(|s| s as f64 * dt).collect() });
+            for (s, snap) in &kept {
+                out.nodal(&format!("displacement_{s}"), snap, 3);
+            }
+            out.nodal("displacement", &last, 3);
+        }
+        Study::Transient { fixed, loads, signal: sig, steps, duration, cfl, dt, absorbing, probes, snapshots, incompatible, method, .. } => {
+            if method != "explicit" {
+                bail!("transient method {method:?}: use explicit or implicit");
+            }
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;
             let damp = absorbing.as_ref().map(|a| absorbing_rates(&model.grid, a.thickness, a.peak));

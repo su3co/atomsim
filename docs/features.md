@@ -24,7 +24,7 @@ map of the gaps as much as of the coverage.
 | Linear elasticity, isotropic and anisotropic | yes |
 | Static, eigenfrequency, frequency domain | yes |
 | Time domain, explicit | yes |
-| Time domain, implicit | no |
+| Time domain, implicit | yes: Newmark (average acceleration) with Rayleigh damping, direct solver on the CPU; linear, mechanical loads |
 | Prestressed eigenfrequency, stress stiffening, linear buckling | yes |
 | Thermal expansion, residual stress | yes |
 | Rayleigh damping, loss factors, modal damping | yes |
