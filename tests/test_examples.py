@@ -37,6 +37,38 @@ def test_example(name):
     assert checked > 0
 
 
+def test_phase_shifter_structure_drive_and_light():
+    """The MEMS phase shifter: the beam against beam theory, its circuit model
+    against the full solution, and (with electronsim and lightsim installed)
+    the step response and the phase shift."""
+    out, rows = importlib.import_module("photonic_phase_shifter").run("cpu")
+    tolerance = {
+        "in-plane resonance": 0.02,
+        "deflection at 2 V from the circuit model": 0.02,
+        "deflection at 4 V from the circuit model": 0.06,     # the model holds the field to second order
+        "overshoot of the step": 0.02,
+        "deflection after the step to 3 V": 0.02,
+    }
+    by, checked = {}, 0
+    for quantity, value, ref, _unit in rows:
+        assert np.isfinite(value), quantity
+        by[quantity] = value
+        if ref is not None:
+            tol = next(t for key, t in tolerance.items() if quantity.startswith(key))
+            assert abs(value - ref) <= tol * abs(ref), f"{quantity}: {value} against {ref}"
+            checked += 1
+    assert checked >= (5 if "step" in out else 3)
+    # the beam snaps in near 5 V, past a third of the gap (the field is not that of parallel plates)
+    assert 4.6 < by["voltage at which the beam snaps onto the electrode"] < 5.4
+    assert 0.33 < by["travel at that voltage / gap to the electrode"] < 0.6
+    # the deflection grows faster than the square of the voltage (the field softens the beam)
+    assert by["deflection at mid-span at 4 V"] > 4.2 * by["deflection at mid-span at 2 V"]
+    if "phases" in out:
+        # pulling the beam away lowers the index: the phase falls, by about a radian at 4 V
+        assert -1.3 < out["phases"][4.0] < -0.7 and out["phases"][2.0] < 0 and abs(out["phases"][4.0]) > 3 * abs(out["phases"][2.0])
+        assert 2.2 < out["neff"][0] < 2.3 and np.all(np.diff(out["neff"]) < 0)
+
+
 def test_resonator_into_a_circuit():
     """atomsim's equivalent circuit simulated by electronsim."""
     pytest.importorskip("electronsim")

@@ -162,6 +162,61 @@ each amplifier, the resistors' noise is thirteen times the Brownian noise of
 the sense mode. `python examples/gyroscope.py --netlist gyroscope.cir`
 writes the subcircuit.
 
+## MEMS phase shifter: structure, drive and light
+
+`photonic_phase_shifter.py`: three simulators on one device. A silicon
+waveguide (450 x 220 nm, in air) carries light at 1550 nm. A narrower beam
+(300 nm wide, 50 um long, clamped at both ends) hangs 100 nm beside it, and
+an electrode 400 nm behind the beam pulls it away from the waveguide. The gap
+sets the effective index of the guided mode, so the voltage sets the phase
+of the light.
+
+atomsim gives the mechanics and the field:
+
+| Quantity | atomsim | Reference |
+|---|---|---|
+| In-plane resonance of the beam | 927.0 kHz | 921.6 kHz (clamped-clamped beam) |
+| Voltage at which the beam snaps onto the electrode | 5.01 V, at 45 % of the gap | |
+| Deflection at mid-span at 1, 2, 3, 4, 4.5 V | 3.5, 14.5, 34.8, 70.1, 99.4 nm | |
+| The same from the reduced-order model, at 2 V and at 4 V | 14.62 nm, 67.4 nm | 14.48 nm, 70.1 nm (the full solution) |
+
+The beam travels further before it snaps in than the third of the gap of
+two parallel plates, because it bends and because most of the field of so
+thin a layer is a fringing field. The reduced-order model (`am.rom`, one
+mode) holds the field to second order in the deflection: it is within 1 %
+at 2 V and 4 % low at 4 V.
+
+[lightsim](https://github.com/su3co/lightsim) (if it is installed) solves
+the guided mode of the cross-section for a set of gaps with its
+finite-element mode solver, and the deflection along the beam turns the
+index into a phase:
+
+| Quantity | Value |
+|---|---|
+| Effective index of the guided mode, beam at rest | 2.2424 |
+| Its change with the beam 100 nm further away | -0.0091 |
+| Phase shift at 1, 2, 3, 4, 4.5 V | -0.07, -0.30, -0.62, -0.99, -1.19 rad |
+
+One beam gives 1.19 rad at 4.5 V, so a shift of pi takes three such beams
+in a row (2.6 by the numbers), or a longer one.
+
+[electronsim](https://developer.su3labs.com/electronsim/) (if it is
+installed) runs the reduced-order model as a subcircuit on its driver: a
+step of the electrode voltage to 3 V through 100 kilohm, with a quality
+factor of 10 assumed for the beam in air.
+
+| Quantity | Circuit in electronsim | Reference |
+|---|---|---|
+| Overshoot of the step | 85.3 % | 85.4 % (a resonance of quality factor 10) |
+| Deflection after the step | 34.67 nm | 34.83 nm (the full solution at 3 V) |
+| Time to stay within 5 % | 9.8 us | |
+
+![The deflection of the beam at each voltage, the phase of the light against the voltage, and the step to 3 V in time](../img/phase_shifter.svg)
+
+The beam rings for ten microseconds: in air it is the mechanics, not the
+driver (whose time constant with the pad is 10 ns), that sets how fast the
+phase can be switched.
+
 ## Elastic pulse
 
 `ultrasound_pulse.py`: a pulse through 240 um of single-crystal silicon along

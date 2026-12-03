@@ -65,6 +65,12 @@ maturin develop --release --features cuda    # with the CUDA backend
 cargo build --release -p atomsim-cli         # the `atomsim` command (same --features)
 ```
 
+It builds and passes its tests and its validation suite on Linux (x86_64 and
+aarch64), macOS (Apple silicon and Intel) and Windows (x86_64): the `wheels`
+workflow builds a wheel for each (the Linux ones with the CUDA backend, whose
+driver is loaded at run time), installs it in a clean environment with
+Python 3.10 and 3.14 and runs the tests there on the CPU.
+
 ## Example
 
 The modes of a polysilicon cantilever, with the quality factor of the air
@@ -95,8 +101,9 @@ print(round(res.q_film[0], 1))     # squeeze-film quality factor of the first mo
 - [Quick start](docs/guide/quickstart.md) and [studies](docs/guide/studies.md)
 - [Examples](docs/guide/examples.md): resonator, pressure sensor, comb drive,
   thin-film bulk acoustic resonator, thermal actuator, pull-in, RF switch,
-  accelerometer, gyroscope (with its circuit model and read-out), elastic
-  pulse, and a resonator carried into a filter circuit
+  accelerometer, gyroscope (with its circuit model and read-out), a MEMS
+  optical phase shifter (mechanics here, drive in electronsim, light in
+  lightsim), elastic pulse, and a resonator carried into a filter circuit
 - [Validation](docs/validation.md)
 - [Features against a commercial multiphysics package](docs/features.md)
 - [electronsim](https://developer.su3labs.com/electronsim/), the circuit

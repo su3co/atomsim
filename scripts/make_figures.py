@@ -211,18 +211,58 @@ def draw_gyroscope(d, theme):
     plt.close(fig)
 
 
+def draw_phase_shifter(out, theme):
+    """The phase shifter: the beam's deflection at each voltage, the phase of
+    the light against the voltage, and the step to 3 V in time."""
+    import photonic_phase_shifter as ps
+
+    t = THEMES[theme]
+    style(t)
+    fig, (ax, bx, cx) = plt.subplots(1, 3, figsize=(12.6, 3.9))
+    volts = sorted(out["profiles"])
+    for k, v in enumerate(volts):
+        x, u = out["profiles"][v]
+        ax.plot(x * 1e6, u * 1e9, color=t["accent"], alpha=0.35 + 0.65 * (k + 1) / len(volts))
+        ax.text(ps.L * 0.5e6, u.max() * 1e9 + 2, f"{v:g} V", ha="center", va="bottom", fontsize=8.5, color=t["ink2"])
+    ax.set_xlim(0, ps.L * 1e6)
+    ax.set_xlabel("position along the beam (um)")
+    ax.set_ylabel("deflection away from the waveguide (nm)")
+    if "phases" in out:
+        bx.plot(volts, [out["phases"][v] for v in volts], "o-", color=t["accent"], markersize=4)
+        bx.set_xlabel("voltage on the electrode (V)")
+        bx.set_ylabel("phase shift of the light (rad)")
+    if "step" in out:
+        st = out["step"]
+        cx.plot(st["time"] * 1e6, abs(st["u_mid"]) * 1e9, color=t["accent"], linewidth=1.2)
+        cx.axhline(out["profiles"][3.0][1].max() * 1e9, color=t["accent2"], linewidth=1.0, linestyle="--")
+        cx.text(0.15, out["profiles"][3.0][1].max() * 1e9 * 1.04, "field\nsolution", ha="left", va="bottom", fontsize=8.5, color=t["accent2"])
+        cx.set_xlim(0, 12)
+        cx.set_xlabel("time (us)")
+        cx.set_ylabel("deflection at mid-span after a step to 3 V (nm)")
+    fig.tight_layout()
+    save(fig, "phase_shifter", theme)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     import argparse
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", choices=["gyroscope"], help="draw this figure alone")
+    ap.add_argument("--only", choices=["gyroscope", "phase_shifter"], help="draw this figure alone")
     only = ap.parse_args().only
     OUT.mkdir(parents=True, exist_ok=True)
-    if only != "gyroscope":
+    if only is None:
         data = compute()
         for theme in THEMES:
             draw(data, theme)
-    gyro = compute_gyroscope()
-    for theme in THEMES:
-        draw_gyroscope(gyro, theme)
+    if only in (None, "gyroscope"):
+        gyro = compute_gyroscope()
+        for theme in THEMES:
+            draw_gyroscope(gyro, theme)
+    if only in (None, "phase_shifter"):
+        import photonic_phase_shifter
+
+        shifter, _ = photonic_phase_shifter.run("cpu")
+        for theme in THEMES:
+            draw_phase_shifter(shifter, theme)
     print("wrote", sorted(p.name for p in OUT.iterdir()))
