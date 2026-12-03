@@ -10,12 +10,8 @@
 use crate::grid::Grid;
 use serde::{Deserialize, Serialize};
 
-fn axis_z() -> String {
-    "z".into()
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", try_from = "ShapeIn")]
 pub enum Shape {
     Box {
         min: [f64; 3],
@@ -27,7 +23,6 @@ pub enum Shape {
     Prism {
         polygon: Vec<[f64; 2]>,
         span: [f64; 2],
-        #[serde(default = "axis_z")]
         axis: String,
     },
     /// A cylinder (a ring with `inner_radius`) along `axis`.
@@ -37,13 +32,105 @@ pub enum Shape {
         span: [f64; 2],
         #[serde(default)]
         inner_radius: f64,
-        #[serde(default = "axis_z")]
         axis: String,
     },
     Sphere {
         center: [f64; 3],
         radius: f64,
     },
+}
+
+/// An axis as a file may give it: a name (`"z"`) or an index (2).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AxisIn {
+    Name(String),
+    Index(usize),
+}
+
+impl AxisIn {
+    fn index(axis: &Option<AxisIn>) -> Result<usize, String> {
+        match axis {
+            None => Ok(2),
+            Some(AxisIn::Index(i)) if *i < 3 => Ok(*i),
+            Some(AxisIn::Index(i)) => Err(format!("axis {i}: an axis is 0, 1 or 2 (or x, y, z)")),
+            Some(AxisIn::Name(n)) => match n.to_ascii_lowercase().as_str() {
+                "x" => Ok(0),
+                "y" => Ok(1),
+                "z" => Ok(2),
+                other => Err(format!("axis {other:?}: an axis is x, y or z (or 0, 1, 2)")),
+            },
+        }
+    }
+}
+
+/// A shape as a file gives it. Besides the forms above it takes the shapes
+/// of a lightsim simulation, so that one description of a structure serves
+/// both simulators: `poly_slab` (`vertices` in the natural order of the two
+/// other axes, `slab_min`, `slab_max`, `axis` as an index) and a `cylinder`
+/// with a three-dimensional `center` and a `length`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ShapeIn {
+    Box {
+        min: [f64; 3],
+        max: [f64; 3],
+    },
+    Prism {
+        polygon: Vec<[f64; 2]>,
+        span: [f64; 2],
+        #[serde(default)]
+        axis: Option<AxisIn>,
+    },
+    PolySlab {
+        vertices: Vec<[f64; 2]>,
+        #[serde(default)]
+        axis: Option<AxisIn>,
+        slab_min: f64,
+        slab_max: f64,
+    },
+    Cylinder {
+        center: Vec<f64>,
+        radius: f64,
+        #[serde(default)]
+        span: Option<[f64; 2]>,
+        #[serde(default)]
+        length: Option<f64>,
+        #[serde(default)]
+        inner_radius: f64,
+        #[serde(default)]
+        axis: Option<AxisIn>,
+    },
+    Sphere {
+        center: [f64; 3],
+        radius: f64,
+    },
+}
+
+impl TryFrom<ShapeIn> for Shape {
+    type Error = String;
+    fn try_from(s: ShapeIn) -> Result<Shape, String> {
+        let name = |a: usize| ["x", "y", "z"][a].to_string();
+        Ok(match s {
+            ShapeIn::Box { min, max } => Shape::Box { min, max },
+            ShapeIn::Sphere { center, radius } => Shape::Sphere { center, radius },
+            ShapeIn::Prism { polygon, span, axis } => Shape::Prism { polygon, span, axis: name(AxisIn::index(&axis)?) },
+            ShapeIn::PolySlab { vertices, axis, slab_min, slab_max } => {
+                let a = AxisIn::index(&axis)?;
+                // natural order of the other two axes; the cyclic order used here differs for y: (x, z) against (z, x)
+                let polygon = if a == 1 { vertices.iter().map(|v| [v[1], v[0]]).collect() } else { vertices };
+                Shape::Prism { polygon, span: [slab_min, slab_max], axis: name(a) }
+            }
+            ShapeIn::Cylinder { center, radius, span, length, inner_radius, axis } => {
+                let a = AxisIn::index(&axis)?;
+                match (center.len(), span, length) {
+                    (2, Some(span), None) => Shape::Cylinder { center: [center[0], center[1]], radius, span, inner_radius, axis: name(a) },
+                    (3, None, Some(length)) => Shape::Cylinder { center: [center[(a + 1) % 3], center[(a + 2) % 3]], radius, span: [center[a] - length / 2.0, center[a] + length / 2.0], inner_radius, axis: name(a) },
+                    _ => return Err("a cylinder takes a center of two coordinates with a span, or a center of three with a length".into()),
+                }
+            }
+        })
+    }
 }
 
 fn axis_index(axis: &str) -> usize {
@@ -309,6 +396,24 @@ mod tests {
         let ring = Shape::Cylinder { center: [0.1, -0.2], radius: 0.6, span: [-0.3, 0.3], inner_radius: 0.4, axis: "y".into() };
         let exact = std::f64::consts::PI * (0.36 - 0.16) * 0.6;
         assert!((volume(&ring, &grid) - exact).abs() < 1e-6 * exact);
+        // the shapes of a lightsim simulation are read as the same bodies
+        let read = |text: &str| serde_json::from_str::<Shape>(text);
+        let slab = read(r#"{"type": "poly_slab", "vertices": [[0, 0], [0.6, 0], [0.6, 0.2], [0.2, 0.2], [0.2, 0.7], [0, 0.7]], "axis": 0, "slab_min": -0.5, "slab_max": 0.25}"#).unwrap();
+        assert_eq!(slab, lx);
+        // for an extrusion along y lightsim lists (x, z); here the polygon is (z, x)
+        let along_y = read(r#"{"type": "poly_slab", "vertices": [[0, 0], [0.5, 0], [0.5, 0.2]], "axis": 1, "slab_min": 0, "slab_max": 1}"#).unwrap();
+        assert_eq!(along_y, Shape::Prism { polygon: vec![[0.0, 0.0], [0.0, 0.5], [0.2, 0.5]], span: [0.0, 1.0], axis: "y".into() });
+        let default_axis = read(r#"{"type": "poly_slab", "vertices": [[0, 0], [1, 0], [0, 1]], "slab_min": 0, "slab_max": 0.22}"#).unwrap();
+        assert!(matches!(default_axis, Shape::Prism { ref axis, .. } if axis == "z"));
+        let cyl = read(r#"{"type": "cylinder", "center": [0.1, -0.2, 0.0], "radius": 0.6, "length": 0.6, "axis": 2}"#).unwrap();
+        assert_eq!(cyl, c);
+        let cyl_y = read(r#"{"type": "cylinder", "center": [-0.2, 0.0, 0.1], "radius": 0.6, "length": 0.6, "axis": 1}"#).unwrap();
+        assert_eq!(cyl_y, Shape::Cylinder { center: [0.1, -0.2], radius: 0.6, span: [-0.3, 0.3], inner_radius: 0.0, axis: "y".into() });
+        assert_eq!(read(r#"{"type": "cylinder", "center": [0.1, -0.2], "radius": 0.6, "span": [-0.3, 0.3], "inner_radius": 0.4, "axis": "y"}"#).unwrap(), ring);
+        assert!(read(r#"{"type": "cylinder", "center": [0.1, -0.2], "radius": 0.6, "length": 1}"#).unwrap_err().to_string().contains("a center of three with a length"));
+        assert!(read(r#"{"type": "prism", "polygon": [[0, 0], [1, 0], [0, 1]], "span": [0, 1], "axis": "w"}"#).unwrap_err().to_string().contains("an axis is x, y or z"));
+        // what is written is read back
+        assert_eq!(read(&serde_json::to_string(&ring).unwrap()).unwrap(), ring);
         let s = Shape::Sphere { center: [0.0, 0.1, -0.1], radius: 0.7 };
         let exact = 4.0 / 3.0 * std::f64::consts::PI * 0.343;
         assert!((volume(&s, &grid) - exact).abs() < 5e-3 * exact);

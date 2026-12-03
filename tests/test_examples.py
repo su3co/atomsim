@@ -48,6 +48,7 @@ def test_phase_shifter_structure_drive_and_light():
         "deflection at 4 V from the circuit model": 0.06,     # the model holds the field to second order
         "overshoot of the step": 0.02,
         "deflection after the step to 3 V": 0.02,
+        "change of the index at mid-span at 4 V": 0.15,       # a 20 nm grid against finite elements
     }
     by, checked = {}, 0
     for quantity, value, ref, _unit in rows:

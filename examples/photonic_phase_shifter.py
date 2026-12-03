@@ -92,6 +92,24 @@ def index_against_gap(gaps):
     return np.array(out)
 
 
+def index_through_a_grid(model, fixed, terminals, y_mid, volts, device):
+    """The second way from the structure to the light: the cross-section at
+    mid-span, where the voltage has moved the beam to, as samples of the
+    refractive index (`atomsim.optics.index_grid`), solved by lightsim's
+    mode solver on its own grid. Returns the deflection at mid-span and the
+    effective index of the guided mode."""
+    import lightsim as ls
+
+    b = am.bias(model, fixed, terminals, [max(volts, 1e-3)], device=device)
+    iy, iz, ix = int(np.argmin(abs(b.y - y_mid))), int(np.argmin(abs(b.z - T / 2))), int(np.argmin(abs(b.x - L / 2)))
+    lo, hi = [L / 2, -0.7 * um, -0.4 * um], [L / 2, 1.3 * um, 0.62 * um]
+    g = am.optics.index_grid(b, {"silicon": N_SI, "bus": N_SI}, 10 * nm, displacement=True, min=lo, max=hi)
+    sim = ls.Simulation(min=[0, lo[1], lo[2]], max=[0.2 * um, hi[1], hi[2]], mesh=ls.UniformMesh(20 * nm), run_time=1e-15)
+    sim.add_structure(ls.IndexGrid([-1, lo[1], lo[2]], [1, hi[1], hi[2]], n=g["n"][0], axes=(1, 2)), ls.Medium("silicon", eps=N_SI**2))
+    modes = ls.solve_modes(sim, 0, 0.1 * um, [0.1 * um, lo[1], lo[2]], [0.1 * um, hi[1], hi[2]], ls.C0 / WAVELENGTH, num_modes=1)
+    return b.arrays["displacement"][ix, iy, iz, 1], modes[0].neff.real
+
+
 def phase_shift(x, u, gaps, neff):
     """Phase picked up along the beam, relative to the beam at rest: the
     index at the local gap `G0 + u(x)`, integrated."""
@@ -168,6 +186,11 @@ def run(device="auto"):
             rows.append((f"phase shift at {v:g} V", phases[v], None, "rad"))
         rows.append((f"beams of this length in a row for a shift of pi at {VOLTS[-1]:g} V", math.pi / abs(phases[VOLTS[-1]]), None, ""))
         out.update(gaps=gaps, neff=neff, phases=phases)
+        # the same change of the index at mid-span, with the deformed structure handed over as an index grid
+        (_, n_rest), (shift, n_moved) = (index_through_a_grid(model, fixed, terminals, y_mid, v, device) for v in (0.0, 4.0))
+        by_gap = float(np.interp(G0 + shift, gaps, neff) - neff[0])
+        rows.append(("change of the index at mid-span at 4 V, through an index grid of the deformed section (the mode at that gap as reference)", n_moved - n_rest, by_gap, ""))
+        out["grid_route"] = (n_rest, n_moved)
     step = step_response(rom, mode, shape_mid, 3.0, rows)
     if step:
         rows.append(("deflection after the step to 3 V (the full solution as reference)", abs(step["final"]) * 1e9, profiles[3.0][1].max() * 1e9, "nm"))

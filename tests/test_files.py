@@ -100,3 +100,47 @@ def test_implicit_time_stepping_of_a_step_load():
     with pytest.raises(RuntimeError, match="needs its time step"):
         am.transient(beam(), fixed, load, {"type": "step"}, method="implicit", steps=10, device="cpu")
 
+
+def test_the_shapes_of_a_lightsim_simulation_are_meshed_as_they_are():
+    um = 1e-6
+    # as in a lightsim JSON file: a strip (an extruded polygon), a post, a cladding box
+    structures = [
+        {"name": "clad", "medium": "sio2", "shape": {"type": "box", "min": [-2 * um, -2 * um, -1 * um], "max": [2 * um, 2 * um, 1 * um]}},
+        {"name": "strip", "medium": "si", "shape": {"type": "poly_slab", "vertices": [[-2 * um, -0.25 * um], [2 * um, -0.25 * um], [2 * um, 0.25 * um], [-2 * um, 0.25 * um]], "slab_min": 0.0, "slab_max": 0.22 * um}},
+        {"name": "post", "medium": "si", "shape": {"type": "cylinder", "center": [0.0, 1.0 * um, 0.11 * um], "radius": 0.3 * um, "length": 0.22 * um, "axis": 2}},
+    ]
+    model = am.Model.from_lightsim({"structures": structures}, {"si": "silicon"}, cell=[0.25 * um, 0.05 * um, 0.11 * um])
+    native = am.Model(cell=[0.25 * um, 0.05 * um, 0.11 * um])
+    native.add(am.Prism([[-2 * um, -0.25 * um], [2 * um, -0.25 * um], [2 * um, 0.25 * um], [-2 * um, 0.25 * um]], (0.0, 0.22 * um)), "silicon")
+    native.add(am.Cylinder([0.0, 1.0 * um], 0.3 * um, (0.0, 0.22 * um)), "silicon")
+    fixed = [am.Fixed(am.where(x=-2 * um))]
+    a = am.modal(model, fixed, n_modes=2, device="cpu")
+    b = am.modal(native, fixed, n_modes=2, device="cpu")
+    np.testing.assert_allclose(a.frequencies, b.frequencies, rtol=1e-12)
+    assert abs(a.meta["mass"] / b.meta["mass"] - 1) < 1e-12
+    with pytest.raises(ValueError, match="index grid"):
+        am.Model.from_lightsim([{"name": "g", "medium": "si", "shape": {"type": "index_grid"}}], {"si": "silicon"}, cell=um)
+
+
+def test_a_structure_as_an_index_grid_at_rest_and_displaced():
+    um = 1e-6
+    model = am.Model(cell=[1 * um, 0.1 * um, 0.1 * um], padding=[0, 0.4 * um, 0.4 * um])
+    model.add(am.Box([0, 0, 0], [20 * um, 0.4 * um, 0.2 * um]), "silicon")
+    fixed = [am.Fixed(am.where(x=0, material="silicon"))]
+    res = am.static(model, fixed, [am.Force(am.where(x=20 * um, material="silicon"), [0, 8e-9, 0])], device="cpu")
+    box = dict(min=[10 * um, -0.4 * um, 0.1 * um], max=[10 * um, 0.8 * um, 0.1 * um])     # a line across the beam at mid-length
+    rest = am.optics.index_grid(res, {"silicon": 3.48}, 0.01 * um, **box)
+    assert rest["n"].shape == (1, 121, 1)
+    n = rest["n"][0, :, 0]
+    ys = np.linspace(-0.4 * um, 0.8 * um, 121)
+    assert np.allclose(n[(ys > 0.02 * um) & (ys < 0.38 * um)], 3.48) and np.allclose(n[(ys < -0.02 * um) | (ys > 0.42 * um)], 1.0)
+    # under the load the beam is found where the displacement carried it
+    moved = am.optics.index_grid(res, {"silicon": 3.48}, 0.01 * um, displacement=True, **box)["n"][0, :, 0]
+    centre = lambda v: float(np.sum(ys * (v - 1.0)) / np.sum(v - 1.0))          # noqa: E731
+    iy, iz, ix = int(np.argmin(abs(res.y - 0.2 * um))), int(np.argmin(abs(res.z - 0.1 * um))), int(np.argmin(abs(res.x - 10 * um)))
+    shift = res.arrays["displacement"][ix, iy, iz, 1]
+    assert shift > 0.02 * um
+    assert abs((centre(moved) - centre(n)) / shift - 1) < 0.1
+    with pytest.raises(ValueError, match="no material"):
+        am.optics.index_grid(res, {"gold": 0.5}, 0.1 * um)
+

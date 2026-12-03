@@ -200,6 +200,14 @@ index into a phase:
 One beam gives 1.19 rad at 4.5 V, so a shift of pi takes three such beams
 in a row (2.6 by the numbers), or a longer one.
 
+The structure can also be handed to lightsim as it stands after the
+deflection: `am.optics.index_grid` samples the cross-section at mid-span
+where the voltage has moved the beam to, and lightsim's mode solver on its
+own grid takes the samples as an `IndexGrid`. At 4 V the index changes by
+-0.0076 that way, against -0.0080 from the finite-element mode at that gap
+(the grid is 20 nm, so its absolute index is 1.5 % high; the change agrees
+to 5 %).
+
 [electronsim](https://developer.su3labs.com/electronsim/) (if it is
 installed) runs the reduced-order model as a subcircuit on its driver: a
 step of the electrode voltage to 3 V through 100 kilohm, with a quality

@@ -54,6 +54,7 @@ map of the gaps as much as of the coverage.
 | Joule heating and thermal expansion | yes |
 | Temperature-dependent material properties | no |
 | Lumped ports and circuits | equivalent circuits and reduced-order models exported to SPICE |
+| Optics of a structure that moves | through lightsim: its shapes are read as bodies, and a deformed structure is written as an index grid |
 | Rotating frame: Coriolis coupling of modes (gyroscopes) | yes, in the reduced-order model; no centrifugal softening |
 | Electrostriction, ferroelectric hysteresis | no |
 | Fluid-structure interaction with flow | no |
@@ -104,5 +105,5 @@ In the order planned:
    switches after pull-in.
 5. A portable GPU backend (Vulkan and Metal).
 6. Cut-cell integration of curved boundaries.
-7. A layout shared with lightsim for RF MEMS; co-simulation with electronsim.
+7. Co-simulation with electronsim in time (today a structure reaches a circuit as a reduced-order model, and lightsim through shared shapes and index grids).
 8. Piezoresistivity, temperature-dependent properties, shell elements.

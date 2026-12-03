@@ -41,6 +41,12 @@ Shapes:
 | `cylinder` | `center`, `radius`, `span`, `inner_radius` (0), `axis` |
 | `sphere` | `center`, `radius` |
 
+The shapes of a lightsim simulation are read too, so that one description
+of a structure serves both simulators: `poly_slab` (`vertices`, `slab_min`,
+`slab_max`, `axis` as 0, 1 or 2, with the vertices in the natural order of
+the two other axes) is a prism, and a `cylinder` may have a `center` of
+three coordinates and a `length`. An `axis` is a name (`"z"`) or an index.
+
 Material fields (SI units, all optional): `density`, `stiffness` (6 x 6 Voigt
 matrix; absent for a fluid), `permittivity` (3 x 3, relative), `piezo` (3 x 6
 e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,

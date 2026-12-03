@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
 
 from .materials import Material, library
 
@@ -57,6 +59,34 @@ def _extruded_bounds(us, vs, span, axis):
     lo[u], hi[u] = min(us), max(us)
     lo[v], hi[v] = min(vs), max(vs)
     return lo, hi
+
+
+class _LightsimShape(dict):
+    """A shape in lightsim's words (`poly_slab`, a `cylinder` with a length),
+    passed to the solver as it is."""
+
+    def bounds(self):
+        t = self["type"]
+        if t == "box":
+            return list(self["min"]), list(self["max"])
+        if t == "sphere":
+            return [c - self["radius"] for c in self["center"]], [c + self["radius"] for c in self["center"]]
+        a = int(self.get("axis", 2))
+        u, v = [i for i in range(3) if i != a]          # the natural order of the other two axes
+        lo, hi = [0.0] * 3, [0.0] * 3
+        if t == "poly_slab":
+            pts = self["vertices"]
+            lo[a], hi[a] = min(self["slab_min"], self["slab_max"]), max(self["slab_min"], self["slab_max"])
+            lo[u], hi[u] = min(p[0] for p in pts), max(p[0] for p in pts)
+            lo[v], hi[v] = min(p[1] for p in pts), max(p[1] for p in pts)
+        elif t == "cylinder":
+            c, r = self["center"], self["radius"]
+            lo[a], hi[a] = c[a] - self["length"] / 2, c[a] + self["length"] / 2
+            for i in (u, v):
+                lo[i], hi[i] = c[i] - r, c[i] + r
+        else:
+            raise ValueError(f"shape type {t!r} is not one both simulators share")
+        return lo, hi
 
 
 class Region(dict):
@@ -158,6 +188,33 @@ class Model:
             hi = self.max if self.max is not None else [v + p for v, p in zip(hi, self.padding)]
             grid = {"min": [float(v) for v in lo], "max": [float(v) for v in hi], "cell": self.cell, "snap": self.snap}
         return {"grid": grid, "materials": {k: dict(v) for k, v in self.materials.items()}, "bodies": [b for _, b in self.bodies], "min_fill": self.min_fill}
+
+    def add_structures(self, structures, materials):
+        """Add the structures of a lightsim simulation: `structures` is its
+        list (each entry with a `shape` and a `medium`, as in a lightsim JSON
+        file), `materials` maps a medium's name to the material here (a
+        library name or a `Material`); media that are not in the map, or map
+        to `None`, are left out (a cladding that carries no load). The shapes
+        are read as they are: both simulators share them, and both paint
+        later bodies over earlier ones."""
+        for st in structures:
+            material = materials.get(st.get("medium"))
+            if material is None:
+                continue
+            if st["shape"].get("type") == "index_grid":
+                raise ValueError(f"structure {st.get('name')!r} is an index grid, which has no outline to mesh")
+            self.add(_LightsimShape(st["shape"]), material)
+        return self
+
+    @classmethod
+    def from_lightsim(cls, simulation, materials, cell, **kwargs):
+        """A model from a lightsim simulation: its JSON file (a path), the
+        parsed file, or a list of structures. See `add_structures`."""
+        if isinstance(simulation, (str, os.PathLike)):
+            with open(simulation) as f:
+                simulation = json.load(f)
+        structures = simulation["structures"] if isinstance(simulation, dict) else simulation
+        return cls(cell, **kwargs).add_structures(structures, materials)
 
     @classmethod
     def from_layout(cls, polygons, stack, cell, **kwargs):

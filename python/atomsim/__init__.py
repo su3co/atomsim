@@ -14,7 +14,7 @@ studies and returns results as NumPy arrays.
 """
 
 from ._core import __version__, devices  # noqa: F401
-from . import circuits, materials, plot  # noqa: F401
+from . import circuits, materials, optics, plot  # noqa: F401
 from .materials import Material  # noqa: F401
 from .model import Box, Cylinder, Model, Prism, Region, Sphere, where  # noqa: F401
 from .result import Result  # noqa: F401
@@ -52,5 +52,5 @@ __all__ = [
     "Fixed", "Force", "Pressure", "Acceleration", "Thermal", "ResidualStress", "Terminal", "SqueezeFilm", "Spec",
     "static", "modal", "harmonic", "transient", "electrostatics", "pull_in", "bias", "rom",
     "piezo_static", "piezo_modal", "piezo_admittance", "thermal", "joule",
-    "acoustic_modal", "acoustic_harmonic", "run", "validate", "devices", "materials", "circuits", "plot", "__version__",
+    "acoustic_modal", "acoustic_harmonic", "run", "validate", "devices", "materials", "circuits", "optics", "plot", "__version__",
 ]
