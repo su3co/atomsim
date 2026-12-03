@@ -56,6 +56,6 @@ python-source = "python"
 module-name = "atomsim._core"
 manifest-path = "crates/atomsim-py/Cargo.toml"
 strip = true
-# the CUDA crate is an optional path dependency that cargo must still find;
-# its kernels are the committed PTX, so no kernel compiler is needed
-include = [{ path = "crates/atomsim-cuda/**/*", format = "sdist" }]
+# the GPU crates are optional path dependencies that cargo must still find;
+# the CUDA kernels are the committed PTX, so no kernel compiler is needed
+include = [{ path = "crates/atomsim-cuda/**/*", format = "sdist" }, { path = "crates/atomsim-wgpu/**/*", format = "sdist" }]

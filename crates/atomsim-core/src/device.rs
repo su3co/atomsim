@@ -165,6 +165,8 @@ pub fn pcg<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv:
 
 /// What a solve in single precision is asked for: the digits it can give.
 const SINGLE_TOL: f64 = 1e-4;
+/// Iterations without progress after which a solve in single precision stops.
+const SINGLE_STALLED: usize = 300;
 
 /// Conjugate gradients on a device in single precision, refined in double:
 /// the device solves for corrections, each to the digits single precision
@@ -194,8 +196,11 @@ fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], d
         let kx = op.apply_vec(&next);
         let rn: Vec<f64> = (0..n).map(|i| bm[i] - mask[i] * kx[i]).collect();
         let got = norm(&rn) / bn;
-        if got >= res {
-            // single precision gives no more
+        if got >= 0.5 * res {
+            // single precision gives no more: the system is too ill-conditioned for it
+            if got < res {
+                (x, res) = (next, got);
+            }
             break;
         }
         (x, r, res) = (next, rn, got);
@@ -221,10 +226,20 @@ fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: 
     let mut rz = dev.dot(&r, &z)?;
     let mut res = 1.0;
     let mut it = 0;
+    // (in single precision the residual of a stiff system stops falling where rounding takes over)
+    let (mut best, mut since) = (f64::INFINITY, 0usize);
     while it < maxit {
         res = dev.dot(&r, &r)?.sqrt() / bn;
         if res <= tol {
             break;
+        }
+        if res < 0.9 * best {
+            (best, since) = (res, 0);
+        } else {
+            since += 1;
+            if !dev.double() && since >= SINGLE_STALLED {
+                break;
+            }
         }
         dev.apply(&a, &p, &mut ap)?;
         dev.mul_assign(&mask_d, &mut ap)?;

@@ -453,8 +453,10 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
         Study::Static { fixed, loads, method, tol, max_iter, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;
-            let r = if iterative(*method) { mech.solve_static_on(dev, &f, *tol, *max_iter)? } else { mech.solve_static(&f, Solver::Direct)? };
-            out.set("solver", json!(if iterative(*method) { "conjugate gradients" } else { "sparse direct" }));
+            // (a GPU in single precision leaves the solution to the direct method unless the study asks for the iterative one)
+            let on_device = iterative(*method) && (dev.double() || *method == Method::Iterative);
+            let r = if on_device { mech.solve_static_on(dev, &f, *tol, *max_iter)? } else { mech.solve_static(&f, Solver::Direct)? };
+            out.set("solver", json!(if on_device { "conjugate gradients" } else { "sparse direct" }));
             if let Some(i) = &r.info {
                 out.set("iterations", json!(i.iterations));
                 out.set("residual", json!(i.residual));

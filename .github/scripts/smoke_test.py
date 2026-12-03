@@ -39,8 +39,11 @@ for name in am.devices()[1:]:
     on = am.transient(model, fixed, load, burst, steps=300, probes={"tip": am.where(x=200 * um)}, device=dev)
     a, b = wave.arrays["probe_tip"], on.arrays["probe_tip"]
     err = abs(a - b).max() / abs(a).max()
-    still = am.static(model, fixed, load, method="iterative", tol=1e-9, device=dev)
+    # (the static solution by iteration needs double precision on a beam this thin; with "auto" a
+    # device in single precision leaves it to the direct solver)
+    how = "auto" if "single precision" in name else "iterative"
+    still = am.static(model, fixed, load, method=how, tol=1e-9, device=dev)
     off = abs(still.max_displacement / static.max_displacement - 1)
-    print(f"  {name}: wave run differs from the CPU by {err:.1e}, static deflection by {off:.1e}")
+    print(f"  {name}: wave run differs from the CPU by {err:.1e}, static deflection ({how}) by {off:.1e}")
     assert err < 1e-3 and off < 1e-6, (name, err, off)
 print("smoke test passed")

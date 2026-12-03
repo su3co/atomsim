@@ -633,6 +633,9 @@ impl<'m> Mech<'m> {
         let rhs: Vec<f64> = (0..n).map(|d| f[d] - kp[d]).collect();
         let dinv: Vec<f64> = self.k.diagonal().iter().map(|d| if *d > 0.0 { 1.0 / d } else { 0.0 }).collect();
         let (x, info) = crate::device::pcg(dev, &self.k, &rhs, &self.mask(), &dinv, tol, max_iter)?;
+        if !info.converged && !dev.double() {
+            bail!("conjugate gradients on {} stopped at a relative residual of {:.2e} after {} iterations: single precision does not reach the tolerance on a system this ill-conditioned (a thin structure): use the direct solver on the CPU (method \"direct\"), or a GPU with double precision", dev.name(), info.residual, info.iterations);
+        }
         if !info.converged {
             bail!("conjugate gradients on {} stopped at a relative residual of {:.2e} after {} iterations: raise max_iter, or use the direct solver on the CPU", dev.name(), info.residual, info.iterations);
         }

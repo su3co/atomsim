@@ -38,11 +38,17 @@ and each solver does what single precision allows:
   2e-7 of its amplitude after 200 steps);
 - the conjugate gradients are refined in double precision: the GPU solves
   for corrections, the CPU takes the residual of their sum in double
-  precision, and the static solution meets the same tolerance as on a GPU
-  with doubles (2e-11 from the direct solver in the test of the backend);
+  precision. On a compact structure the static solution then meets the same
+  tolerance as on a GPU with doubles (2e-11 from the direct solver in the
+  test of the backend). On a thin one (a beam a hundred times longer than
+  thick: a condition number beyond what single precision resolves) the
+  corrections stop gaining, and the solve ends with an error that says so
+  and names the direct solver;
 - the block eigen-solver is refused with an error that says so (single
-  precision would leave it three digits of a frequency): modes are computed
-  by the direct method on the CPU, which `method="auto"` chooses there.
+  precision would leave it three digits of a frequency).
+
+`method="auto"` therefore takes the direct solver on the CPU for static and
+modal studies on such a device, and the device for explicit runs.
 
 ## The kernels
 
