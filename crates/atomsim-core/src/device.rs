@@ -165,8 +165,10 @@ pub fn pcg<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv:
 
 /// What a solve in single precision is asked for: the digits it can give.
 const SINGLE_TOL: f64 = 1e-4;
-/// Iterations without progress after which a solve in single precision stops.
-const SINGLE_STALLED: usize = 300;
+/// Iterations without progress after which a solve in single precision
+/// stops. The residual of conjugate gradients stays level for hundreds of
+/// iterations on a stiff system before it falls: the stretch is long.
+const SINGLE_STALLED: usize = 3000;
 
 /// Conjugate gradients on a device in single precision, refined in double:
 /// the device solves for corrections, each to the digits single precision
