@@ -3,7 +3,8 @@
 Every capability is checked against a closed-form result. `atomsim validate`
 runs the cases below through the same study interface as user models and
 prints this table; `atomsim validate --device cuda:0` runs the cases that
-iterate or step in time on a GPU.
+iterate or step in time on a GPU, and gives the same 20 values on an NVIDIA
+RTX PRO 6000 ([GPU backend](guide/gpu.md)).
 
 ![Deviation of every check from its closed-form value](img/validation.svg)
 

@@ -17,9 +17,11 @@ solver are involved.
 
 Version 0.1.0 is a private preview. What is in it is validated against
 closed-form results: `atomsim validate` runs 20 checks, all within tolerance,
-most within 0.02 % ([validation](docs/validation.md)). The CUDA backend is
-written and builds; its comparison against the CPU on a GPU is the open item
-of this version ([GPU backend](docs/guide/gpu.md)). The
+most within 0.02 % ([validation](docs/validation.md)). The CUDA backend
+agrees with the CPU on an NVIDIA RTX PRO 6000 (its tests and the same 20
+checks pass there) and advances 900 million nodes per second in explicit
+runs, eight times the rate of 128 CPU threads
+([GPU backend](docs/guide/gpu.md)). The
 [feature table](docs/features.md) says what is covered against the modules of
 a commercial multiphysics package, and what is not yet.
 

@@ -38,25 +38,39 @@ a GPU run executes the algorithm of the CPU reference step for step.
 
 ## State of the GPU backend in 0.1.0
 
-What is verified:
+The backend has been run on an NVIDIA RTX PRO 6000 Blackwell (CUDA 13,
+double precision):
 
+- `cargo test -p atomsim-cuda` passes: the operator on the GPU equals the
+  CPU operator, the static and modal solutions equal those of the direct
+  solvers, and explicit runs agree with the CPU sample by sample.
+- `atomsim validate --device cuda:0` passes its 20 checks with the values
+  of the CPU run: the cases that iterate or step in time run on the GPU.
 - The node loop of the kernels (`kernels/cuda/src/rows.rs`, the code that is
-  compiled to PTX) is compiled for the host by the test `kernel_logic` and
-  agrees with the CPU operator to 13 digits, for every operator shape in use
-  (3 x 3 stiffness, mass, scalar fields, the 3 x 1 and 1 x 3 couplings), with
-  absent and partly filled elements.
-- The solvers that drive the kernels pass their tests on the CPU device, and
-  the kernels compile to PTX and load into the backend.
+  compiled to PTX) is also compiled for the host by the test `kernel_logic`
+  and agrees with the CPU operator to 13 digits, for every operator shape in
+  use (3 x 3 stiffness, mass, scalar fields, the 3 x 1 and 1 x 3 couplings),
+  with absent and partly filled elements. That test needs no GPU and runs
+  everywhere.
 
-What is not yet verified: a run on a GPU. The comparison of the GPU against
-the CPU (`cargo test -p atomsim-cuda`: the operator, static and modal
-solutions against the direct solvers, explicit runs sample by sample) and the
-throughput measurement (`atomsim bench --device cuda:0`) had not been run on
-a GPU when this page was written. Until they are recorded here, check GPU
-results with `atomsim validate --device cuda:0`.
+Throughput of the explicit solver (`atomsim bench --device cuda:0 --n
+NX,NY,NZ --steps 200`), in node updates per second:
 
-On 128 CPU threads the explicit solver advances 33 million nodes per second
-(a 240 x 60 x 60 um block of silicon, 2 um cells, 349 000 degrees of freedom).
+| Grid | Degrees of freedom | GPU | 128 CPU threads |
+|---|---|---|---|
+| 100 x 100 x 50 elements | 1.6 million | 998 million | |
+| 200 x 200 x 100 | 12.2 million | 902 million | 112 million |
+| 320 x 320 x 160 | 49.8 million | 901 million | |
+
+The step fused with the operator (one kernel launch per step) gives these
+numbers; with separate launches for the operator and the update
+(`--no-fused`) the middle grid runs at 827 million. The GPU is eight times as
+fast as the 128 threads on that grid, and holds its rate up to 50 million
+degrees of freedom. A small model does not gain: `device="auto"` keeps it on
+the CPU.
+
+Not run yet: a second GPU model, and GPUs of other vendors (the backend is
+CUDA only).
 
 ## Building the kernels
 
