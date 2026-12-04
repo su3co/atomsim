@@ -27,8 +27,8 @@ Radeon and on the M4 Pro. The static solution and the modes of a large
 model are found without a factorisation of its stiffness, in tens of
 iterations whatever its slenderness: a plate 500 times wider than thick,
 with 1.45 million unknowns, takes 32, and an accelerometer on a grid of
-900 000 nodes is solved in 2 to 4 seconds on a GPU or a CPU where its
-factorisation takes 11 minutes and 29 GB
+900 000 nodes is solved in 2 to 3 seconds on a GPU and 4 to 6 on a CPU,
+where its factorisation takes 11 minutes and 29 GB
 ([GPU backend](https://developer.su3labs.com/atomsim/docs/gpu/)). The
 [capabilities page](https://developer.su3labs.com/atomsim/docs/features/)
 lists what atomsim computes, area by area.
