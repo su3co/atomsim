@@ -95,16 +95,36 @@ impl DeviceInfo {
     }
 }
 
+/// What `list` gives for `api`, asked once and kept for the life of the process.
+fn once_per_api<T: Clone>(kept: &Mutex<Vec<(Api, T)>>, api: Api, list: impl FnOnce() -> T) -> T {
+    let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, l)) = kept.iter().find(|(a, _)| *a == api) {
+        return l.clone();
+    }
+    let l = list();
+    kept.push((api, l.clone()));
+    l
+}
+
+/// The adapters of an API. The driver is asked once in the life of the
+/// process, so a device string (`vulkan:0`) names the same GPU for as long
+/// as the program runs. Asking again at every call made a new driver
+/// instance each time, and NVIDIA's Vulkan driver for the GB10 (arm64,
+/// driver 580) stops reporting its GPU after about a dozen of them in one
+/// process: `vulkan:0` then named the next device, the software one.
 fn adapters(api: Api) -> Vec<wgpu::Adapter> {
+    static KEPT: Mutex<Vec<(Api, Vec<wgpu::Adapter>)>> = Mutex::new(Vec::new());
     if !Api::available().contains(&api) {
         return vec![];
     }
-    // (a platform without the API's loader has no adapters: not an error)
-    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
-    desc.backends = api.backends();
-    desc.flags = wgpu::InstanceFlags::empty().with_env();
-    let inst = wgpu::Instance::new(desc);
-    pollster::block_on(inst.enumerate_adapters(api.backends()))
+    once_per_api(&KEPT, api, || {
+        // (a platform without the API's loader has no adapters: not an error)
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = api.backends();
+        desc.flags = wgpu::InstanceFlags::empty().with_env();
+        let inst = wgpu::Instance::new(desc);
+        pollster::block_on(inst.enumerate_adapters(api.backends()))
+    })
 }
 
 /// `ATOMSIM_WGPU_SINGLE=1` runs the kernels in single precision on a device
@@ -726,5 +746,34 @@ impl Device for Wgpu {
     }
     fn double(&self) -> bool {
         self.info.double
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The driver is asked for the devices of an API once, whatever the
+    /// number of calls: a driver that reports fewer devices the second time
+    /// (as NVIDIA's does for the GB10 after a dozen instances) cannot move
+    /// `vulkan:0` to another device while the program runs.
+    #[test]
+    fn the_devices_of_an_api_are_listed_once() {
+        let kept: Mutex<Vec<(Api, Vec<&str>)>> = Mutex::new(Vec::new());
+        let asked = std::cell::Cell::new(0);
+        for _ in 0..20 {
+            let list = once_per_api(&kept, Api::Vulkan, || {
+                asked.set(asked.get() + 1);
+                if asked.get() == 1 { vec!["the GPU", "the software device"] } else { vec!["the software device"] }
+            });
+            assert_eq!(list, vec!["the GPU", "the software device"]);
+        }
+        assert_eq!(asked.get(), 1);
+        // each API has its own list
+        let metal = once_per_api(&kept, Api::Metal, || {
+            asked.set(asked.get() + 1);
+            vec!["the Mac's GPU"]
+        });
+        assert_eq!((metal, asked.get()), (vec!["the Mac's GPU"], 2));
     }
 }

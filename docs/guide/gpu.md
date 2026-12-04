@@ -29,7 +29,9 @@ for short transient runs; name a device to override it.
 takes a CUDA GPU when there is one, else a Vulkan or Metal GPU, else the CPU
 (and stays on the CPU for small models, as above). The Linux wheels carry
 both backends and the macOS wheels the Metal one; the drivers are opened at
-run time, so a wheel also runs on a machine without any GPU.
+run time, so a wheel also runs on a machine without any GPU. A driver is
+asked for its devices once, the first time they are needed: `vulkan:0` names
+the same GPU for as long as the program runs.
 
 On a GPU in single precision the numbers still cross to the host as doubles,
 and each solver does what single precision allows:
