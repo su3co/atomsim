@@ -265,6 +265,14 @@ pub enum Study {
         #[serde(default)]
         domain: Region,
         scales: Vec<f64>,
+        /// Rigid walls and faces that may meet: with them each factor starts
+        /// from the state of the one before, so that a list of factors that
+        /// rises and falls follows a switch through pull-in, onto its stop
+        /// and back to its release.
+        #[serde(default)]
+        stops: Vec<crate::nonlinear::Stop>,
+        #[serde(default)]
+        contacts: Vec<crate::nonlinear::Contact>,
         #[serde(default)]
         n_modes: usize,
         /// Equivalent circuit of this mode seen from this terminal.
@@ -406,6 +414,44 @@ pub enum Study {
         #[serde(default)]
         snapshots: Vec<usize>,
     },
+    /// Nonlinear statics: large deflection, materials that yield, creep,
+    /// relax or stretch like rubber, and contact.
+    Nonlinear {
+        fixed: Vec<Fixed>,
+        #[serde(default)]
+        loads: Vec<Load>,
+        /// Finite displacements and rotations.
+        #[serde(default)]
+        large: bool,
+        /// The history: factors on the loads and on the prescribed
+        /// displacements, an equilibrium at each. Without it the load
+        /// arrives in `steps` equal parts.
+        #[serde(default)]
+        factors: Vec<f64>,
+        #[serde(default = "one_step")]
+        steps: usize,
+        /// The time that each equilibrium takes (s): for materials that
+        /// relax or creep.
+        #[serde(default)]
+        dt: Option<f64>,
+        /// Rigid walls beyond faces of the structure.
+        #[serde(default)]
+        stops: Vec<crate::nonlinear::Stop>,
+        /// Faces of the structure that may meet across a gap.
+        #[serde(default)]
+        contacts: Vec<crate::nonlinear::Contact>,
+        #[serde(default)]
+        probes: Vec<Probe>,
+        /// Modes about the last state, from its tangent stiffness.
+        #[serde(default)]
+        n_modes: usize,
+        #[serde(default = "yes")]
+        incompatible: bool,
+        /// Forces out of balance over the scale of the forces at which an
+        /// equilibrium is accepted (1e-8).
+        #[serde(default)]
+        tol: Option<f64>,
+    },
     /// The response of a biased electrostatic device to a small voltage on
     /// one terminal: its admittance and motion against frequency.
     BiasResponse {
@@ -491,6 +537,10 @@ pub enum Study {
         #[serde(default)]
         paths: bool,
     },
+}
+
+fn one_step() -> usize {
+    1
 }
 
 fn default_min_power() -> f64 {
@@ -938,7 +988,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.set("participation", json!(participation));
             modal_meta(&mut out, &modes);
         }
-        Study::Bias { fixed, terminals, domain, scales, n_modes, motional, q, loads, incompatible } => {
+        Study::Bias { fixed, terminals, domain, scales, stops, contacts, n_modes, motional, q, loads, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let es = Estat::new(&model, terminals, domain)?;
             let em = Emech::new(&mech, &es)?;
@@ -946,18 +996,34 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             let modes = if *n_modes > 0 { Some(mech.modal(*n_modes, None, None)?) } else { None };
             let mut rows = vec![];
             let mut last = None;
+            let mut touching = if stops.is_empty() && contacts.is_empty() { None } else { Some((crate::nonlinear::Nonlinear::new(&mech, false, stops, contacts)?, vec![0.0; mech.n_lattice()])) };
             for s in scales {
-                let b = match em.solve_bias(*s, fm.as_deref(), 1e-9, 300) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        rows.push(json!({"scale": s, "pulled_in": true, "message": format!("{e}")}));
-                        continue;
+                let mut contact = None;
+                let b = match &mut touching {
+                    // with stops: from the state of the factor before
+                    Some((nl, state)) => {
+                        let (b, info) = em.solve_bias_from(state, *s, fm.as_deref(), nl, 1e-9, 500)?;
+                        state.clone_from(&b.u);
+                        contact = Some(info);
+                        b
                     }
+                    None => match em.solve_bias(*s, fm.as_deref(), 1e-9, 300) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            rows.push(json!({"scale": s, "pulled_in": true, "message": format!("{e}")}));
+                            continue;
+                        }
+                    },
                 };
                 let d = es.mesh_displacement(&mech.active, &b.u)?;
                 let cap = es.capacitance(Some(&d))?;
                 let umax = b.u.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max);
                 let mut row = json!({"scale": s, "pulled_in": false, "max_displacement": umax, "capacitance": cap, "charges": b.field.charges, "iterations": b.iterations});
+                if let Some(info) = contact {
+                    row["touching"] = json!(info.touching);
+                    row["contact_force"] = json!(info.contact_force);
+                    row["pulled_in"] = json!(info.touching > 0);
+                }
                 if let Some(m) = &modes {
                     let dl = em.softening(&b.u, *s, m)?;
                     row["frequencies"] = json!(m.lambda.iter().zip(&dl).map(|(l, d)| (l + d).max(0.0).sqrt() / (2.0 * std::f64::consts::PI)).collect::<Vec<_>>());
@@ -1255,6 +1321,103 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 }
                 other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
             }
+        }
+        Study::Nonlinear { fixed, loads, large, factors, steps, dt, stops, contacts, probes, n_modes, incompatible, tol } => {
+            use crate::nonlinear::Nonlinear;
+            let mech = Mech::new(&model, fixed, *incompatible)?;
+            let mut nl = Nonlinear::new(&mech, *large, stops, contacts)?;
+            if let Some(t) = tol {
+                nl.tol = *t;
+            }
+            nl.residual_stress = loads.iter().any(|l| matches!(l, Load::ResidualStress));
+            // the temperature rise goes in as a strain of each element, the rest as forces
+            let rise: f64 = loads.iter().map(|l| if let Load::Thermal { delta_t } = l { *delta_t } else { 0.0 }).sum();
+            let forces: Vec<Load> = loads.iter().filter(|l| !matches!(l, Load::Thermal { .. } | Load::ResidualStress)).cloned().collect();
+            let f = mech.load_vector(&forces, None)?;
+            let history: Vec<f64> = if factors.is_empty() { (1..=(*steps).max(1)).map(|i| i as f64 / (*steps).max(1) as f64).collect() } else { factors.clone() };
+            let temperature = spec.model.temperature.unwrap_or(crate::material::T_REF);
+            let step_time = dt.unwrap_or(0.0);
+            if nl.creeps() && !(step_time > 0.0) {
+                bail!("a material that creeps needs the time of each step: dt");
+            }
+            let pn = probe_nodes(&model, probes, Some(&mech.active))?;
+            let n = mech.n_lattice();
+            let ne = model.grid.n_elems();
+            // which support holds each constrained entry: the first that names it
+            let mut owner = vec![usize::MAX; n];
+            for (i, fx) in fixed.iter().enumerate() {
+                for node in fx.region.nodes(&model, Some(&mech.active))? {
+                    for (c, name) in ["x", "y", "z"].iter().enumerate() {
+                        if fx.dofs.contains(name) && owner[3 * node + c] == usize::MAX {
+                            owner[3 * node + c] = i;
+                        }
+                    }
+                }
+            }
+            let mut u = vec![0.0; n];
+            let (mut series, mut reaction, mut iterations, mut touching, mut pressing) = (vec![vec![]; probes.len()], vec![], vec![], vec![], vec![]);
+            for (step, factor) in history.iter().enumerate() {
+                let fs: Vec<f64> = f.iter().map(|v| v * factor).collect();
+                let dts = if rise != 0.0 { Some(vec![rise * factor; ne]) } else { None };
+                // creep in parts of the step, each small against the time in which the creep relieves the stress
+                let parts = if nl.creeps() && step > 0 { ((step_time * nl.creep_pace(temperature) / 0.01).ceil() as usize).clamp(1, 100_000) } else { 1 };
+                let mut info = Default::default();
+                for part in 0..parts {
+                    if nl.creeps() && (step > 0 || part > 0) {
+                        nl.creep(step_time / parts as f64, temperature);
+                    }
+                    info = nl.equilibrium(&mut u, &fs, *factor, dts.as_deref(), step_time / parts as f64).map_err(|e| anyhow!("step {} (factor {factor}): {e}", step + 1))?;
+                }
+                for (p, nodes) in pn.iter().enumerate() {
+                    for c in 0..3 {
+                        series[p].push(nodes.iter().map(|i| u[3 * i + c]).sum::<f64>() / nodes.len() as f64);
+                    }
+                }
+                // the force that each support carries
+                let r = nl.reactions(&u, &fs, dts.as_deref(), step_time / parts as f64);
+                let mut held = vec![0.0; 3 * fixed.len()];
+                for d in 0..n {
+                    if owner[d] != usize::MAX {
+                        held[3 * owner[d] + d % 3] += r[d];
+                    }
+                }
+                reaction.extend(held);
+                iterations.push(info.iterations as f64);
+                touching.push(info.touching as f64);
+                pressing.push(info.contact_force);
+            }
+            let ns = history.len();
+            out.arrays.insert("factors".into(), Array { shape: vec![ns], data: history.clone() });
+            out.arrays.insert("iterations".into(), Array { shape: vec![ns], data: iterations });
+            out.arrays.insert("reactions".into(), Array { shape: vec![ns, fixed.len(), 3], data: reaction });
+            for (p, sv) in probes.iter().zip(series) {
+                out.arrays.insert(format!("probe_{}", p.name), Array { shape: vec![ns, 3], data: sv });
+            }
+            if nl.n_pairs() > 0 {
+                out.arrays.insert("touching".into(), Array { shape: vec![ns], data: touching });
+                out.arrays.insert("contact_force".into(), Array { shape: vec![ns], data: pressing });
+                out.nodal("contact", &nl.contact_field(&u), 3);
+            }
+            out.set("max_displacement", json!(u.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+            // stresses: of the material points where they have a state, of the linear element otherwise
+            let (mut stress, plastic) = nl.element_fields();
+            if stress.iter().all(|s| s.iter().all(|v| *v == 0.0)) {
+                let dts = vec![rise * history.last().copied().unwrap_or(1.0); ne];
+                stress = mech.stress(&u, if rise != 0.0 { Some(&dts) } else { None }, nl.residual_stress);
+            }
+            let vm: Vec<f64> = stress.iter().map(von_mises).collect();
+            out.set("max_von_mises", json!(vm.iter().fold(0.0f64, |m, v| m.max(*v))));
+            out.set("max_plastic_strain", json!(plastic.iter().fold(0.0f64, |m, v| m.max(*v))));
+            out.elemental("stress", &stress);
+            out.elem_scalar("von_mises", &vm);
+            out.elem_scalar("plastic_strain", &plastic);
+            if *n_modes > 0 {
+                let last = history.last().copied().unwrap_or(1.0);
+                let dts = if rise != 0.0 { Some(vec![rise * last; ne]) } else { None };
+                let modes = mech.modal_of(nl.tangent(&u, dts.as_deref()), *n_modes, None, false)?;
+                modal_meta(&mut out, &modes);
+            }
+            out.nodal("displacement", &u, 3);
         }
         Study::BiasResponse { fixed, terminals, domain, scale, terminal, freqs, n_modes, q, loads, probes, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;

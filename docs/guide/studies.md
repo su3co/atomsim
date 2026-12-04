@@ -117,6 +117,63 @@ res = am.transient(model, fixed, loads, {"type": "step"}, method="implicit", dt=
 The rule lengthens a period by `(omega dt)^2 / 12`: 0.2 % at forty steps per
 period.
 
+### Nonlinear statics
+
+```python
+r = am.nonlinear(model, fixed, loads, large=True, steps=8, probes={"tip": tip})
+r = am.nonlinear(model, fixed, loads, factors=[0.5, 1.0, 0.0, -1.0], probes={"end": end})    # load, unload, reverse
+r = am.nonlinear(model, fixed, loads, stops=[am.Stop(under, "z-", 1e-6)], contacts=[am.Contact("z")])
+r = am.nonlinear(model, fixed, loads, factors=[1.0] * 50, dt=1e-3)                            # relaxation, creep
+```
+
+One study for what the linear ones leave out. The loads and the prescribed
+displacements of the supports arrive in `steps` equal parts, or follow
+`factors`, with an equilibrium at each; the result has the motion of the
+probes at each step (`probe_<name>`), the force that each support carries
+(`reactions`, one row per step and support), the contact force, and the
+last displacement, stress and plastic strain. `n_modes` adds the modes
+about the last state, from its tangent stiffness.
+
+- **Large deflection** (`large=True`). The element of the linear studies
+  taken to finite displacements: the Green-Lagrange strain, with the nine
+  incompatible modes kept as an enhanced displacement gradient and solved
+  for inside each element. A membrane or a clamped beam stiffens as it
+  deflects; a cantilever under the end load `2 E I / L^2` goes up by 0.4935
+  of its length and back by 0.1607 (validation, the elastica). At small
+  displacements the element is the linear one, entry for entry.
+- **Plasticity**: `plasticity={"yield_stress", "hardening", "kinematic"}` on
+  an isotropic material. Yield by von Mises, linear hardening that widens
+  the yield surface (`hardening`) or moves it (`kinematic`, the Bauschinger
+  effect), integrated by radial return at every Gauss point: a section that
+  yields through part of its thickness is resolved by the points across it.
+- **Rubber-like solids** (with `large`):
+  `hyperelastic={"c10", "c01", "c20", "c30", "bulk"}`, the energy
+  `c10 (I1 - 3) + c01 (I2 - 3) + c20 (I1 - 3)^2 + c30 (I1 - 3)^3 +
+  bulk (J - 1)^2 / 2` of the volume-preserving invariants: neo-Hooke,
+  Mooney-Rivlin, Yeoh. The shear modulus at small strain is
+  `2 (c10 + c01)`.
+- **Relaxation**: `viscoelastic=[[share, time], ...]`. Each branch holds
+  that share of the stiffness (which is the unrelaxed one) and lets go of it
+  with its time constant; `dt` is the time of each step. The frequency
+  response uses the same data: the stiffness is multiplied by
+  `1 - sum share / (1 + i w time)`.
+- **Creep**: `creep={"coefficient", "exponent", "activation"}`, Norton's
+  law, the rate `A s^n exp(-Q / T)` in simple tension along the deviator of
+  the stress (`T` is the model's temperature). Each step of `dt` is taken in
+  parts that keep the creep under a hundredth of the elastic strain it
+  relieves.
+- **Contact**: `am.Stop(region, face, gap)` is a rigid wall parallel to
+  faces of the structure, `gap` beyond them; `am.Contact(axis)` lets faces
+  of the structure that look at each other across a gap along a grid axis
+  meet (the two sides of a slot, a beam over a pad), with an `offset` for a
+  bump or roughness. Without friction, for faces that do not slide far along
+  each other. Penalties hold the faces apart and are corrected until
+  nothing penetrates.
+
+Equilibrium is found by Newton's method with a line search along each step,
+to where the forces out of balance do no more work on it. If a step fails,
+take more of them.
+
 ## Electrostatics and electromechanics
 
 ```python
@@ -142,6 +199,16 @@ equilibrium curve through its maximum; the air mesh moves with the structure.
 the capacitance matrix, the modes softened by the field and, with
 `motional=(mode, terminal)`, the equivalent circuit of a mode
 ([circuits](circuits.md)).
+
+With `stops` or `contacts` (as in the nonlinear study) the structure may
+come to rest, and each factor starts from the state of the one before. A
+list of factors that rises and falls then follows a switch through its
+whole hysteresis: free up to pull-in, down on its stop beyond, still down as
+the voltage falls, and released where the field no longer holds it against
+its spring. The rows have `touching` and `contact_force`, and the
+capacitance of the closed switch. The stop must leave air between the
+electrodes (a bump, a dielectric layer): the field is solved on the mesh of
+the gap.
 
 ### Small-signal response at a bias
 

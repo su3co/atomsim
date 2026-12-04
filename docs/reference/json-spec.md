@@ -55,7 +55,8 @@ e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,
 `tc_stiffness` (two values), `tc_resistivity`, `tc_thermal_conductivity`,
 `emissivity`, `phase_change` (melting temperature, latent heat, half width
 of the melting range), `heat_ratio`, `narrow`, `porous`, `electrostriction`
-(two values), `ferroelectric`, `piezoresistive` (6 x 6). The [materials page](../modules/materials.md) has
+(two values), `ferroelectric`, `piezoresistive` (6 x 6), `plasticity`,
+`hyperelastic`, `viscoelastic` (pairs of share and time), `creep`. The [materials page](../modules/materials.md) has
 units and meaning.
 
 A model may have a `temperature` (K): the materials are then taken at that
@@ -72,9 +73,10 @@ optional.
 | `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s) |
 | `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml` |
 | `transient` | `fixed`, `loads`, `signal`, `steps` or `duration`, `method` (`explicit`, `implicit`), `cfl` (0.9), `dt`, `absorbing`, `damping` (`{"alpha", "beta"}`, implicit), `probes`, `snapshots` |
+| `nonlinear` | `fixed`, `loads`, `large` (false), `steps` (1) or `factors`, `dt`, `stops` (`{"region", "face", "gap"}`), `contacts` (`{"axis", "region", "offset"}`), `probes`, `n_modes` (0), `tol` (1e-8) |
 | `electrostatics` | `terminals`, `domain` |
 | `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
-| `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads` |
+| `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads`, `stops`, `contacts` |
 | `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells) |
 | `bias_response` | `fixed`, `terminals`, `domain`, `scale` (1), `terminal` (index), `freqs`, `n_modes` (6), `q`, `loads`, `probes` |
 | `electrostriction` | `fixed`, `terminals`, `domain`, `loads` |

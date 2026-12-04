@@ -26,6 +26,7 @@ pub mod linsolve;
 pub mod material;
 pub mod mech;
 pub mod model;
+pub mod nonlinear;
 pub mod piezo;
 pub mod rays;
 pub mod run;

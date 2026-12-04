@@ -31,6 +31,13 @@
   (`am.SlideFilm`) and perforated plates (`am.Perforation`) in the modal
   study; absorbing layers in the frequency response (`am.harmonic(...,
   pml=...)`), checked in three dimensions.
+- Nonlinear statics (`am.nonlinear`): large deflection; plasticity (von
+  Mises, isotropic and kinematic hardening); rubber-like solids (neo-Hooke,
+  Mooney-Rivlin, Yeoh); relaxation and creep in time; contact with rigid
+  stops (`am.Stop`) and between faces across a gap (`am.Contact`); the modes
+  about a deformed state. `am.bias` with stops follows a switch through
+  pull-in, onto its stop and back to its release. Materials that relax also
+  do so in the frequency response.
 - Piezoelectric devices in time: `piezo_transient` steps the coupled
   equations under a voltage waveform on a terminal (Newmark, any time step)
   and returns the motion, the fields and the charge. `piezo_harmonic` returns

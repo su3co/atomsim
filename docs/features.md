@@ -28,9 +28,9 @@ map of the gaps as much as of the coverage.
 | Prestressed eigenfrequency, stress stiffening, linear buckling | yes |
 | Thermal expansion, residual stress | yes |
 | Rayleigh damping, loss factors, modal damping | yes |
-| Geometric nonlinearity (large deflection) | no |
-| Contact | no (the closing of an air gap is detected, not continued) |
-| Plasticity, hyperelasticity, viscoelasticity, creep | no |
+| Geometric nonlinearity (large deflection) | yes: total Lagrangian with enhanced strains, Newton's method in load steps; modes about the deformed state |
+| Contact | yes without friction: rigid stops, and faces of the structure across a gap along a grid axis; with the field, a switch through pull-in, onto its stop and back to release |
+| Plasticity, hyperelasticity, viscoelasticity, creep | yes: von Mises with isotropic and kinematic hardening; neo-Hooke, Mooney-Rivlin, Yeoh; relaxing branches in time and frequency; Norton's law |
 | Shell, plate, beam and membrane elements | no (solid elements that do not lock in bending) |
 | Rigid connectors, joints, multibody dynamics | no |
 | Fatigue, fracture | no |

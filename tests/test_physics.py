@@ -350,3 +350,93 @@ def test_elastic_waves_leave_through_absorbing_layers():
     volume = (r.arrays["material"] == 2).sum() * h**3
     want = (1 + nu) / (3 * (1 - nu)) * alpha * (6 * volume / math.pi) / (8 * h) ** 2
     assert abs(r.arrays["probe_out"][0, 0].real - want) < 0.08 * want
+
+
+def test_large_deflection():
+    # the elastica: a cantilever under the end load 2 E I / L^2 goes up by 0.4935 L and back by 0.1606 L
+    length, t, young = 100 * um, 2 * um, 160e9
+    m = am.Model(cell=[length / 40, t, t / 2])
+    m.add(am.Box([0, 0, 0], [length, t, t]), am.Material("m0", density=2320.0, young=young, poisson=0.0))
+    force = 2 * young * t**4 / 12 / length**2
+    tip = am.where(x=length)
+    r = am.nonlinear(m, [am.Fixed(am.where(x=0.0))], [am.Force(tip, [0, 0, force])], large=True, steps=4, probes={"tip": tip}, n_modes=1, device="cpu")
+    up, back = r.arrays["probe_tip"][-1, 2] / length, -r.arrays["probe_tip"][-1, 0] / length
+    assert abs(up - 0.49346) < 5e-3 * 0.49346 and abs(back - 0.16064) < 1e-2 * 0.16064
+    assert r.arrays["probe_tip"].shape == (4, 3) and len(r.frequencies) == 1
+    # the small-displacement study says 2/3 L up and nothing back
+    small = am.nonlinear(m, [am.Fixed(am.where(x=0.0))], [am.Force(tip, [0, 0, force])], probes={"tip": tip}, device="cpu")
+    assert abs(small.arrays["probe_tip"][-1, 2] / length - 2 / 3) < 5e-3 and abs(small.arrays["probe_tip"][-1, 0]) < 1e-3 * length
+
+
+def strained_bar(material, length=10 * um, side=2 * um, pulled=None):
+    m = am.Model(cell=[length / 4, side, side])
+    m.add(am.Box([0, 0, 0], [length, side, side]), material)
+    fixed = [am.Fixed(am.where(x=0.0), dofs="x"), am.Fixed(am.where(y=0.0), dofs="y"), am.Fixed(am.where(z=0.0), dofs="z")]
+    if pulled is not None:
+        fixed.append(am.Fixed(am.where(x=length), dofs="x", value=(pulled, 0.0, 0.0)))
+    return m, fixed
+
+
+def test_plasticity_and_rubber():
+    length, young, sy, hard = 10 * um, 70e9, 200e6, 7e9
+    metal = am.Material("al", density=2700.0, young=young, poisson=0.3, plasticity={"yield_stress": sy, "hardening": hard})
+    m, fixed = strained_bar(metal)
+    r = am.nonlinear(m, fixed, [am.Pressure(am.Region(), "x+", -3e8)], factors=[0.5, 1.0, 0.0], probes={"end": am.where(x=length)}, device="cpu")
+    strain = r.arrays["probe_end"][:, 0] / length
+    assert abs(strain[0] - 1.5e8 / young) < 1e-9 * strain[0] and abs(strain[1] - (3e8 / young + 1e8 / hard)) < 1e-8 * strain[1]
+    assert abs(strain[2] - 1e8 / hard) < 1e-8 * strain[2] and abs(r.max_plastic_strain - 1e8 / hard) < 1e-8 * r.max_plastic_strain
+    # Mooney-Rivlin rubber pulled to twice its length
+    c10, c01, side = 3e5, 1e5, 2 * um
+    rubber = am.Material("pdms0", density=970.0, young=2.4e6, poisson=0.499, hyperelastic={"c10": c10, "c01": c01, "bulk": 4e9})
+    m, fixed = strained_bar(rubber, pulled=length)
+    r = am.nonlinear(m, fixed, large=True, steps=10, device="cpu")
+    force = r.reactions[-1, 3, 0]                      # the support that pulls
+    assert abs(force - 2 * (2 - 0.25) * (c10 + c01 / 2) * side**2) < 2e-3 * force
+
+
+def test_contact_and_a_switch():
+    length, side, young, gap = 10 * um, 2 * um, 100e9, 2e-9
+    m = am.Model(cell=[length / 5, side, side])
+    m.add(am.Box([0, 0, 0], [length, side, side]), am.Material("m0", density=2000.0, young=young, poisson=0.0))
+    stiffness = young * side**2 / length
+    end = am.where(x=length)
+    r = am.nonlinear(m, [am.Fixed(am.where(x=0.0))], [am.Pressure(am.Region(), "x+", -3 * stiffness * gap / side**2)], stops=[am.Stop(end, "x+", gap)], probes={"end": end}, device="cpu")
+    assert abs(r.arrays["probe_end"][0, 0] - gap) < 1e-7 * gap and abs(r.contact_force[0] - 2 * stiffness * gap) < 1e-6 * r.contact_force[0]
+    # the plate on a spring with a stop at 80 % of its gap: down beyond pull-in, held down to 46 % of the pull-in voltage
+    model, fixed, terminals, domain, (a, g0, k) = plate_on_a_spring()
+    ea = am.materials.EPS0 * a * a
+    v_pi = math.sqrt(8 * k * g0**3 / (27 * ea))
+    travel, left = 0.8 * g0, 0.2 * g0
+    release = math.sqrt(2 * k * travel * left**2 / ea)
+    stop = am.Stop(am.where(z=3 * um), "z-", travel)
+    volts = [0.9 * v_pi, 1.1 * v_pi, 0.9 * v_pi, 1.05 * release, 0.95 * release]
+    rows = am.bias(model, fixed, terminals, volts, domain=domain, stops=[stop], device="cpu").bias
+    assert [row["touching"] > 0 for row in rows] == [False, True, True, True, False]
+    assert abs(rows[2]["capacitance"][1][1] - ea / left) < 1e-5 * ea / left
+    assert abs(rows[2]["contact_force"] - (ea * volts[2] ** 2 / (2 * left**2) - k * travel)) < 2e-3 * rows[2]["contact_force"]
+
+
+def test_relaxation_and_creep():
+    length, side, young, share, tau = 10 * um, 2 * um, 3e9, 0.6, 2e-3
+    polymer = am.Material("su8x", density=1200.0, young=young, poisson=0.0, viscoelastic=[[share, tau]])
+    m, fixed = strained_bar(polymer, pulled=1e-3 * length)
+    dt, steps = tau / 20, 60
+    r = am.nonlinear(m, fixed, factors=[1.0] * steps, dt=dt, device="cpu")
+    ramp = share * (1 - math.exp(-dt / tau)) / (dt / tau)
+    want = young * 1e-3 * side**2 * (1 - share + ramp * math.exp(-(steps - 1) * dt / tau))
+    assert abs(r.reactions[-1, 3, 0] - want) < 1e-8 * want
+    # in the frequency domain the same material lags: E (1 - share / (1 + i w tau))
+    m, fixed = strained_bar(polymer)
+    h = am.harmonic(m, fixed, [am.Pressure(am.Region(), "x+", -1e6)], [1 / (2 * math.pi * tau)], probes={"end": am.where(x=length)}, device="cpu")
+    u = h.arrays["probe_end"][0, 0]
+    assert abs(-u.imag / u.real - 0.3 / 0.7) < 1e-6
+    # Norton creep relaxes a held stretch
+    coefficient, s0 = 1e-40, 100e6
+    metal = am.Material("au0", density=19300.0, young=70e9, poisson=0.0, creep={"coefficient": coefficient, "exponent": 4})
+    m, fixed = strained_bar(metal, pulled=s0 / 70e9 * length)
+    time = 3 / (70e9 * coefficient * s0**3)
+    r = am.nonlinear(m, fixed, factors=[1.0] * 31, dt=time / 30, device="cpu")
+    want = (s0**-3 + 3 * 70e9 * coefficient * time) ** (-1 / 3)
+    assert abs(r.reactions[-1, 3, 0] / side**2 - want) < 1e-2 * want
+    with pytest.raises(Exception, match="dt"):
+        am.nonlinear(m, fixed, device="cpu")

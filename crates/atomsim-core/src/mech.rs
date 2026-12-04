@@ -530,10 +530,18 @@ impl<'m> Mech<'m> {
         if let Some(s) = prestress {
             k = k.add_scaled(1.0, &self.assemble(&self.geometric_stiffness(s)), 1.0);
         }
+        self.modal_of(k, nev, shift_hz, prestress.is_none())
+    }
+
+    /// Eigenfrequencies and shapes with the stiffness `k` on the unknowns
+    /// (the tangent stiffness of a deformed or loaded state) and the mass of
+    /// the structure. `stable` says that `k` is known to be positive
+    /// definite.
+    pub fn modal_of(&self, k: Csr<f64>, nev: usize, shift_hz: Option<f64>, stable: bool) -> Result<ModalResult> {
         let m = self.assemble(&self.m);
         let sigma = match shift_hz {
             Some(f) => (2.0 * std::f64::consts::PI * f).powi(2),
-            None if self.is_constrained() && prestress.is_none() => 0.0,
+            None if self.is_constrained() && stable => 0.0,
             None => {
                 // unconstrained (rigid-body modes) or possibly unstable: a
                 // small negative shift keeps the factorised matrix regular
@@ -680,6 +688,19 @@ impl<'m> Mech<'m> {
         };
         let has_eta = eta_table.iter().any(|v| *v != 0.0);
         let ki = if has_eta { Some(self.assemble(&BlockOp { table: eta_table, ..self.k.clone() })) } else { None };
+        // materials that relax: their part of the stiffness, to be scaled by the complex modulus of each frequency
+        let relaxing: Vec<(usize, Csr<f64>)> = (0..self.model.materials.len())
+            .filter(|mi| self.model.materials[*mi].is_solid() && !self.model.materials[*mi].viscoelastic.is_empty())
+            .map(|mi| {
+                let model = self.model;
+                let (_, t) = build_table(&model.grid, &self.classes, |e| if self.k.eidx[e] != 0 { Some(model.mat[e] as u32) } else { None }, |h, m| {
+                    let mat = &model.materials[m as usize - 1];
+                    let k = elastic_brick::<f64>(h, mat.stiffness.as_ref().unwrap(), self.incompatible);
+                    if m as usize - 1 == mi { k } else { vec![0.0; k.len()] }
+                });
+                (mi, self.assemble(&BlockOp { table: t, ..self.k.clone() }))
+            })
+            .collect();
         // the three matrices share one sparsity pattern
         debug_assert_eq!(k.indices, m.indices);
         let kp = self.k.apply_vec(&self.prescribed);
@@ -688,7 +709,14 @@ impl<'m> Mech<'m> {
             let w = 2.0 * std::f64::consts::PI * fr;
             let ck = Complex64::new(1.0, w * damping.beta);
             let cm = Complex64::new(-w * w, w * damping.alpha);
-            let values: Vec<Complex64> = (0..k.values.len()).map(|p| ck * k.values[p] + cm * m.values[p] + Complex64::new(0.0, ki.as_ref().map_or(0.0, |q| q.values[p]))).collect();
+            let mut values: Vec<Complex64> = (0..k.values.len()).map(|p| ck * k.values[p] + cm * m.values[p] + Complex64::new(0.0, ki.as_ref().map_or(0.0, |q| q.values[p]))).collect();
+            for (mi, part) in &relaxing {
+                // each branch holds its share only for motion faster than its time: i w tau / (1 + i w tau)
+                let lost: Complex64 = self.model.materials[*mi].viscoelastic.iter().map(|[share, time]| *share / Complex64::new(1.0, w * time)).sum();
+                for (v, kv) in values.iter_mut().zip(&part.values) {
+                    *v -= ck * lost * *kv;
+                }
+            }
             let a = Csr { nrows: k.nrows, ncols: k.ncols, indptr: k.indptr.clone(), indices: k.indices.clone(), values };
             let fact = Direct::lu(&a).map_err(|e| anyhow!("frequency {fr} Hz: {e}"))?;
             let x = fact.solve(&rhs_r.iter().map(|v| Complex64::new(*v, 0.0)).collect::<Vec<_>>());

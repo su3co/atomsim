@@ -153,6 +153,51 @@ impl<'a, 'm> Emech<'a, 'm> {
         bail!("the bias iteration did not converge in {max_iter} iterations: the voltage is at or beyond pull-in")
     }
 
+    /// Equilibrium with the terminal voltages scaled by `scale`, starting
+    /// from the displacement `start`, for a structure that may rest on stops
+    /// or on itself (`contact`). Beyond pull-in a structure without a stop
+    /// has no equilibrium; one with a stop comes to rest on it, and stays
+    /// there, as the voltage is lowered again, until the field no longer
+    /// holds it: started from the state of the last voltage, this follows
+    /// both branches of the hysteresis of a switch.
+    ///
+    /// The stop must leave some air between the electrodes (a bump, a
+    /// dielectric layer): the field is solved on the mesh of the gap.
+    pub fn solve_bias_from(&self, start: &[f64], scale: f64, f_mech: Option<&[f64]>, contact: &mut crate::nonlinear::Nonlinear, tol: f64, max_iter: usize) -> Result<(BiasResult, crate::nonlinear::StepInfo)> {
+        let n = self.mech.n_lattice();
+        let mut u = start.to_vec();
+        let mut prev: Option<Vec<f64>> = None;
+        let mut omega = 1.0f64;
+        for it in 0..max_iter {
+            let (sol, mut f) = self.field_and_forces(&u, scale).map_err(|e| anyhow::anyhow!("the gap closes at this voltage: give the stop a gap that leaves air between the electrodes ({e})"))?;
+            if let Some(fm) = f_mech {
+                for d in 0..n {
+                    f[d] += fm[d];
+                }
+            }
+            let mut un = u.clone();
+            let info = contact.equilibrium(&mut un, &f, 1.0, None, 0.0)?;
+            let r: Vec<f64> = (0..n).map(|d| un[d] - u[d]).collect();
+            let (rn, unn) = (crate::sparse::norm(&r), crate::sparse::norm(&un));
+            if rn <= tol * unn.max(1e-300) {
+                return Ok((BiasResult { u: un, field: sol, iterations: it + 1 }, info));
+            }
+            // Aitken relaxation
+            if let Some(p) = &prev {
+                let dr: Vec<f64> = (0..n).map(|d| r[d] - p[d]).collect();
+                let den = crate::sparse::dot(&dr, &dr);
+                if den > 0.0 {
+                    omega = (-omega * crate::sparse::dot(p, &dr) / den).clamp(0.05, 1.0);
+                }
+            }
+            for d in 0..n {
+                u[d] += omega * r[d];
+            }
+            prev = Some(r);
+        }
+        bail!("the bias iteration with contact did not converge in {max_iter} iterations")
+    }
+
     /// Pull-in by displacement iteration: the displacement of a control point
     /// is stepped over `travel` (m) in `steps` steps and the voltage that
     /// holds each position is solved for; pull-in is the maximum of that
@@ -469,6 +514,36 @@ mod tests {
         let fs = 1.0 / (2.0 * std::f64::consts::PI * (mo.lm * mo.cm).sqrt());
         assert!((fs - mo.freq).abs() < 1e-9 * fs);
         assert!(mo.freq < modes.freqs[0]);
+        // With a stop 1.6 um under the plate (80 % of the gap) the plate comes to rest on it beyond pull-in, and
+        // stays down as the voltage is lowered, until the field no longer holds it against the spring:
+        // eps A V^2 / (2 g^2) = k x, at 46 % of the pull-in voltage.
+        let travel = 0.8 * GAP;
+        let stop = crate::nonlinear::Stop { region: Region::boxed([-1.0, -1.0, T + GAP], [1.0, 1.0, T + GAP]), face: "z-".into(), gap: travel };
+        let mut nl = crate::nonlinear::Nonlinear::new(&mech, false, &[stop], &[]).unwrap();
+        let left = GAP - travel;
+        let release = (2.0 * k * travel * left * left / (EPS0 * area)).sqrt();
+        assert!((release / v_pi - 0.4648).abs() < 1e-3);
+        let mut state = vec![0.0; mech.n_lattice()];
+        // up past pull-in, then down past release: (factor on the pull-in voltage, whether the plate is down)
+        let history = [(0.5, false), (0.9, false), (1.1, true), (1.3, true), (1.0, true), (0.9, true), (0.6, true), (1.05 * release / v_pi, true), (0.95 * release / v_pi, false), (0.9, false)];
+        for (factor, is_down) in history {
+            let (bias, info) = em.solve_bias_from(&state, factor * v_pi, None, &mut nl, 1e-10, 500).unwrap();
+            let x = -bias.u[3 * plate + 2];
+            let volts = factor * v_pi;
+            assert_eq!(info.touching > 0, is_down, "at {factor} of the pull-in voltage");
+            if is_down {
+                // on the stop: the wall carries what the spring does not
+                let want = EPS0 * area * volts * volts / (2.0 * left * left) - k * travel;
+                assert!((x - travel).abs() < 1e-6 * travel, "{x} vs {travel} at {volts}");
+                assert!((info.contact_force - want).abs() < 2e-3 * want.abs().max(1e-3 * k * travel), "{} vs {want} at {volts}", info.contact_force);
+                let cap = estat.capacitance(Some(&estat.mesh_displacement(&mech.active, &bias.u).unwrap())).unwrap()[1][1];
+                assert!((cap - EPS0 * area / left).abs() < 1e-5 * cap);
+            } else {
+                // free: the equilibrium of the spring against the field
+                assert!((k * x - EPS0 * area * volts * volts / (2.0 * (GAP - x).powi(2))).abs() < 1e-3 * k * x, "{x} at {volts}");
+            }
+            state = bias.u;
+        }
         // the response to a small voltage on top of the bias, with all six modes as the basis: the plate on its
         // spring softened by the field, i w (C0 + eta^2 / (k - w^2 + i w sqrt(k) / Q))
         let q = 50.0;

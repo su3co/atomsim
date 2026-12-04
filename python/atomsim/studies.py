@@ -194,14 +194,56 @@ def pull_in(model, fixed, terminals, travel, domain=None, steps=30, control=None
     return run(model, study, device)
 
 
-def bias(model, fixed, terminals, scales, domain=None, n_modes=0, motional=None, q=None, loads=(), device="auto"):
+def bias(model, fixed, terminals, scales, domain=None, n_modes=0, motional=None, q=None, loads=(), stops=(), contacts=(), device="auto"):
     """Equilibrium at each factor of `scales` on the terminal voltages:
     displacement, capacitance matrix and, with `n_modes`, the modes softened
     by the field. `motional=(mode, terminal)` adds the equivalent circuit
     (Rm, Lm, Cm, C0) of that mode seen from that terminal, with quality
-    factor `q`."""
+    factor `q`.
+
+    With `stops` (`Stop`) or `contacts` (`Contact`) the structure may come
+    to rest: each factor then starts from the state of the one before, so a
+    list that rises and falls follows a switch through pull-in, onto its
+    stop and back to its release (the rows have `touching` and
+    `contact_force`). The stop must leave air between the electrodes."""
     study = {"type": "bias", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "scales": [float(s) for s in scales], "n_modes": n_modes,
-             "motional": list(motional) if motional else None, "q": q, "loads": list(loads)}
+             "motional": list(motional) if motional else None, "q": q, "loads": list(loads), "stops": list(stops), "contacts": list(contacts)}
+    return run(model, study, device)
+
+
+def Stop(region, face, gap):
+    """A rigid wall parallel to the faces of the structure facing `face` (in
+    the region), `gap` beyond them: the faces cannot pass it."""
+    return {"region": region, "face": face, "gap": float(gap)}
+
+
+def Contact(axis, region=None, offset=0.0):
+    """Faces of the structure that look at each other across a gap along
+    `axis` ("x", "y" or "z") and may close it. `offset` keeps them that far
+    apart when they touch (a stop bump, roughness)."""
+    return {"axis": axis, "region": region or Region(), "offset": float(offset)}
+
+
+def nonlinear(model, fixed, loads=(), large=False, steps=1, factors=None, dt=None, stops=(), contacts=(), probes=None, n_modes=0, tol=None, device="auto"):
+    """Nonlinear statics.
+
+    `large=True` takes the displacements as finite (membranes and beams
+    that stiffen as they deflect, parts that turn far). Materials bring
+    their own behaviour: `plasticity={"yield_stress", "hardening",
+    "kinematic"}`, `hyperelastic={"c10", "c01", "c20", "c30", "bulk"}` (with
+    `large`), `viscoelastic=[[share, time], ...]` and `creep={"coefficient",
+    "exponent", "activation"}` (both with `dt`, the time of each step).
+    `stops` (`Stop`) are rigid walls and `contacts` (`Contact`) faces of the
+    structure that may meet.
+
+    The loads and the prescribed displacements of `fixed` arrive in `steps`
+    equal parts, or follow `factors` (one equilibrium per factor: load,
+    unload, reverse). Returns for each step the motion of the probes
+    (`probe_<name>`), the total `reaction`, the `contact_force`; and the
+    last `displacement`, `stress`, `plastic_strain` and, with `n_modes`,
+    the modes about the last state."""
+    study = {"type": "nonlinear", "fixed": fixed, "loads": list(loads), "large": large, "steps": steps, "factors": [] if factors is None else [float(v) for v in factors], "dt": dt,
+             "stops": list(stops), "contacts": list(contacts), "probes": _probes(probes), "n_modes": n_modes, "tol": tol}
     return run(model, study, device)
 
 

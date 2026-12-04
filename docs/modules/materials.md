@@ -102,6 +102,10 @@ coefficients fall with doping and temperature; set your own with
 | `electrostriction` | m^2/V^2, two values | strain `M11 E^2` along a field and `M12 E^2` across it |
 | `ferroelectric` | `{"saturation", "remanent", "coercive", "axis", "strain"}` | hysteresis of the polarization (C/m^2, V/m) along an axis, and its strain `Q11 P^2`, `Q12 P^2` (m^4/C^2) |
 | `piezoresistive` | 1/Pa, 6 x 6 | relative change of the resistivity tensor per stress |
+| `plasticity` | `{"yield_stress", "hardening", "kinematic"}` (Pa) | yield by von Mises with linear hardening, on isotropic elasticity (the nonlinear study) |
+| `hyperelastic` | `{"c10", "c01", "c20", "c30", "bulk"}` (Pa) | a rubber-like solid (the nonlinear study with large deflection) |
+| `viscoelastic` | pairs of share and time (s) | branches of the stiffness that relax (the nonlinear study in time, the frequency response) |
+| `creep` | `{"coefficient", "exponent", "activation"}` | Norton's law, 1/s per Pa^exponent, with an activation energy over the gas constant in K |
 
 `dT` is the temperature above 293.15 K. The library gives no temperature
 coefficients: they depend on doping, orientation and film, so they are set

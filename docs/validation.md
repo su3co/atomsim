@@ -72,9 +72,22 @@ Output of `atomsim validate` on the CPU:
 | Its capacitance with the plate held | 0.4711740 fF | 0.4711740 fF | 0.000 % |
 | Wave of a swelling inclusion into absorbing layers, three-dimensional: in phase | 15.09377 pm | 15.23579 pm | 0.932 % |
 | And a quarter period behind | -9.678611 pm | -9.718899 pm | 0.415 % |
+| Large deflection: tip of a cantilever, up | 0.4935515 L | 0.4934600 L | 0.019 % |
+| And back towards its root | 0.1607082 L | 0.1606400 L | 0.042 % |
+| Plasticity: strain of a bar at 300 MPa, past its yield | 1.857143 % | 1.857143 % | 0.000 % |
+| The strain it keeps when let go | 1.428571 % | 1.428571 % | 0.000 % |
+| Rubber (Mooney-Rivlin) stretched to twice its length: force | 4.899238 uN | 4.900000 uN | 0.016 % |
+| Contact: a bar held by a wall, the force on the wall | 160.0000 uN | 160.0000 uN | 0.000 % |
+| Where it stops | 2.000000 nm | 2.000000 nm | 0.000 % |
+| Viscoelastic relaxation of a held stretch after 3 time constants | 5.167580 uN | 5.167580 uN | 0.000 % |
+| Loss tangent of the same material at w tau = 1 | 0.4285714 | 0.4285714 | 0.000 % |
+| Creep (Norton, exponent 4): stress of a held stretch | 46.25963 MPa | 46.41589 MPa | 0.337 % |
+| Force on the stop of a switch at 90 % of the pull-in voltage, coming down | 220.0000 uN | 220.0000 uN | 0.000 % |
+| Capacitance of the closed switch | 2.213547 fF | 2.213547 fF | 0.000 % |
 
-59 of 59 checks pass their tolerance (one more check of the electrostriction
-case, that the slab stays free of stress, is not listed).
+72 of 72 checks pass their tolerance (two are not listed: that the
+electrostrictive slab stays free of stress, and that the switch is down at
+the voltages where it should be and nowhere else).
 
 ## What each case shows
 
@@ -174,6 +187,31 @@ case, that the slab stays free of stress, is not listed).
   pull-in voltage. Far below resonance its admittance is that of the slope
   of the charge-voltage curve, `C + (dC/dx V)^2 / (k - eps A V^2 / g^3)`.
   Unit test: the admittance through and beyond the resonance within 0.5 %.
+- **Large deflection**: the elastica. A cantilever under the end load
+  `2 E I / L^2` (Mattiasson 1981: 0.49346 and 0.16064 of its length; the unit
+  test integrates the elastica itself and finds the same).
+- **Plasticity**: a bar pulled to 300 MPa past a yield stress of 200 MPa
+  with a hardening modulus `H`: the strain `s / E + (s - sy) / H`, and
+  `(s - sy) / H` left when it is let go. Unit tests: yield the other way at
+  the hardened stress; a beam bent past yield carries
+  `My (3 - (ky / k)^2) / 2`, within 1 % with eight elements through its
+  thickness.
+- **Rubber**: Mooney-Rivlin at twice the length, almost incompressible:
+  `2 (s - 1 / s^2)(c10 + c01 / s)` per original area.
+- **Contact**: a bar pulled with three times the force that takes it to a
+  wall: it stops at the wall, which carries two thirds. Unit test: two bars
+  that grow warm, meet, and press on each other with
+  `E A (2 a dT L - gap) / 2 L`.
+- **Relaxation**: a material of which 60 % of the stiffness relaxes in 2 ms.
+  A held stretch lets go as `exp(-t / tau)`; a slow tone at `w tau = 1`
+  lags by `atan(3/7)`.
+- **Creep**: Norton's law with exponent 4 relaxes a held stretch to
+  `(s0^-3 + 3 E A t)^(-1/3)`.
+- **Switch**: the plate of the pull-in case with a stop at 80 % of its gap,
+  taken to 110 % of its pull-in voltage and back down. It is free at 90 % on
+  the way up and down on the stop at 90 % on the way back, where the stop
+  carries `eps A V^2 / 2 g^2 - k x`; it lets go at
+  `sqrt(2 k x g^2 / eps A)`, 46 % of the pull-in voltage.
 - **Radiating inclusion**: a ball that swells and shrinks in an elastic
   space, one eighth of it between three symmetry planes and three absorbing
   layers. Outside the ball the displacement is
@@ -190,7 +228,7 @@ case, that the slab stays free of stress, is not listed).
 
 | Subject | Check |
 |---|---|
-| Element | six rigid-body modes without force; exact energy of constant strain; exact energy of pure bending with the incompatible modes |
+| Element | six rigid-body modes without force; exact energy of constant strain; exact energy of pure bending with the incompatible modes; the nonlinear element at rest is the linear one to nine digits; its tangent is the slope of its forces for every material law, at finite strain |
 | Materials | Young's modulus of silicon along <100>, <110>, <111>: 130, 169, 188 GPa; invariance of isotropic and hexagonal tensors under rotation |
 | Geometry | exact volumes of boxes and (concave) prisms; cylinders, rings and spheres within 1e-6 and 5e-3 |
 | Lattice operator | the assembled matrix equals the matrix-free operator, entry for entry; the node loop of the GPU kernels, compiled for the host, equals it to 13 digits |

@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis"]
 }
 
 /// Run one case (see [`names`]).
@@ -802,6 +802,186 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let slow = ea / g + (ea * v / (g * g)).powi(2) / (k - ea * v * v / g.powi(3));
             vec![chk("small-signal capacitance of a biased plate on a spring", out.arrays["admittance"].data[1] / (2.0 * PI * 10.0), slow, 3e-3, "F"), chk("its capacitance with the plate held", f(&out, "capacitance"), ea / g, 1e-3, "F")]
         }
+        "large-deflection" | "yield-and-unload" | "rubber-stretch" | "contact-stop" | "relaxation" | "creep-relaxation" => {
+            // a bar along x; supports that leave it free to strain (x held at x = 0, y at y = 0, z at z = 0)
+            let bar = |size: [f64; 3], cell: [f64; 3], material: &str| format!(r#"{{"grid": {{"min": [0,0,0], "max": {size:?}, "cell": {cell:?}}}, "materials": {{"m0": {material}}}, "bodies": [{{"type": "box", "min": [0,0,0], "max": {size:?}, "material": "m0"}}]}}"#);
+            let iso = |young: f64, nu: f64, more: &str| {
+                let (lame, shear) = (young * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)), young / (2.0 * (1.0 + nu)));
+                format!(
+                    r#"{{"density": 2000{more}, "stiffness": [[{c11},{lame},{lame},0,0,0],[{lame},{c11},{lame},0,0,0],[{lame},{lame},{c11},0,0,0],[0,0,0,{shear},0,0],[0,0,0,0,{shear},0],[0,0,0,0,0,{shear}]]}}"#,
+                    c11 = lame + 2.0 * shear
+                )
+            };
+            let sliding = r#"{"region": {"min": [0,-1,-1], "max": [0,1,1]}, "dofs": "x"}, {"region": {"min": [-1,0,-1], "max": [1,0,1]}, "dofs": "y"}, {"region": {"min": [-1,-1,0], "max": [1,1,0]}, "dofs": "z"}"#;
+            let at = |x: f64| format!(r#"{{"min": [{x},-1,-1], "max": [{x},1,1]}}"#);
+            match name {
+                "large-deflection" => {
+                    // the elastica: a cantilever under the end load 2 E I / L^2 (Mattiasson 1981: 0.49346 L up, 0.16064 L back)
+                    let (l, t, young) = (100e-6f64, 2e-6f64, 160e9f64);
+                    let force = 2.0 * young * t.powi(4) / 12.0 / (l * l);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "nonlinear", "large": true, "steps": 4, "fixed": [{{"region": {root}}}],
+                                "loads": [{{"type": "force", "region": {tip}, "force": [0, 0, {force}]}}], "probes": [{{"name": "tip", "region": {tip}}}]}}}}"#,
+                            m = bar([l, t, t], [l / 40.0, t, t / 2.0], &iso(young, 0.0, "")),
+                            root = at(0.0),
+                            tip = at(l)
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let p = &out.arrays["probe_tip"].data;
+                    vec![chk("large deflection: tip of a cantilever, up", p[11] / l, 0.49346, 5e-3, ""), chk("and back towards its root", -p[9] / l, 0.16064, 1e-2, "")]
+                }
+                "yield-and-unload" => {
+                    // pulled to 300 MPa past a yield stress of 200 MPa, hardening with 7 GPa, then let go
+                    let (l, a, young, sy, hard) = (10e-6, 2e-6, 70e9, 200e6, 7e9);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "nonlinear", "factors": [0.5, 1, 0], "fixed": [{sliding}],
+                                "loads": [{{"type": "pressure", "region": {{}}, "face": "x+", "pressure": -3e8}}], "probes": [{{"name": "end", "region": {end}}}]}}}}"#,
+                            m = bar([l, a, a], [l / 4.0, a, a], &iso(young, 0.3, &format!(r#", "plasticity": {{"yield_stress": {sy}, "hardening": {hard}}}"#))),
+                            end = at(l)
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let p = &out.arrays["probe_end"].data;
+                    vec![chk("plasticity: strain of a bar at 300 MPa, past its yield", p[3] / l, 3e8 / young + 1e8 / hard, 1e-8, ""), chk("the strain it keeps when let go", p[6] / l, 1e8 / hard, 1e-8, "")]
+                }
+                "rubber-stretch" => {
+                    // Mooney-Rivlin, almost incompressible, stretched to twice its length
+                    let (l, a, c10, c01) = (4e-6, 2e-6, 3e5, 1e5);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "nonlinear", "large": true, "steps": 10, "fixed": [{sliding}, {{"region": {end}, "dofs": "x", "value": [{l}, 0, 0]}}]}}}}"#,
+                            m = bar([l, a, a], [l / 2.0, a, a], &iso(2.4e6, 0.499, &format!(r#", "hyperelastic": {{"c10": {c10}, "c01": {c01}, "bulk": 4e9}}"#))),
+                            end = at(l)
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    // the force of the fourth support (the end that is pulled), at the last step
+                    let r = &out.arrays["reactions"].data;
+                    vec![chk("rubber (Mooney-Rivlin) stretched to twice its length: force", r[r.len() - 3], 2.0 * (2.0 - 0.25) * (c10 + c01 / 2.0) * a * a, 2e-3, "N")]
+                }
+                "contact-stop" => {
+                    // pulled with three times the force that takes it to a wall 2 nm away
+                    let (l, a, young, gap) = (10e-6, 2e-6, 100e9, 2e-9);
+                    let force = 3.0 * young * a * a / l * gap;
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "nonlinear", "fixed": [{{"region": {root}}}], "stops": [{{"region": {end}, "face": "x+", "gap": {gap}}}],
+                                "loads": [{{"type": "pressure", "region": {{}}, "face": "x+", "pressure": {p}}}], "probes": [{{"name": "end", "region": {end}}}]}}}}"#,
+                            m = bar([l, a, a], [l / 5.0, a, a], &iso(young, 0.0, "")),
+                            root = at(0.0),
+                            end = at(l),
+                            p = -force / (a * a)
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    vec![chk("contact: a bar held by a wall, the force on the wall", out.arrays["contact_force"].data[0], 2.0 / 3.0 * force, 1e-6, "N"), chk("where it stops", out.arrays["probe_end"].data[0], gap, 1e-7, "m")]
+                }
+                "relaxation" => {
+                    // 60 % of the stiffness relaxes with 2 ms: a held stretch in time, and a slow tone at w tau = 1
+                    let (l, a, young, share, tau) = (10e-6f64, 2e-6f64, 3e9f64, 0.6f64, 2e-3f64);
+                    let m = bar([l, a, a], [l / 2.0, a, a], &iso(young, 0.0, &format!(r#", "viscoelastic": [[{share}, {tau}]]"#)));
+                    let steps = 60usize;
+                    let dt = tau / 20.0;
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "nonlinear", "factors": {f:?}, "dt": {dt}, "fixed": [{sliding}, {{"region": {end}, "dofs": "x", "value": [{d}, 0, 0]}}]}}}}"#,
+                            f = vec![1.0; steps],
+                            end = at(l),
+                            d = 1e-3 * l
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let r = &out.arrays["reactions"].data;
+                    // (the stretch arrives as a ramp over the first step)
+                    let ramp = share * (1.0 - (-dt / tau).exp()) / (dt / tau);
+                    let held = young * 1e-3 * a * a * (1.0 - share + ramp * (-(steps as f64 - 1.0) * dt / tau).exp());
+                    let tone = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "harmonic", "freqs": [{fr}], "fixed": [{sliding}],
+                                "loads": [{{"type": "pressure", "region": {{}}, "face": "x+", "pressure": -1e6}}], "probes": [{{"name": "end", "region": {end}}}]}}}}"#,
+                            fr = 1.0 / (2.0 * PI * tau),
+                            end = at(l)
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let d = &tone.arrays["probe_end"].data;
+                    // E (1 - share / (1 + i)) = E (0.7 + 0.3 i): the bar lags by atan(3/7)
+                    vec![chk("viscoelastic relaxation of a held stretch after 3 time constants", r[r.len() - 3], held, 1e-8, "N"), chk("loss tangent of the same material at w tau = 1", -d[1] / d[0], 0.3 / 0.7, 1e-6, "")]
+                }
+                _ => {
+                    // Norton creep with exponent 4 relaxes a held stretch: (s0^-3 + 3 E A t)^(-1/3)
+                    let (l, a, young, coefficient, s0) = (10e-6, 2e-6, 70e9, 1e-40, 100e6f64);
+                    let time = 3.0 / (young * coefficient * s0.powi(3));
+                    let steps = 30usize;
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "nonlinear", "factors": {f:?}, "dt": {dt}, "fixed": [{sliding}, {{"region": {end}, "dofs": "x", "value": [{d}, 0, 0]}}]}}}}"#,
+                            m = bar([l, a, a], [l / 2.0, a, a], &iso(young, 0.0, &format!(r#", "creep": {{"coefficient": {coefficient}, "exponent": 4}}"#))),
+                            f = vec![1.0; steps + 1],
+                            dt = time / steps as f64,
+                            end = at(l),
+                            d = s0 / young * l
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let r = &out.arrays["reactions"].data;
+                    vec![chk("creep (Norton, exponent 4): stress of a held stretch", r[r.len() - 3] / (a * a), (s0.powi(-3) + 3.0 * young * coefficient * time).powf(-1.0 / 3.0), 1e-2, "Pa")]
+                }
+            }
+        }
+        "switch-hysteresis" => {
+            // the plate of the pull-in case with a stop at 80 % of the gap: up past pull-in and down past release
+            let (a, tp, gap, ls, es): (f64, f64, f64, f64, f64) = (10e-6, 1e-6, 2e-6, 2e-6, 1e6);
+            let k = es * a * a / ls;
+            let ea = EPS0 * a * a;
+            let v_pi = (8.0 * k * gap.powi(3) / (27.0 * ea)).sqrt();
+            let (travel, left) = (0.8 * gap, 0.2 * gap);
+            let release = (2.0 * k * travel * left * left / ea).sqrt();
+            let factors = [0.9, 1.1, 0.9, 1.05 * release / v_pi, 0.95 * release / v_pi];
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{a},{a},{top}], "cell": [5e-6, 5e-6, 0.25e-6]}},
+                        "materials": {{"metal0": {{"density": 2700, "conductor": true, "stiffness": [[1e12,0,0,0,0,0],[0,1e12,0,0,0,0],[0,0,1e12,0,0,0],[0,0,0,5e11,0,0],[0,0,0,0,5e11,0],[0,0,0,0,0,5e11]]}},
+                                       "soft0": {{"density": 1000, "stiffness": [[{es},0,0,0,0,0],[0,{es},0,0,0,0],[0,0,{es},0,0,0],[0,0,0,{gs},0,0],[0,0,0,0,{gs},0],[0,0,0,0,0,{gs}]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{a},{a},{tp}], "material": "metal0"}},
+                                   {{"type": "box", "min": [0,0,{z1}], "max": [{a},{a},{z2}], "material": "metal0"}},
+                                   {{"type": "box", "min": [0,0,{z2}], "max": [{a},{a},{top}], "material": "soft0"}}]}},
+                        "study": {{"type": "bias", "scales": {scales:?},
+                                   "stops": [{{"region": {{"min": [-1,-1,{z1}], "max": [1,1,{z1}]}}, "face": "z-", "gap": {travel}}}],
+                                   "fixed": [{{"region": {{"min": [-1,-1,0], "max": [1,1,{tp}]}}}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}],
+                                   "terminals": [{{"name": "bottom", "region": {{"min": [-1,-1,0], "max": [1,1,{tp}]}}, "voltage": 0}},
+                                                 {{"name": "top", "region": {{"min": [-1,-1,{z1}], "max": [1,1,{z2}]}}, "voltage": 1}}],
+                                   "domain": {{"min": [-1,-1,{tp}], "max": [1,1,{z1}]}}}}}}"#,
+                    top = 2.0 * tp + gap + ls,
+                    z1 = tp + gap,
+                    z2 = 2.0 * tp + gap,
+                    gs = es / 2.0,
+                    scales = factors.iter().map(|f| f * v_pi).collect::<Vec<_>>()
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let rows = out.meta["bias"].as_array().unwrap();
+            let down: Vec<bool> = rows.iter().map(|r| r["touching"].as_u64().unwrap_or(0) > 0).collect();
+            // open at 90 % on the way up; down beyond pull-in and still down at 90 %; down just above release, open just below
+            let as_expected = down == [false, true, true, true, false];
+            let v = 0.9 * v_pi;
+            vec![
+                chk("a switch through pull-in and release: the plate is down where it should be", if as_expected { 1.0 } else { 0.0 }, 1.0, 1e-12, ""),
+                chk("force on the stop at 90 % of the pull-in voltage, coming down", rows[2]["contact_force"].as_f64().unwrap(), ea * v * v / (2.0 * left * left) - k * travel, 2e-3, "N"),
+                chk("capacitance of the closed switch", rows[2]["capacitance"][1][1].as_f64().unwrap(), ea / left, 1e-5, "F"),
+            ]
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -830,6 +1010,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 57);
+        assert_eq!(checks, 70);
     }
 }

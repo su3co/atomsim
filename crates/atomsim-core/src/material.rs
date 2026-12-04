@@ -114,6 +114,21 @@ pub struct Material {
     /// the resistivity tensor (`xx, yy, zz, yz, xz, xy`) per stress.
     #[serde(default)]
     pub piezoresistive: Option<[[f64; 6]; 6]>,
+    /// Yield and hardening (the nonlinear study).
+    #[serde(default)]
+    pub plasticity: Option<Plasticity>,
+    /// A rubber-like solid (the nonlinear study with large deflection).
+    #[serde(default)]
+    pub hyperelastic: Option<Hyperelastic>,
+    /// Relaxation: pairs `(share, time)`. Each branch holds that share of
+    /// the stiffness, which is the unrelaxed one, and lets go of it with
+    /// that time constant (s); what is left in the end is one less the sum
+    /// of the shares.
+    #[serde(default)]
+    pub viscoelastic: Vec<[f64; 2]>,
+    /// Creep (the nonlinear study in time).
+    #[serde(default)]
+    pub creep: Option<Creep>,
     /// Scale of the permittivity entries (kept at 1; reserved).
     #[serde(default = "one", skip_serializing)]
     pub(crate) _unit: f64,
@@ -151,6 +166,50 @@ pub struct Porous {
     /// Thermal characteristic length (m); the viscous one when absent.
     #[serde(default)]
     pub thermal_length: Option<f64>,
+}
+
+/// Plastic behaviour of a material (isotropic elasticity, von Mises yield).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Plasticity {
+    /// Yield stress in simple tension (Pa).
+    pub yield_stress: f64,
+    /// Isotropic hardening modulus (Pa): the yield stress grows by this per
+    /// unit of plastic strain.
+    #[serde(default)]
+    pub hardening: f64,
+    /// Kinematic hardening modulus (Pa): the yield surface moves with the
+    /// plastic strain (the Bauschinger effect).
+    #[serde(default)]
+    pub kinematic: f64,
+}
+
+/// A rubber-like material (see [`Law::Hyper`]). The small-strain shear
+/// modulus is `2 (c10 + c01)`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hyperelastic {
+    pub c10: f64,
+    #[serde(default)]
+    pub c01: f64,
+    #[serde(default)]
+    pub c20: f64,
+    #[serde(default)]
+    pub c30: f64,
+    /// Bulk modulus (Pa).
+    pub bulk: f64,
+}
+
+/// Creep by Norton's law: the rate of the creep strain is
+/// `coefficient * stress^exponent * exp(-activation / T)` in simple tension,
+/// along the deviator of the stress.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Creep {
+    /// 1/s per Pa^exponent.
+    pub coefficient: f64,
+    pub exponent: f64,
+    /// Activation energy over the gas constant (K); 0: no dependence on the
+    /// temperature.
+    #[serde(default)]
+    pub activation: f64,
 }
 
 fn z_axis() -> [f64; 3] {
@@ -299,6 +358,10 @@ impl Default for Material {
             electrostriction: None,
             ferroelectric: None,
             piezoresistive: None,
+            plasticity: None,
+            hyperelastic: None,
+            viscoelastic: vec![],
+            creep: None,
             _unit: 1.0,
         }
     }
