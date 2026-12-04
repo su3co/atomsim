@@ -40,6 +40,8 @@ Shapes:
 | `prism` | `polygon` (list of two coordinates), `span` (two heights), `axis` (default `"z"`) |
 | `cylinder` | `center`, `radius`, `span`, `inner_radius` (0), `axis` |
 | `sphere` | `center`, `radius` |
+| `mesh` | `vertices` (points), `triangles` (three indices each): a closed surface, the solid is what it encloses |
+| `stl` | `path` of an STL file (binary or text), `scale` (1), `translate` (three lengths): read where the study runs, as a `mesh` |
 
 The shapes of a lightsim simulation are read too, so that one description
 of a structure serves both simulators: `poly_slab` (`vertices`, `slab_min`,

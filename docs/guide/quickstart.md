@@ -21,6 +21,20 @@ their flat faces. Later bodies paint over earlier ones, and the material
 `am.Box`, `am.Prism` (an extruded polygon), `am.Cylinder` (or ring) and
 `am.Sphere`.
 
+A part of any shape comes as the closed surface of triangles that CAD
+programs export:
+
+```python
+part = am.Mesh.from_stl("housing.stl", scale=1e-3)     # a file in millimetres
+model.add(part, "silicon")
+```
+
+What the surface encloses is filled (`part.volume` is that volume, from the
+surface itself); a surface inside another is a hole. `am.Mesh(vertices,
+triangles)` takes the triangles directly. Cells that the surface cuts are
+partly filled, as under the curved shapes above: lines along z, sixteen to a
+cell, cross the surface where they enter and leave the solid.
+
 ## Modes
 
 ```python

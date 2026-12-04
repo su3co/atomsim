@@ -16,13 +16,13 @@ studies and returns results as NumPy arrays.
 from ._core import __version__, devices  # noqa: F401
 from . import circuits, fracture, materials, optics, plot  # noqa: F401
 from .materials import Material  # noqa: F401
-from .model import Box, Cylinder, Model, Prism, Region, Sphere, where  # noqa: F401
+from .model import Box, Cylinder, Mesh, Model, Prism, Region, Sphere, where  # noqa: F401
 from .result import Result  # noqa: F401
 from .structures import Frame, LineLoad, Multibody, NodeForce, Plate  # noqa: F401
 from . import studies as _studies
 from .studies import *  # noqa: F401,F403  (every study, load and boundary condition: `studies.__all__`)
 
 __all__ = [
-    "Model", "Box", "Prism", "Cylinder", "Sphere", "Region", "where", "Material", "Result", "Frame", "Plate", "Multibody", "NodeForce", "LineLoad",
+    "Model", "Box", "Prism", "Cylinder", "Sphere", "Mesh", "Region", "where", "Material", "Result", "Frame", "Plate", "Multibody", "NodeForce", "LineLoad",
     "devices", "materials", "circuits", "fracture", "optics", "plot", "__version__",
 ] + _studies.__all__

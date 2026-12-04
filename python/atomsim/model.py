@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from pathlib import Path
 
 from .materials import Material, library
 
@@ -49,6 +50,55 @@ class Sphere(dict):
     def bounds(self):
         c, r = self["center"], self["radius"]
         return [v - r for v in c], [v + r for v in c]
+
+
+class Mesh(dict):
+    """A closed surface of triangles: the solid is what it encloses (a part
+    as CAD programs export it). `vertices` are points, `triangles` triples
+    of their indices. A surface inside another is a hole."""
+
+    def __init__(self, vertices, triangles):
+        import numpy as np
+
+        v = np.asarray(vertices, dtype=float).reshape(-1, 3)
+        t = np.asarray(triangles, dtype=np.int64).reshape(-1, 3)
+        if len(t) == 0 or t.min() < 0 or t.max() >= len(v):
+            raise ValueError("a mesh needs triangles, each of three of its vertices")
+        super().__init__(type="mesh", vertices=v.tolist(), triangles=t.tolist())
+
+    @classmethod
+    def from_stl(cls, path, scale=1.0, translate=(0.0, 0.0, 0.0)):
+        """The surface of an STL file (binary or text): its coordinates
+        times `scale` (1e-3 for a file in millimetres), then moved by
+        `translate`."""
+        import numpy as np
+
+        data = Path(path).read_bytes()
+        count = int.from_bytes(data[80:84], "little") if len(data) >= 84 else -1
+        if count >= 0 and len(data) == 84 + 50 * count:
+            rows = np.frombuffer(data, dtype=np.dtype([("normal", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")]), offset=84, count=count)
+            v = rows["v"].reshape(-1, 3).astype(float)
+        else:
+            words = data.decode("utf-8", "replace").split()
+            v = np.array([[float(words[i + 1]), float(words[i + 2]), float(words[i + 3])] for i, w in enumerate(words) if w == "vertex"])
+        if len(v) == 0 or len(v) % 3:
+            raise ValueError(f"{path} is not an STL file with triangles")
+        v = v * float(scale) + np.asarray(translate, dtype=float)
+        return cls(v, np.arange(len(v)).reshape(-1, 3))
+
+    @property
+    def volume(self):
+        """The volume the surface encloses."""
+        import numpy as np
+
+        v, t = np.asarray(self["vertices"]), np.asarray(self["triangles"])
+        return abs(float(np.einsum("ij,ij->i", v[t[:, 0]], np.cross(v[t[:, 1]], v[t[:, 2]])).sum()) / 6.0)
+
+    def bounds(self):
+        import numpy as np
+
+        v = np.asarray(self["vertices"])[np.unique(np.asarray(self["triangles"]))]
+        return v.min(axis=0).tolist(), v.max(axis=0).tolist()
 
 
 def _extruded_bounds(us, vs, span, axis):

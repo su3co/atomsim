@@ -80,6 +80,10 @@
   the diagonal. `preconditioner="jacobi"` gives the diagonal back. The
   block eigen-solver makes its search directions orthonormal on the device
   and ends at the tolerance or where rounding leaves nothing of a residual.
+- Parts of any shape: `am.Mesh.from_stl("part.stl", scale=1e-3)` (or
+  `am.Mesh(vertices, triangles)`, `{"type": "stl", ...}` in a study file)
+  fills what a closed surface of triangles encloses, with partly filled
+  cells where the surface cuts them.
 - Porous absorbers with an elastic frame (Biot's model): a `frame` in
   `porous` makes the skeleton of a foam part of the structure, with its
   wave, its resonance and its coupling to the sound in the pores.

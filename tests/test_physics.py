@@ -741,3 +741,47 @@ def test_a_foam_whose_frame_moves():
     assert u[:surface].max() == 0.0 and u[-1] == 0.0 and u[surface] > 0.9 * u.max() > 0.0
     with pytest.raises(Exception, match="Young"):
         am.acoustic_harmonic(layer({"young": -1.0, "density": 31.0}), freqs, [piston], fixed=held, device="cpu")
+
+
+def test_a_part_given_as_a_surface_of_triangles(tmp_path):
+    # a disc on a post, turned on a lathe and written as an STL file in micrometres
+    def lathe(profile, around=96):
+        zs = [z for z, _ in profile]
+        v = [[r * math.cos(2 * math.pi * b / around), r * math.sin(2 * math.pi * b / around), z] for z, r in profile for b in range(around)]
+        bottom, top = len(v), len(v) + 1
+        v += [[0, 0, zs[0]], [0, 0, zs[-1]]]
+        t = []
+        for a in range(len(profile) - 1):
+            for b in range(around):
+                p, q = a * around + b, a * around + (b + 1) % around
+                t += [[p, q, q + around], [p, q + around, p + around]]
+        last = (len(profile) - 1) * around
+        t += [[bottom, (b + 1) % around, b] for b in range(around)] + [[top, last + b, last + (b + 1) % around] for b in range(around)]
+        return np.array(v, dtype=float), np.array(t)
+
+    v, t = lathe([(0.0, 3.0), (4.0, 3.0), (4.0, 10.0), (6.0, 10.0)])
+    path = tmp_path / "part.stl"
+    with open(path, "w") as f:
+        f.write("solid part\n")
+        for tri in t:
+            f.write("facet normal 0 0 0\nouter loop\n" + "".join(f"vertex {v[i][0]} {v[i][1]} {v[i][2]}\n" for i in tri) + "endloop\nendfacet\n")
+        f.write("endsolid part\n")
+    part = am.Mesh.from_stl(path, scale=um)
+    exact = (math.pi * 3.0**2 * 4.0 + math.pi * 10.0**2 * 2.0) * um**3
+    assert abs(part.volume - exact) < 2e-3 * exact                      # (a polygon of 96 sides for each circle)
+    assert np.allclose(part.bounds(), ([-10 * um, -10 * um, 0], [10 * um, 10 * um, 6 * um]), atol=1e-12)
+    silicon = am.materials.library("silicon")
+    m = am.Model(cell=0.5 * um)
+    m.add(part, silicon)
+    r = am.modal(m, [am.Fixed(am.where(z=0.0))], n_modes=3, device="cpu")
+    assert abs(r.mass - silicon["density"] * part.volume) < 5e-3 * r.mass
+    # the same part from the shapes of the library
+    ref = am.Model(cell=0.5 * um)
+    ref.add(am.Cylinder([0, 0], 3 * um, [0, 4 * um]), silicon)
+    ref.add(am.Cylinder([0, 0], 10 * um, [4 * um, 6 * um]), silicon)
+    want = am.modal(ref, [am.Fixed(am.where(z=0.0))], n_modes=3, device="cpu")
+    assert np.allclose(r.frequencies, want.frequencies, rtol=0.02), (r.frequencies, want.frequencies)
+    # the two rocking modes of the disc on its post have one frequency
+    assert abs(r.frequencies[0] - r.frequencies[1]) < 1e-3 * r.frequencies[0]
+    with pytest.raises(ValueError):
+        am.Mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 3]])
