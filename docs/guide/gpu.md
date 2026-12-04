@@ -14,8 +14,11 @@ large grid: explicit wave propagation, and the static solution and the modes
 of large models, which the matrix-free solvers find without a factorisation
 of the stiffness. A sparse factorisation is the faster route for a small
 model. `device="auto"` therefore stays on the CPU for static and modal
-studies below about 300 000 nodes and for short transient runs; name a
-device to override it.
+studies below 300 000 nodes and for short transient runs; name a device to
+override it. From that size on, `method="auto"` takes the iteration for a
+static study on a CPU as well: the accelerometer of the
+[examples](examples.md#accelerometer) on a grid of 900 000 nodes is solved
+in 3.9 s there, where its factorisation takes 657 s and 28.8 GB.
 
 ## Multigrid
 

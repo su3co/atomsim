@@ -705,6 +705,14 @@ def test_multigrid_solves_a_thin_plate_in_tens_of_iterations():
     plain = am.static(m, fixed, loads, method="iterative", preconditioner="jacobi", tol=1e-11, device="cpu")
     assert plain.preconditioner.startswith("the diagonal") and plain.iterations > 50 * mg.iterations
     assert abs(plain.max_displacement - direct.max_displacement) < 1e-6 * direct.max_displacement
+    # a large model takes the iteration by itself, on the CPU too: 300 000 nodes, a wide beam against beam theory
+    big = am.Model(cell=[5 * um, 5 * um, 2 * um])
+    big.add(am.Box([0, 0, 0], [2000 * um, 1250 * um, 4 * um]), am.Material("m1", density=2320.0, young=160e9, poisson=0.0))
+    load = 1e-6
+    r = am.static(big, fixed, [am.Force(am.where(x=2000 * um), [0, 0, load])], device="cpu")
+    assert r.solver == "conjugate gradients" and r.preconditioner.startswith("multigrid") and r.iterations < 60
+    inertia = 1250 * um * (4 * um) ** 3 / 12
+    assert abs(r.max_displacement - load * (2000 * um) ** 3 / (3 * 160e9 * inertia)) < 0.01 * r.max_displacement
     # its modes, with the block eigen-solver
     modes = am.modal(m, fixed, n_modes=3, method="direct", device="cpu")
     block = am.modal(m, fixed, n_modes=3, method="iterative", tol=1e-7, device="cpu")

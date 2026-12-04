@@ -214,7 +214,8 @@ def static(model, fixed, loads=(), method="auto", tol=1e-8, max_iter=100000, con
     """Static equilibrium. Returns displacement, stress, von Mises stress,
     reactions and strain energy. `method`: "direct" (sparse factorisation on
     the CPU), "iterative" (matrix-free conjugate gradients on the device) or
-    "auto" (direct on a CPU, iterative on a GPU). The iterative method is
+    "auto" (direct for a small model on a CPU; iterative on a GPU, and for a
+    model of 300 000 nodes or more on any device). The iterative method is
     preconditioned with a multigrid cycle (`preconditioner="multigrid"`: tens
     of iterations whatever the size and the slenderness of the structure) or
     with the diagonal (`"jacobi"`). With `connectors` (and `joints` between

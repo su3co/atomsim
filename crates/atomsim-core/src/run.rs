@@ -830,7 +830,10 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             let f = mech.load_vector(loads, None)?;
             // (a GPU in single precision takes the solution with the multigrid cycle, which it computes while the host
             // keeps the residual in double precision; with the diagonal only when the study asks for the iterative method)
-            let on_device = connectors.is_empty() && iterative(*method) && (dev.double() || *method == Method::Iterative || *preconditioner == Preconditioner::Multigrid);
+            // A large model is solved without a factorisation on a CPU too, when the method is the solver's choice:
+            // the iteration with the multigrid cycle takes seconds where the factorisation takes minutes and gigabytes.
+            let large = model.grid.n_nodes() >= LARGE && *preconditioner == Preconditioner::Multigrid && mech.is_constrained();
+            let on_device = connectors.is_empty() && (iterative(*method) || (*method == Method::Auto && large)) && (dev.double() || *method == Method::Iterative || *preconditioner == Preconditioner::Multigrid);
             let r = if !connectors.is_empty() {
                 // rigid bodies: the reduced structure, factorised on the CPU
                 let red = crate::connect::Reduction::new(&mech, connectors, joints)?;
@@ -2102,6 +2105,12 @@ fn run_structure(study: &Study) -> Result<Output> {
     Ok(Output { meta: Value::Object(meta), arrays })
 }
 
+/// Nodes from which a model counts as large: `device = "auto"` then takes a
+/// GPU for its static solution, its modes and its explicit runs, and
+/// `method = "auto"` the iteration with the multigrid cycle for its static
+/// solution on any device.
+pub const LARGE: usize = 300_000;
+
 /// Whether `device = "auto"` should stay on the CPU for this study: the
 /// sparse direct solvers of a CPU beat matrix-free iterations on a GPU until
 /// the model is large, and only the iterative and time-domain solvers run on
@@ -2115,7 +2124,7 @@ pub fn auto_prefers_cpu(spec: &Spec) -> bool {
         },
     };
     match &spec.study {
-        Study::Static { method, .. } | Study::Modal { method, .. } => *method == Method::Direct || nodes < 300_000,
+        Study::Static { method, .. } | Study::Modal { method, .. } => *method == Method::Direct || nodes < LARGE,
         Study::Transient { steps, duration, .. } => {
             // node updates of the whole run; a duration counts as a long run
             let n = if duration.is_some() { 2000 } else { *steps };

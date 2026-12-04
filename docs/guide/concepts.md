@@ -58,8 +58,8 @@ ways:
   route for a small model, and the one of the coupled studies.
 
 `method="direct"` and `method="iterative"` choose between them where a study
-offers both; `"auto"` takes the direct route on a CPU and the iterative one
-on a GPU.
+offers both; `"auto"` takes the direct route for a small model on a CPU,
+and the iterative one on a GPU and for a large static model anywhere.
 
 ## Regions
 

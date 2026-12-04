@@ -87,6 +87,9 @@
 - Porous absorbers with an elastic frame (Biot's model): a `frame` in
   `porous` makes the skeleton of a foam part of the structure, with its
   wave, its resonance and its coupling to the sound in the pores.
+- `method="auto"` takes the iteration with the multigrid cycle for a static
+  study of 300 000 nodes or more on a CPU too (0.1.0 factorised whatever the
+  size).
 - On a GPU in single precision (Apple's) the conjugate gradients with the
   multigrid cycle solve thin structures too: the GPU computes the cycle, the
   host keeps the residual and the search directions in double precision.

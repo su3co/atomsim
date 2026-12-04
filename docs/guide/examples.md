@@ -137,8 +137,10 @@ preconditioner (the whole study, seconds):
 
 The beams are 4 um wide and 200 um long, one to four cells across. With
 the diagonal as preconditioner the first two grids take 2038 and 4413
-iterations (6.7 s and 24.7 s on the CPU). (On the M4 Pro, in single
-precision, the three grids take 52, 39 and 46 iterations.)
+iterations (6.7 s and 24.7 s on the CPU). The sparse direct solver takes
+3.6 s and 1.6 GB on the second grid, and 657 s and 28.8 GB on the third,
+for the same displacement (0.4002 nm). (On the M4 Pro, in single precision,
+the three grids take 52, 39 and 46 iterations.)
 
 ## Gyroscope
 
