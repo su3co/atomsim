@@ -158,9 +158,10 @@ def run_many(specs, hosts=("local",), device="auto"):
 
     def remote(host, spec):
         # the study goes in on standard input and the folder of results comes back as a tar stream
-        command = ('d=$(mktemp -d) && cat > "$d/study.json" && ' + atomsim + ' run "$d/study.json" --device ' + shlex.quote(device) +
-                   ' --out "$d/out" >&2 && tar -C "$d/out" --exclude fields.vtk -cf - . ; status=$?; rm -rf "$d"; exit $status')
-        done = subprocess.run([*ssh, host, command], input=json.dumps(spec).encode(), capture_output=True)
+        # (under sh, whatever the login shell of that machine is)
+        script = ('d=$(mktemp -d) && cat > "$d/study.json" && ' + atomsim + ' run "$d/study.json" --device ' + shlex.quote(device) +
+                  ' --out "$d/out" >&2 && tar -C "$d/out" --exclude fields.vtk -cf - . ; code=$?; rm -rf "$d"; exit $code')
+        done = subprocess.run([*ssh, host, "sh -c " + shlex.quote(script)], input=json.dumps(spec).encode(), capture_output=True)
         if done.returncode != 0:
             raise RuntimeError(f"the study on {host} failed: {done.stderr.decode(errors='replace').strip()[-2000:]}")
         with tempfile.TemporaryDirectory() as folder:
