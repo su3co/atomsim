@@ -7,8 +7,9 @@
 //! atomsim materials [NAME]
 //! atomsim run STUDY.json [--device DEVICE] [--out DIR]
 //! atomsim validate [--device DEVICE] [--case NAME]
-//! atomsim bench [--device DEVICE] [--n NX,NY,NZ] [--steps N]
+//! atomsim bench [--device DEVICE] [--n NX,NY,NZ] [--steps N] [--no-fused]
 //! atomsim worker [--device DEVICE]
+//! atomsim --help | --version
 //! ```
 //!
 //! `DEVICE` is `cpu`, `cuda:N`, `vulkan:N`, `metal:N`, `auto`, a device of
@@ -29,8 +30,63 @@ use atomsim_core::run::{Output, Spec};
 use atomsim_core::validation;
 use devices::{cuda_count, portable_devices};
 
+const USAGE: &str = "usage:
+  atomsim info
+  atomsim materials [NAME]
+  atomsim run STUDY.json [--device DEVICE] [--out DIR]
+  atomsim validate [--device DEVICE] [--case NAME]
+  atomsim bench [--device DEVICE] [--n NX,NY,NZ] [--steps N] [--no-fused]
+  atomsim worker [--device DEVICE]
+  atomsim --help | --version
+
+DEVICE: cpu, cuda:N, vulkan:N, metal:N, auto, HOST:DEVICE (a device of another machine, through ssh),
+or several joined by + (they share the grid), as in cuda:0+cuda:1";
+
 fn opt<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
+}
+
+/// What a command takes after its name: how many words, its options with a
+/// value, and its options without one.
+fn takes(command: &str) -> Option<(usize, &'static [&'static str], &'static [&'static str])> {
+    Some(match command {
+        "info" => (0, &[], &[]),
+        "materials" => (1, &[], &[]),
+        "run" => (1, &["--device", "--out"], &[]),
+        "validate" => (0, &["--device", "--case"], &[]),
+        "bench" => (0, &["--device", "--n", "--steps"], &["--no-fused"]),
+        "worker" => (0, &["--device"], &[]),
+        _ => return None,
+    })
+}
+
+/// What is wrong with the arguments of a command, if anything: an option it
+/// does not have, an option without its value, a word too many. (Passed
+/// over, a misspelt `--device` ran the study on another device, and `-o`
+/// for `--out` wrote the results beside the study.)
+fn wrong_use(command: &str, args: &[String]) -> Option<String> {
+    let (words, valued, flags) = takes(command)?;
+    let (mut seen, mut i) = (0, 0);
+    while i < args.len() {
+        let a = args[i].as_str();
+        if valued.contains(&a) {
+            if i + 1 == args.len() {
+                return Some(format!("{a} needs a value"));
+            }
+            i += 2;
+        } else if flags.contains(&a) {
+            i += 1;
+        } else if a.len() > 1 && a.starts_with('-') {
+            return Some(format!("atomsim {command} has no option {a}"));
+        } else {
+            seen += 1;
+            if seen > words {
+                return Some(format!("atomsim {command} does not take {a:?}"));
+            }
+            i += 1;
+        }
+    }
+    None
 }
 
 fn info() {
@@ -192,6 +248,14 @@ pub fn run_command(args: &[String]) -> i32 {
 }
 
 fn command_status(args: &[String]) -> i32 {
+    if args.iter().any(|a| a == "--help" || a == "-h") || args.first().is_some_and(|a| a == "help") {
+        println!("atomsim {}: structural mechanics, acoustics and MEMS multiphysics\n\n{USAGE}", atomsim_core::VERSION);
+        return 0;
+    }
+    if let Some(what) = args.first().and_then(|command| wrong_use(command, &args[1..])) {
+        eprintln!("error: {what}\n\n{USAGE}");
+        return 2;
+    }
     let r = match args.first().map(|s| s.as_str()) {
         Some("info") => {
             info();
@@ -207,7 +271,7 @@ fn command_status(args: &[String]) -> i32 {
             Ok(())
         }
         _ => {
-            eprintln!("atomsim {}: structural mechanics, acoustics and MEMS multiphysics\n\nusage:\n  atomsim info\n  atomsim materials [NAME]\n  atomsim run STUDY.json [--device DEVICE] [--out DIR]\n  atomsim validate [--device DEVICE] [--case NAME]\n  atomsim bench [--device DEVICE] [--n NX,NY,NZ] [--steps N]\n  atomsim worker [--device DEVICE]\n\nDEVICE: cpu, cuda:N, vulkan:N, metal:N, auto, HOST:DEVICE (a device of another machine, through ssh),\nor several joined by + (they share the grid), as in cuda:0+cuda:1", atomsim_core::VERSION);
+            eprintln!("atomsim {}: structural mechanics, acoustics and MEMS multiphysics\n\n{USAGE}", atomsim_core::VERSION);
             return 2;
         }
     };
@@ -216,4 +280,43 @@ fn command_status(args: &[String]) -> i32 {
         return 1;
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn arguments_a_command_does_not_take_are_a_wrong_use() {
+        // what the commands take
+        for line in ["info", "materials", "materials silicon", "run study.json", "run study.json --device cuda:0+cuda:1 --out results", "run --out results study.json", "validate --case cantilever-cg --device cpu", "bench --n 10,10,10 --steps 5 --no-fused", "worker --device cpu"] {
+            let a = args(line);
+            assert_eq!(wrong_use(&a[0], &a[1..]), None, "{line}");
+        }
+        // and what they do not: each ends with status 2 before anything runs
+        for (line, what) in [
+            ("run study.json -o results", "no option -o"),
+            ("run study.json --devcie cuda:0", "no option --devcie"),
+            ("run study.json --device", "--device needs a value"),
+            ("run study.json other.json", "does not take \"other.json\""),
+            ("validate cantilever-cg", "does not take"),
+            ("bench --fused", "no option --fused"),
+            ("info --device cpu", "no option --device"),
+        ] {
+            let a = args(line);
+            let found = wrong_use(&a[0], &a[1..]).unwrap_or_else(|| panic!("{line} was taken"));
+            assert!(found.contains(what), "{line}: {found}");
+            assert_eq!(command_status(&a), 2, "{line}");
+        }
+        // help is no error, wherever it stands; a command that does not exist is one
+        assert_eq!(command_status(&args("--help")), 0);
+        assert_eq!(command_status(&args("run --help")), 0);
+        assert_eq!(command_status(&args("help")), 0);
+        assert_eq!(command_status(&args("solve study.json")), 2);
+        assert_eq!(command_status(&[]), 2);
+    }
 }

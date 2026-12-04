@@ -108,6 +108,10 @@
   in 0.1.0: 8 to 10 % faster on a GPU.
 - `examples/accelerometer.py --fine`: the layout on three grids up to
   900 000 nodes, solved without a factorisation.
+- The command refuses an option it does not have, an option without its
+  value and a word too many (exit status 2, nothing runs). 0.1.0 passed over
+  them: a misspelt `--device` ran the study on the default device.
+  `atomsim --help` prints the usage.
 - A device string (`vulkan:0`, `metal:0`) names the same GPU for as long as
   the program runs: the driver is asked for its devices once. 0.1.0 asked at
   every call. On an NVIDIA GB10 (arm64 Linux, driver 580) the Vulkan driver
