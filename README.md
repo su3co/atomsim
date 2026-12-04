@@ -11,20 +11,20 @@ matrix-free on a GPU (NVIDIA through CUDA; AMD, NVIDIA and Intel through
 Vulkan; Apple through Metal) or assembled and factorised on a CPU. No mesher
 and no external solver are involved.
 
-![The first three flexural modes of a polysilicon cantilever](docs/img/cantilever_modes.png)
+![The first three flexural modes of a polysilicon cantilever](https://developer.su3labs.com/atomsim/docs/_assets/img/cantilever_modes.png)
 
 ## Status
 
-Version 0.1.0 is a private preview. What is in it is validated against
+Version 0.1.0 is the first release. What is in it is validated against
 closed-form results: `atomsim validate` runs 20 checks, all within tolerance,
-most within 0.02 % ([validation](docs/validation.md)). The GPU backends
+most within 0.02 % ([validation](https://developer.su3labs.com/atomsim/docs/validation/)). The GPU backends
 agree with the CPU on an NVIDIA RTX PRO 6000 and a GB10 (CUDA), an AMD
 Radeon 8065S (Vulkan) and an Apple M4 Pro (Metal): their tests and the same
 checks pass there. An explicit run advances 900 million nodes per second on
 the RTX card, eight times the rate of 128 CPU threads, and 200 million on
 the integrated Radeon and on the M4 Pro
-([GPU backend](docs/guide/gpu.md)). The
-[feature table](docs/features.md) says what is covered against the modules of
+([GPU backend](https://developer.su3labs.com/atomsim/docs/gpu/)). The
+[feature table](https://developer.su3labs.com/atomsim/docs/features/) says what is covered against the modules of
 a commercial multiphysics package, and what is not yet.
 
 ## Features
@@ -60,23 +60,24 @@ a commercial multiphysics package, and what is not yet.
 
 ## Install
 
-atomsim is not on PyPI yet. Build it from source (Rust 1.99.1; for NVIDIA
-GPUs, CUDA 13):
-
 ```bash
-pip install maturin
-maturin develop --release                           # CPU
-maturin develop --release --features cuda,vulkan    # Linux: NVIDIA through CUDA; AMD, NVIDIA, Intel through Vulkan
-maturin develop --release --features metal          # macOS: Apple GPUs
-cargo build --release -p atomsim-cli                # the `atomsim` command (same --features)
+pip install atomsim
 ```
 
-It builds and passes its tests and its validation suite on Linux (x86_64 and
-aarch64), macOS (Apple silicon and Intel) and Windows (x86_64): the `wheels`
-workflow builds a wheel for each (the Linux ones with the CUDA and Vulkan
-backends, the macOS ones with the Metal backend; the drivers are loaded at
-run time), installs it in a clean environment with Python 3.10 and 3.14 and
-runs the tests there on the CPU, and on the runner's Metal device on macOS.
+Wheels for Linux (x86-64 and arm64), macOS (Apple silicon and Intel) and
+Windows (x86-64), for Python 3.10 and newer. The Linux wheels carry the CUDA
+and Vulkan backends and the macOS wheels the Metal backend; the drivers are
+opened at run time, so the same wheel runs on a machine without a GPU. The
+Windows wheel runs on the CPU. The package also installs the `atomsim`
+command (`atomsim info`, `atomsim run STUDY.json`, `atomsim validate`).
+
+```bash
+python -c "import atomsim as am; print(am.__version__, am.devices())"
+atomsim validate            # the closed-form checks, on the CPU; --device cuda:0, vulkan:0 or metal:0 for a GPU
+```
+
+From source (Rust 1.99.1; for NVIDIA GPUs the CUDA 13 toolkit): see
+[installing](https://developer.su3labs.com/atomsim/docs/install/).
 
 ## Example
 
@@ -102,18 +103,18 @@ print(round(res.q_film[0], 1))     # squeeze-film quality factor of the first mo
 
 `device="cuda:0"` (or `"vulkan:0"`, `"metal:0"`) runs the iterative and
 time-domain solvers on a GPU. The
-[quick start](docs/guide/quickstart.md) continues from here.
+[quick start](https://developer.su3labs.com/atomsim/docs/quickstart/) continues from here.
 
 ## Links
 
-- [Quick start](docs/guide/quickstart.md) and [studies](docs/guide/studies.md)
-- [Examples](docs/guide/examples.md): resonator, pressure sensor, comb drive,
+- [Quick start](https://developer.su3labs.com/atomsim/docs/quickstart/) and [studies](https://developer.su3labs.com/atomsim/docs/studies/)
+- [Examples](https://developer.su3labs.com/atomsim/docs/examples/): resonator, pressure sensor, comb drive,
   thin-film bulk acoustic resonator, thermal actuator, pull-in, RF switch,
   accelerometer, gyroscope (with its circuit model and read-out), a MEMS
   optical phase shifter (mechanics here, drive in electronsim, light in
   lightsim), elastic pulse, and a resonator carried into a filter circuit
-- [Validation](docs/validation.md)
-- [Features against a commercial multiphysics package](docs/features.md)
+- [Validation](https://developer.su3labs.com/atomsim/docs/validation/)
+- [Features against a commercial multiphysics package](https://developer.su3labs.com/atomsim/docs/features/)
 - [electronsim](https://developer.su3labs.com/electronsim/), the circuit
   simulator that takes atomsim's equivalent circuits
 

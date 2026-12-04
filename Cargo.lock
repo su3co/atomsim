@@ -108,6 +108,7 @@ name = "atomsim-py"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "atomsim-cli",
  "atomsim-core",
  "atomsim-cuda",
  "atomsim-wgpu",

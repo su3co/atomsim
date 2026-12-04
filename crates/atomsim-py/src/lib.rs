@@ -199,6 +199,12 @@ fn validate(py: Python<'_>, device: &str, case: Option<&str>) -> PyResult<Vec<(S
     .map_err(err)
 }
 
+/// The `atomsim` command with these arguments; returns its exit status.
+#[pyfunction]
+fn command(py: Python<'_>, args: Vec<String>) -> i32 {
+    py.detach(|| atomsim_cli::run_command(&args))
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -208,5 +214,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(library_material, m)?)?;
     m.add_function(wrap_pyfunction!(library_names, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
+    m.add_function(wrap_pyfunction!(command, m)?)?;
     Ok(())
 }

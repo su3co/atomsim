@@ -1,9 +1,13 @@
 # Command line
 
+The `atomsim` command comes with the Python package (`pip install atomsim`
+puts it beside the interpreter; `python -m atomsim` is the same), and builds
+by itself from the source (`cargo build --release -p atomsim-cli`).
+
 ```text
 atomsim info
 atomsim materials [NAME]
-atomsim run STUDY.json [--device cpu|cuda[:N]|auto] [--out DIR]
+atomsim run STUDY.json [--device cpu|cuda[:N]|vulkan[:N]|metal[:N]|auto] [--out DIR]
 atomsim validate [--device ...] [--case NAME]
 atomsim bench [--device ...] [--n NX,NY,NZ] [--steps N]
 ```

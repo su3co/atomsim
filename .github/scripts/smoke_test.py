@@ -46,4 +46,18 @@ for name in am.devices()[1:]:
     off = abs(still.max_displacement / static.max_displacement - 1)
     print(f"  {name}: wave run differs from the CPU by {err:.1e}, static deflection ({how}) by {off:.1e}")
     assert err < 1e-3 and off < 1e-6, (name, err, off)
+# the command the package installs: as `python -m atomsim` and as the console script beside the interpreter
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+import sysconfig  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+want = f"atomsim {am.__version__}"
+out = subprocess.run([sys.executable, "-m", "atomsim", "--version"], capture_output=True, text=True, check=True).stdout.strip()
+assert out == want, out
+script = Path(sysconfig.get_path("scripts")) / ("atomsim" + (".exe" if sys.platform == "win32" else ""))
+assert script.is_file(), f"no console script {script}"
+out = subprocess.run([str(script), "--version"], capture_output=True, text=True, check=True).stdout.strip()
+assert out == want, out
+print(f"command: {script} says {out!r}")
 print("smoke test passed")

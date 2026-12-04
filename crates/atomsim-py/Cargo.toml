@@ -13,13 +13,15 @@ crate-type = ["cdylib"]
 
 [features]
 default = []
-cuda = ["dep:atomsim-cuda"]
+cuda = ["dep:atomsim-cuda", "atomsim-cli/cuda"]
 # AMD, NVIDIA and Intel GPUs through Vulkan (vulkan:N), Apple GPUs through Metal (metal:N)
-vulkan = ["dep:atomsim-wgpu"]
-metal = ["dep:atomsim-wgpu"]
+vulkan = ["dep:atomsim-wgpu", "atomsim-cli/vulkan"]
+metal = ["dep:atomsim-wgpu", "atomsim-cli/metal"]
 
 [dependencies]
 atomsim-core = { path = "../atomsim-core" }
+# the `atomsim` command, which the package installs as a console script
+atomsim-cli = { path = "../atomsim-cli" }
 atomsim-cuda = { path = "../atomsim-cuda", optional = true }
 atomsim-wgpu = { path = "../atomsim-wgpu", optional = true }
 anyhow.workspace = true
