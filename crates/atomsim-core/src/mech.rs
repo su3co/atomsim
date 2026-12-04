@@ -1192,6 +1192,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_block_eigen_solver_with_the_diagonal_on_a_slender_beam() {
+        // Twenty times longer than thick, with the diagonal: hundreds of
+        // iterations, which stall when a search direction is not orthogonal
+        // to the others to the last digits, or when its products with the
+        // stiffness and the mass do not follow it there.
+        let model = beam_model(200e-6, 20e-6, 10e-6, [40, 4, 2], Material::isotropic("m", 160e9, 0.22, 2320.0));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let direct = mech.modal(6, None, None).unwrap();
+        let (r, _) = mech.modal_pre(&crate::device::Cpu, 6, 1e-6, 4000, Preconditioner::Jacobi).unwrap();
+        let info = r.info.clone().unwrap();
+        assert!(info.converged && info.iterations < 400, "{info:?}");
+        for i in 0..6 {
+            assert!((r.freqs[i] - direct.freqs[i]).abs() < 1e-6 * direct.freqs[i], "mode {i}: {} vs {}", r.freqs[i], direct.freqs[i]);
+        }
+    }
+
+    #[test]
     fn the_block_eigen_solver_finds_the_modes_of_thin_and_free_structures() {
         use crate::device::Cpu;
         // a plate 75 times wider than thick: the diagonal as preconditioner

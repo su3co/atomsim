@@ -141,8 +141,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 //# vec_dot
-// Partial dot products: out[workgroup] = the sum of a b over the items its
-// invocations reach in strides of `a` (the invocations of the dispatch).
+// Partial dot products: out[b + workgroup] = the sum of a b over the items
+// its invocations reach in strides of `a` (the invocations of the dispatch).
+// Parameter b places the sums of one product among those of several.
 @group(0) @binding(0) var<storage, read> a: array<real>;
 @group(0) @binding(1) var<storage, read> b: array<real>;
 @group(0) @binding(2) var<storage, read_write> out: array<real>;
@@ -174,7 +175,7 @@ fn main(@builtin(local_invocation_index) t: u32, @builtin(workgroup_id) w: vec3<
         h = h / 2u;
     }
     if (t == 0u) {
-        out[w.x] = sums[0];
+        out[p.b + w.x] = sums[0];
     }
 }
 

@@ -95,6 +95,15 @@ fn vector_kernels_match_the_cpu() {
     assert!((dev.dot(&da, &db).unwrap() - want).abs() <= tol(&dev, 1e-11, 1e-3) * a.len() as f64 * 1e-2, "dot");
     let norm = Cpu.dot(&a, &a).unwrap();
     assert!((dev.dot(&da, &da).unwrap() - norm).abs() <= tol(&dev, 1e-12, 1e-4) * norm, "norm");
+    // several dot products read back together (more of them than one read-back holds, one of empty vectors): each as it is alone
+    let empty = dev.zeros(0).unwrap();
+    let alone = [dev.dot(&da, &db).unwrap(), dev.dot(&da, &da).unwrap(), dev.dot(&db, &db).unwrap()];
+    let mut pairs: Vec<(&_, &_)> = (0..150).map(|i| [(&da, &db), (&da, &da), (&db, &db)][i % 3]).collect();
+    pairs.insert(100, (&empty, &empty));
+    let together = dev.dots(&pairs).unwrap();
+    assert_eq!(together.len(), 151);
+    assert!(together[100] == 0.0 && together.iter().enumerate().filter(|(i, _)| *i != 100).all(|(i, v)| v.to_bits() == alone[(if i > 100 { i - 1 } else { i }) % 3].to_bits()), "dot products read back together");
+    assert!(dev.dots(&[]).unwrap().is_empty());
     // y += alpha x; y = x + beta y; y = a .* b; x *= d; x *= alpha; copy
     let (mut y, mut dy) = (b.clone(), dev.upload(&b).unwrap());
     Cpu.axpy(0.75, &a, &mut y).unwrap();
@@ -114,6 +123,13 @@ fn vector_kernels_match_the_cpu() {
     let mut dc = dev.zeros(n).unwrap();
     dev.copy(&dp, &mut dc).unwrap();
     close(&dev.download(&dc).unwrap(), &p, "copy");
+    // combinations of vectors, one and several
+    let (mut c1, mut c2) = (b.clone(), vec![0.0; n]);
+    Cpu.combine_many(&[&a, &y, &p], &[&[0.5, -0.25, 0.0], &[1.5, 0.0, -2.0]], &mut [&mut c1, &mut c2]).unwrap();
+    let (mut d1, mut d2) = (dev.upload(&b).unwrap(), dev.zeros(n).unwrap());
+    dev.combine_many(&[&da, &dy, &dp], &[&[0.5, -0.25, 0.0], &[1.5, 0.0, -2.0]], &mut [&mut d1, &mut d2]).unwrap();
+    close(&dev.download(&d1).unwrap(), &c1, "combination");
+    close(&dev.download(&d2).unwrap(), &c2, "second combination");
     // the explicit update and a gather with an offset
     let (mut uold, mut duold) = (b.clone(), dev.upload(&b).unwrap());
     Cpu.leapfrog(&a, &mut uold, &y, &b, &a, &p).unwrap();

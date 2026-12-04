@@ -367,12 +367,31 @@ impl<D: Device> Device for Split<D> {
     }
     fn dot(&self, a: &SVec<D>, b: &SVec<D>) -> Result<f64> {
         self.same(a, b)?;
-        // (every device is given its sum before the host waits for the first)
         let mut sum = 0.0;
         for s in 0..a.parts.len() {
             sum += self.devs[s].dot(&a.parts[s].borrow(), &b.parts[s].borrow())?;
         }
         Ok(sum)
+    }
+    fn dots(&self, pairs: &[(&SVec<D>, &SVec<D>)]) -> Result<Vec<f64>> {
+        let Some((first, _)) = pairs.first() else { return Ok(vec![]) };
+        for (a, b) in pairs {
+            self.same(a, b)?;
+        }
+        // (vectors cut in different ways are taken pair by pair)
+        if pairs.iter().any(|(a, _)| self.same(first, a).is_err()) {
+            return pairs.iter().map(|(a, b)| self.dot(a, b)).collect();
+        }
+        // every slab answers for all the pairs at once
+        let mut sums = vec![0.0; pairs.len()];
+        for s in 0..first.parts.len() {
+            let parts: Vec<(std::cell::Ref<D::V>, std::cell::Ref<D::V>)> = pairs.iter().map(|(a, b)| (a.parts[s].borrow(), b.parts[s].borrow())).collect();
+            let got = self.devs[s].dots(&parts.iter().map(|(a, b)| (&**a, &**b)).collect::<Vec<_>>())?;
+            for (t, v) in sums.iter_mut().zip(got) {
+                *t += v;
+            }
+        }
+        Ok(sums)
     }
     fn axpy(&self, alpha: f64, x: &SVec<D>, y: &mut SVec<D>) -> Result<()> {
         self.same(x, y)?;
@@ -385,6 +404,33 @@ impl<D: Device> Device for Split<D> {
         self.same(x, y)?;
         for s in 0..x.parts.len() {
             self.devs[s].xpby(&x.parts[s].borrow(), beta, y.parts[s].get_mut())?;
+        }
+        Ok(())
+    }
+    fn combine(&self, basis: &[&SVec<D>], coef: &[f64], out: &mut SVec<D>) -> Result<()> {
+        for b in basis {
+            self.same(b, out)?;
+        }
+        for s in 0..out.parts.len() {
+            let parts: Vec<std::cell::Ref<D::V>> = basis.iter().map(|b| b.parts[s].borrow()).collect();
+            let parts: Vec<&D::V> = parts.iter().map(|p| &**p).collect();
+            self.devs[s].combine(&parts, coef, out.parts[s].get_mut())?;
+        }
+        Ok(())
+    }
+    fn combine_many(&self, basis: &[&SVec<D>], coefs: &[&[f64]], outs: &mut [&mut SVec<D>]) -> Result<()> {
+        let Some(slabs) = outs.first().map(|o| o.parts.len()) else { return Ok(()) };
+        for o in outs.iter() {
+            self.same(o, &*outs[0])?;
+            for b in basis {
+                self.same(b, o)?;
+            }
+        }
+        for s in 0..slabs {
+            let parts: Vec<std::cell::Ref<D::V>> = basis.iter().map(|b| b.parts[s].borrow()).collect();
+            let parts: Vec<&D::V> = parts.iter().map(|p| &**p).collect();
+            let mut into: Vec<&mut D::V> = outs.iter_mut().map(|o| o.parts[s].get_mut()).collect();
+            self.devs[s].combine_many(&parts, coefs, &mut into)?;
         }
         Ok(())
     }
@@ -561,6 +607,43 @@ mod tests {
             assert_eq!(dev.download(&yd).unwrap(), y);
             assert_eq!(dev.download(&xd).unwrap(), x);
         }
+    }
+
+    #[test]
+    fn combinations_and_dot_products_on_slabs() {
+        let model = beam_model(40e-6, 8e-6, 4e-6, [20, 4, 2], Material::isotropic("m", 160e9, 0.22, 2320.0));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let n = mech.n_lattice();
+        let v = |j: usize| -> Vec<f64> { (0..n).map(|i| ((i * (j + 3) * 2654435761) % 1009) as f64 / 1009.0 - 0.5).collect() };
+        let dev = three();
+        dev.lattice(mech.k.nn).unwrap();
+        let host: Vec<Vec<f64>> = (0..4).map(v).collect();
+        let on: Vec<_> = host.iter().map(|h| dev.upload(h).unwrap()).collect();
+        let coefs = [vec![0.5, -2.0, 0.0, 1.5], vec![1.0, 0.0, 0.0, -1.0]];
+        let coefs: Vec<&[f64]> = coefs.iter().map(|c| c.as_slice()).collect();
+        let mut exact = vec![v(7), vec![0.0; n]];
+        Cpu.combine_many(&host.iter().collect::<Vec<_>>(), &coefs, &mut exact.iter_mut().collect::<Vec<_>>()).unwrap();
+        let mut outs = vec![dev.upload(&v(7)).unwrap(), dev.zeros(n).unwrap()];
+        dev.combine_many(&on.iter().collect::<Vec<_>>(), &coefs, &mut outs.iter_mut().collect::<Vec<_>>()).unwrap();
+        for (o, e) in outs.iter().zip(&exact) {
+            assert_eq!(&dev.download(o).unwrap(), e);
+        }
+        let mut one = dev.upload(&v(7)).unwrap();
+        dev.combine(&on.iter().collect::<Vec<_>>(), coefs[0], &mut one).unwrap();
+        assert_eq!(dev.download(&one).unwrap(), exact[0]);
+        // dot products: every node counted once, and each as it is alone
+        let which: Vec<(usize, usize)> = (0..4).flat_map(|i| (0..2).map(move |j| (i, j))).collect();
+        let got = dev.dots(&which.iter().map(|(i, j)| (&on[*i], &outs[*j])).collect::<Vec<_>>()).unwrap();
+        for ((i, j), g) in which.iter().zip(&got) {
+            let size = (crate::sparse::dot(&host[*i], &host[*i]) * crate::sparse::dot(&exact[*j], &exact[*j])).sqrt();
+            assert!((g - crate::sparse::dot(&host[*i], &exact[*j])).abs() <= 1e-13 * size);
+            assert_eq!(g.to_bits(), dev.dot(&on[*i], &outs[*j]).unwrap().to_bits());
+        }
+        // vectors that are not cut as the lattice is (they live on the first device) among them
+        let (small, cut) = (dev.upload(&[1.0, 2.0, 3.0]).unwrap(), &on[0]);
+        let mixed = dev.dots(&[(cut, cut), (&small, &small)]).unwrap();
+        assert_eq!(mixed, vec![dev.dot(cut, cut).unwrap(), 14.0]);
+        assert!(dev.dots(&[(cut, &small)]).is_err() && dev.dots(&[]).unwrap().is_empty());
     }
 
     #[test]

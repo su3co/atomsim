@@ -32,7 +32,7 @@ const _: () = assert!(cfg!(target_endian = "little"), "the worker protocol sends
 /// reads up to these bytes.
 const MAGIC: &[u8; 16] = b"\x00atomsim-worker\x01";
 /// The version of the messages; both ends must have the same.
-const PROTOCOL: u64 = 2;
+const PROTOCOL: u64 = 3;
 
 mod op {
     pub const LATTICE: u8 = 1;
@@ -58,6 +58,8 @@ mod op {
     pub const FREE_INDICES: u8 = 21;
     pub const BYE: u8 = 22;
     pub const STEP: u8 = 23;
+    pub const DOTS: u8 = 24;
+    pub const COMBINE: u8 = 25;
 }
 
 fn bytes_of<T: Copy>(v: &[T]) -> &[u8] {
@@ -198,6 +200,29 @@ pub fn serve<D: Device>(dev: &D, gpu: bool, input: &mut dyn Read, output: &mut d
                     let (Some(a), Some(b)) = (vecs.get(&a), vecs.get(&b)) else { bail!("the worker lacks a vector of a dot product") };
                     reply = Some(dev.dot(a, b)?.to_le_bytes().to_vec());
                 }
+                op::DOTS => {
+                    let ids: Vec<u64> = get_vec(&mut r)?;
+                    let mut pairs = Vec::with_capacity(ids.len() / 2);
+                    for p in ids.chunks_exact(2) {
+                        let (Some(a), Some(b)) = (vecs.get(&p[0]), vecs.get(&p[1])) else { bail!("the worker lacks a vector of a dot product") };
+                        pairs.push((a, b));
+                    }
+                    let mut out = Vec::with_capacity(8 + 8 * pairs.len());
+                    put_vec(&mut out, &dev.dots(&pairs)?)?;
+                    reply = Some(out);
+                }
+                op::COMBINE => {
+                    let y = get_u64(&mut r)?;
+                    let (ids, coef): (Vec<u64>, Vec<f64>) = (get_vec(&mut r)?, get_vec(&mut r)?);
+                    let mut out = vecs.remove(&y).ok_or_else(|| anyhow!("the worker has no vector {y}"))?;
+                    let basis: Option<Vec<&D::V>> = ids.iter().map(|i| vecs.get(i)).collect();
+                    let done = match basis {
+                        Some(basis) => dev.combine(&basis, &coef, &mut out),
+                        None => Err(anyhow!("the worker lacks a vector of a combination (or it is both read and written)")),
+                    };
+                    vecs.insert(y, out);
+                    done?;
+                }
                 op::AXPY | op::XPBY => {
                     let (alpha, x, y) = (get_f64(&mut r)?, get_u64(&mut r)?, get_u64(&mut r)?);
                     vec(&vecs, x)?;
@@ -284,7 +309,7 @@ pub fn serve<D: Device>(dev: &D, gpu: bool, input: &mut dyn Read, output: &mut d
             }
             Ok(false)
         })();
-        let answers = matches!(code, op::DOWNLOAD | op::DOT | op::SYNC);
+        let answers = matches!(code, op::DOWNLOAD | op::DOT | op::DOTS | op::SYNC);
         match step {
             Ok(true) => return Ok(()),
             Ok(false) => {}
@@ -523,6 +548,32 @@ impl Device for Remote {
         let v = get_f64(&mut c.r);
         v.map_err(|e| c.gone(e))
     }
+    fn dots(&self, pairs: &[(&Handle, &Handle)]) -> Result<Vec<f64>> {
+        if pairs.is_empty() {
+            return Ok(vec![]);
+        }
+        let ids: Vec<u64> = pairs.iter().flat_map(|(a, b)| [a.id, b.id]).collect();
+        let mut c = self.conn.borrow_mut();
+        c.send(|w| {
+            w.write_all(&[op::DOTS])?;
+            put_vec(w, &ids)
+        })?;
+        c.status()?;
+        let v = get_vec(&mut c.r);
+        v.map_err(|e| c.gone(e))
+    }
+    fn combine(&self, basis: &[&Handle], coef: &[f64], out: &mut Handle) -> Result<()> {
+        if basis.len() != coef.len() {
+            bail!("a combination of {} vectors with {} coefficients", basis.len(), coef.len());
+        }
+        let ids: Vec<u64> = basis.iter().map(|b| b.id).collect();
+        self.conn.borrow_mut().send(|w| {
+            w.write_all(&[op::COMBINE])?;
+            put_u64(w, out.id)?;
+            put_vec(w, &ids)?;
+            put_vec(w, coef)
+        })
+    }
     fn axpy(&self, alpha: f64, x: &Handle, y: &mut Handle) -> Result<()> {
         self.conn.borrow_mut().send(|w| {
             w.write_all(&[op::AXPY])?;
@@ -585,7 +636,7 @@ impl Device for Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::{Cpu, Source, explicit, pcg_with, signal};
+    use crate::device::{Cpu, Source, explicit, lobpcg_with, pcg_with, signal};
     use crate::material::Material;
     use crate::mech::tests::{beam_model, face};
     use crate::mech::{Fixed, Load, Mech};
@@ -620,12 +671,28 @@ mod tests {
         run.probes = vec![3 * model.grid.node(20, 2, 1) + 2];
         assert!(dev.has_step());
         assert_eq!(explicit(&dev, &run).unwrap().probes, explicit(&Cpu, &run).unwrap().probes);
+        // the block eigen-solver: its dot products and its combinations are one message each
+        let n = mech.n_lattice();
+        let guess: Vec<Vec<f64>> = (0..5).map(|j| (0..n).map(|d| ((d * (j + 3) * 2654435761) % 1009) as f64 / 1009.0 - 0.5).collect()).collect();
+        let near = lobpcg_with(&Cpu, &mech.k, &mech.m, &mask, &dinv, Some((&mg, 0.0)), &guess, 3, 1e-8, 500).unwrap();
+        let far = lobpcg_with(&dev, &mech.k, &mech.m, &mask, &dinv, Some((&mg, 0.0)), &guess, 3, 1e-8, 500).unwrap();
+        assert!(near.converged && far.converged && near.iterations == far.iterations && near.values == far.values && near.vectors == far.vectors, "modes through the worker, to the bit");
         // an operation on something the worker does not hold is told with the next answer
         let stray = Handle { id: 99_999, n: 3, free: op::FREE_VECTOR, conn: dev.conn.clone() };
         let mut y = dev.zeros(3).unwrap();
         dev.axpy(1.0, &stray, &mut y).unwrap();
         let err = dev.sync().err().expect("an error from the worker").to_string();
         assert!(err.contains("one") && err.contains("vector"), "{err}");
+        drop((stray, y));
+        drop(dev);
+        thread.join().unwrap();
+        // (also when the next answer is that of the operation itself)
+        let (dev, thread) = worker("other");
+        let stray = Handle { id: 99_999, n: 3, free: op::FREE_VECTOR, conn: dev.conn.clone() };
+        let y = dev.upload(&[1.0, 2.0, 3.0]).unwrap();
+        assert_eq!(dev.dots(&[(&y, &y), (&y, &y)]).unwrap(), vec![14.0, 14.0]);
+        let err = dev.dots(&[(&y, &y), (&stray, &y)]).err().expect("an error from the worker").to_string();
+        assert!(err.contains("other") && err.contains("dot product"), "{err}");
         drop((stray, y));
         drop(dev);
         thread.join().unwrap();

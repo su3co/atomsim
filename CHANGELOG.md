@@ -80,6 +80,9 @@
   the diagonal. `preconditioner="jacobi"` gives the diagonal back. The
   block eigen-solver makes its search directions orthonormal on the device
   and ends at the tolerance or where rounding leaves nothing of a residual.
+  It asks its device for the dot products of a step together and for its
+  combinations of vectors in one pass: a CPU reads the vectors once for all
+  of them, a GPU answers a batch in one read-back, a worker in one message.
 - Parts of any shape: `am.Mesh.from_stl("part.stl", scale=1e-3)` (or
   `am.Mesh(vertices, triangles)`, `{"type": "stl", ...}` in a study file)
   fills what a closed surface of triangles encloses, with partly filled

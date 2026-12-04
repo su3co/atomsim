@@ -172,6 +172,8 @@ pub fn all_devices() -> Vec<DeviceInfo> {
 const THREADS: u32 = 256;
 /// Workgroups of a dot product (one partial sum each).
 const DOT_GROUPS: u32 = 512;
+/// Dot products read back together ([`Device::dots`]).
+const DOTS_MOST: usize = 64;
 /// Real numbers one submission can hand to its kernels.
 const SCALARS: usize = 1024;
 /// Largest number of dispatches in one submission.
@@ -409,7 +411,7 @@ impl Wgpu {
             let buf = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes.max(16).next_multiple_of(16), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             Buf { buf, id: NEXT_ID.fetch_add(1, Ordering::Relaxed), dead: dead.clone() }
         };
-        let (scalars, partial, sentinel) = (make(SCALARS as u64 * real), make(DOT_GROUPS as u64 * real), make(16));
+        let (scalars, partial, sentinel) = (make(SCALARS as u64 * real), make(DOT_GROUPS as u64 * DOTS_MOST as u64 * real), make(16));
         check("allocating")?;
         let q = Queue { enc: None, pass: None, count: 0, work: 0.0, budget: WORK_FIRST, scalars: vec![], inflight: None, expected: 0, groups: HashMap::new() };
         Ok(Wgpu { info, device, queue, pipes, q: Mutex::new(q), scalars, partial, sentinel, dead, error })
@@ -678,6 +680,21 @@ impl Device for Wgpu {
         }
         self.dispatch(Kernel::Dot, &[&a.buf, &b.buf, &self.partial], a.n, [DOT_GROUPS * THREADS, 0, 0, 0, 0], None, Some(DOT_GROUPS))?;
         Ok(self.read_reals(&self.partial, DOT_GROUPS as usize)?.iter().sum())
+    }
+    /// (Every product writes its partial sums at a place of its own; the
+    /// host reads them back together: one round trip where each product took
+    /// one.)
+    fn dots(&self, pairs: &[(&WVec, &WVec)]) -> Result<Vec<f64>> {
+        let groups = DOT_GROUPS as usize;
+        let mut out = Vec::with_capacity(pairs.len());
+        for some in pairs.chunks(DOTS_MOST) {
+            for (i, (a, b)) in some.iter().enumerate() {
+                self.dispatch(Kernel::Dot, &[&a.buf, &b.buf, &self.partial], a.n, [DOT_GROUPS * THREADS, i as u32 * DOT_GROUPS, 0, 0, 0], None, Some(DOT_GROUPS))?;
+            }
+            let sums = self.read_reals(&self.partial, groups * some.len())?;
+            out.extend(some.iter().enumerate().map(|(i, (a, _))| if a.n == 0 { 0.0 } else { sums[i * groups..(i + 1) * groups].iter().sum() }));
+        }
+        Ok(out)
     }
     fn axpy(&self, alpha: f64, x: &WVec, y: &mut WVec) -> Result<()> {
         self.dispatch(Kernel::Axpy, &[&x.buf, &y.buf, &self.scalars], x.n, [0; 5], Some(alpha), None)

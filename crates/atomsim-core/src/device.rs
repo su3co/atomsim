@@ -50,10 +50,40 @@ pub trait Device {
     /// `y = A x`
     fn apply(&self, op: &Self::Op, x: &Self::V, y: &mut Self::V) -> Result<()>;
     fn dot(&self, a: &Self::V, b: &Self::V) -> Result<f64>;
+    /// Several dot products at once, `pairs[i].0 . pairs[i].1`: one pass
+    /// over the vectors on a CPU, one read-back from a GPU, one message to a
+    /// worker (else one [`Device::dot`] per pair).
+    fn dots(&self, pairs: &[(&Self::V, &Self::V)]) -> Result<Vec<f64>> {
+        pairs.iter().map(|(a, b)| self.dot(a, b)).collect()
+    }
     /// `y += alpha x`
     fn axpy(&self, alpha: f64, x: &Self::V, y: &mut Self::V) -> Result<()>;
     /// `y = x + beta y`
     fn xpby(&self, x: &Self::V, beta: f64, y: &mut Self::V) -> Result<()>;
+    /// `out += sum coef[j] basis[j]`: a linear combination in one pass over
+    /// the entries where the device has that, else one `axpy` per term.
+    fn combine(&self, basis: &[&Self::V], coef: &[f64], out: &mut Self::V) -> Result<()> {
+        if basis.len() != coef.len() {
+            bail!("a combination of {} vectors with {} coefficients", basis.len(), coef.len());
+        }
+        for (b, c) in basis.iter().zip(coef) {
+            if *c != 0.0 {
+                self.axpy(*c, b, out)?;
+            }
+        }
+        Ok(())
+    }
+    /// Several combinations of the same vectors, `outs[k] += sum coefs[k][j]
+    /// basis[j]`: on a CPU the vectors are read once for all of them.
+    fn combine_many(&self, basis: &[&Self::V], coefs: &[&[f64]], outs: &mut [&mut Self::V]) -> Result<()> {
+        if coefs.len() != outs.len() {
+            bail!("{} combinations into {} vectors", coefs.len(), outs.len());
+        }
+        for (c, o) in coefs.iter().zip(outs.iter_mut()) {
+            self.combine(basis, c, o)?;
+        }
+        Ok(())
+    }
     /// `y = a .* b` (entry-wise)
     fn mul(&self, a: &Self::V, b: &Self::V, y: &mut Self::V) -> Result<()>;
     /// `x *= d` (entry-wise): masks and diagonal scalings
@@ -132,8 +162,55 @@ impl Device for Cpu {
     fn dot(&self, a: &Vec<f64>, b: &Vec<f64>) -> Result<f64> {
         Ok(crate::sparse::dot(a, b))
     }
+    fn dots(&self, pairs: &[(&Vec<f64>, &Vec<f64>)]) -> Result<Vec<f64>> {
+        let Some(n) = pairs.first().map(|p| p.0.len()) else { return Ok(vec![]) };
+        if pairs.iter().any(|(a, b)| a.len() != n || b.len() != n) {
+            return pairs.iter().map(|(a, b)| self.dot(a, b)).collect();
+        }
+        Ok(crate::sparse::dots(&pairs.iter().map(|(a, b)| (a.as_slice(), b.as_slice())).collect::<Vec<_>>()))
+    }
     fn axpy(&self, alpha: f64, x: &Vec<f64>, y: &mut Vec<f64>) -> Result<()> {
         crate::sparse::axpy(alpha, x, y);
+        Ok(())
+    }
+    fn combine(&self, basis: &[&Vec<f64>], coef: &[f64], out: &mut Vec<f64>) -> Result<()> {
+        self.combine_many(basis, &[coef], &mut [out])
+    }
+    /// (In blocks of entries that stay in the cache while every combination
+    /// reads them; each has the bits of its terms added one after the other.)
+    fn combine_many(&self, basis: &[&Vec<f64>], coefs: &[&[f64]], outs: &mut [&mut Vec<f64>]) -> Result<()> {
+        const BLOCK: usize = 512;
+        if coefs.len() != outs.len() || coefs.iter().any(|c| c.len() != basis.len()) {
+            bail!("{} combinations of {} vectors into {} vectors, with coefficients that do not fit", coefs.len(), basis.len(), outs.len());
+        }
+        let Some(n) = outs.first().map(|o| o.len()) else { return Ok(()) };
+        if outs.iter().any(|o| o.len() != n) || basis.iter().any(|b| b.len() != n) {
+            bail!("a combination of vectors of different lengths");
+        }
+        // block q of every output, to be filled by one thread
+        let mut rows: Vec<Vec<&mut [f64]>> = (0..n.div_ceil(BLOCK)).map(|_| Vec::with_capacity(outs.len())).collect();
+        for o in outs.iter_mut() {
+            for (row, piece) in rows.iter_mut().zip(o.chunks_mut(BLOCK)) {
+                row.push(piece);
+            }
+        }
+        let add = |(q, row): (usize, Vec<&mut [f64]>)| {
+            let at = q * BLOCK;
+            for (o, coef) in row.into_iter().zip(coefs) {
+                for (b, c) in basis.iter().zip(coef.iter()) {
+                    if *c != 0.0 {
+                        for (v, x) in o.iter_mut().zip(&b[at..]) {
+                            *v += c * x;
+                        }
+                    }
+                }
+            }
+        };
+        if n < PAR {
+            rows.into_iter().enumerate().for_each(add);
+        } else {
+            rows.into_par_iter().enumerate().for_each(add);
+        }
         Ok(())
     }
     fn xpby(&self, x: &Vec<f64>, beta: f64, y: &mut Vec<f64>) -> Result<()> {
@@ -388,14 +465,17 @@ fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: 
     let mut p = dev.zeros(n)?;
     dev.copy(&z, &mut p)?;
     let mut ap = dev.zeros(n)?;
-    let bn = dev.dot(&r, &r)?.sqrt().max(1e-300);
-    let mut rz = dev.dot(&r, &z)?;
+    // (the two dot products that follow a step, the one of the next step and
+    // the size of the residual, are read back from the device together)
+    let first = dev.dots(&[(&r, &z), (&r, &r)])?;
+    let (mut rz, mut rr) = (first[0], first[1]);
+    let bn = rr.sqrt().max(1e-300);
     let mut res = 1.0;
     let mut it = 0;
     // (in single precision the residual of a stiff system stops falling where rounding takes over)
     let (mut best, mut since) = (f64::INFINITY, 0usize);
     while it < maxit {
-        res = dev.dot(&r, &r)?.sqrt() / bn;
+        res = rr.sqrt() / bn;
         if res <= tol {
             break;
         }
@@ -413,9 +493,9 @@ fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: 
         dev.axpy(alpha, &p, &mut x)?;
         dev.axpy(-alpha, &ap, &mut r)?;
         precondition(&r, &mut z)?;
-        let rz_new = dev.dot(&r, &z)?;
-        dev.xpby(&z, rz_new / rz, &mut p)?;
-        rz = rz_new;
+        let next = dev.dots(&[(&r, &z), (&r, &r)])?;
+        dev.xpby(&z, next[0] / rz, &mut p)?;
+        (rz, rr) = (next[0], next[1]);
         it += 1;
     }
     Ok((dev.download(&x)?, IterInfo { iterations: it, residual: res, converged: res <= tol }))
@@ -445,6 +525,13 @@ const STALLED_MULTIGRID: usize = 40;
 /// A search direction of which less than this is left (as a share of its
 /// squared length) once the others are taken out of it lay in their span.
 const DEPENDENT: f64 = 1e-20;
+/// Times a search direction is made orthogonal to the others. Its parts
+/// along them are taken out together (one batch of dot products, one
+/// combination), which leaves what rounding makes of a large part; the second
+/// time takes that out. With one pass the modes of a slender beam with the
+/// diagonal took half as many iterations again (four beams: 770 to 1549
+/// against 779 to 989), and one run ended on a plateau, not converged.
+const PASSES: usize = 2;
 /// How far above its estimate the rounding level of an eigen-residual may
 /// lie. Measured on a stub, a thin plate and a slender beam with a pair of
 /// equal frequencies: the residuals come to rest at 4 to 20 times the
@@ -491,11 +578,7 @@ pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask:
     };
     let combine = |basis: &[&D::V], c: &[f64]| -> Result<D::V> {
         let mut x = dev.zeros(n)?;
-        for (b, cb) in basis.iter().zip(c) {
-            if *cb != 0.0 {
-                dev.axpy(*cb, b, &mut x)?;
-            }
-        }
+        dev.combine(basis, c, &mut x)?;
         Ok(x)
     };
     // Rayleigh-Ritz on a basis: the lowest Ritz pairs and their coefficients,
@@ -504,9 +587,19 @@ pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask:
         let q = s.len();
         let mut gm = vec![0.0; q * q];
         let mut gk = vec![0.0; q * q];
+        let mut pairs = Vec::with_capacity(q * (q + 1));
         for i in 0..q {
             for j in i..q {
-                let (a, b) = (dev.dot(s[i], ms[j])?, dev.dot(s[i], ks[j])?);
+                pairs.push((s[i], ms[j]));
+                pairs.push((s[i], ks[j]));
+            }
+        }
+        let got = dev.dots(&pairs)?;
+        let mut at = 0;
+        for i in 0..q {
+            for j in i..q {
+                let (a, b) = (got[at], got[at + 1]);
+                at += 2;
                 gm[i * q + j] = a;
                 gm[j * q + i] = a;
                 gk[i * q + j] = b;
@@ -567,22 +660,24 @@ pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask:
     let converged;
     loop {
         // the residuals r = K x - lambda M x, with what measures them
-        let mut res: Vec<(D::V, f64, f64, f64, bool)> = vec![];
+        let mut rs: Vec<D::V> = vec![];
         for i in 0..x.len() {
-            let mut r = dev.zeros(n)?;
-            dev.copy(&kx[i], &mut r)?;
-            dev.axpy(-lam[i], &mx[i], &mut r)?;
-            let (rn, mn, xn) = (dev.dot(&r, &r)?.sqrt(), dev.dot(&mx[i], &mx[i])?.sqrt().max(1e-300), dev.dot(&x[i], &x[i])?.sqrt());
+            rs.push(combine(&[&kx[i], &mx[i]], &[1.0, -lam[i]])?);
+        }
+        let sizes = dev.dots(&(0..x.len()).flat_map(|i| [(&rs[i], &rs[i]), (&mx[i], &mx[i]), (&x[i], &x[i]), (&x[i], &mx[i])]).collect::<Vec<_>>())?;
+        let mut res: Vec<(D::V, f64, f64, f64, bool)> = vec![];
+        for (i, r) in rs.into_iter().enumerate() {
+            let (rn, mn, xn) = (sizes[4 * i].sqrt(), sizes[4 * i + 1].sqrt().max(1e-300), sizes[4 * i + 2].sqrt());
             // A free structure moves as a rigid body without force: an
             // eigenvalue at zero, which comes out as whatever rounding
             // leaves of x^T K x.
-            let rigid = lam[i].abs() * dev.dot(&x[i], &mx[i])? <= EIGEN_SLACK * f64::EPSILON * kmax * xn * xn;
+            let rigid = lam[i].abs() * sizes[4 * i + 3] <= EIGEN_SLACK * f64::EPSILON * kmax * xn * xn;
             res.push((r, rn, mn, xn, rigid));
         }
         // (the residual of a rigid motion is measured against the lowest eigenvalue that is not one)
         let lowest = (0..x.len()).filter(|i| !res[*i].4).map(|i| lam[i].abs()).fold(f64::INFINITY, f64::min);
         let lowest = if lowest.is_finite() { lowest } else { lam.iter().fold(0.0f64, |m, v| m.max(v.abs())) };
-        // the preconditioned residuals
+        // the residuals that have a direction to give, then their preconditioned form
         let mut raw: Vec<D::V> = vec![];
         resid = 0.0;
         let mut all = true;
@@ -606,18 +701,16 @@ pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask:
             // wander above the tolerance for good). Only a residual at the
             // level of rounding is left out: it has no direction.
             if rel > rounding.max(1e-14) {
-                match cycle.as_mut() {
-                    Some(c) => {
-                        let mut z = dev.zeros(n)?;
-                        c.apply(&r, &mut z)?;
-                        raw.push(z);
-                    }
-                    None => {
-                        dev.mul_assign(&pre_d, &mut r)?;
-                        raw.push(r);
-                    }
+                if cycle.is_none() {
+                    dev.mul_assign(&pre_d, &mut r)?;
                 }
+                raw.push(r);
             }
+        }
+        if let Some(c) = cycle.as_mut() {
+            let mut z: Vec<D::V> = (0..raw.len()).map(|_| dev.zeros(n)).collect::<Result<_>>()?;
+            c.apply_many(&refs(&raw), &mut z)?;
+            raw = z;
         }
         // A tolerance below what rounding leaves of the residual is never
         // met: when the best residual has not improved for a long stretch,
@@ -643,22 +736,26 @@ pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask:
         // hundred above their rounding and drifted up from there.)
         let (mut w, mut kw, mut mw): (Vec<D::V>, Vec<D::V>, Vec<D::V>) = (vec![], vec![], vec![]);
         for mut z in raw {
-            let before = dev.dot(&z, &z)?;
-            for j in 0..x.len() {
-                let c = dev.dot(&mx[j], &z)?;
-                dev.axpy(-c, &x[j], &mut z)?;
-            }
-            for j in 0..w.len() {
-                let c = dev.dot(&mw[j], &z)?;
-                dev.axpy(-c, &w[j], &mut z)?;
-            }
-            // (nothing is left of a direction that lay in the span of the others)
-            if !(dev.dot(&z, &z)? > DEPENDENT * before) {
-                continue;
+            // (its parts along the vectors and the earlier directions, which
+            // are orthonormal, are taken out together, and what rounding left
+            // of them a second time)
+            let mut before = 0.0;
+            for pass in 0..PASSES {
+                let mut c = dev.dots(&std::iter::once(&z).chain(&mx).chain(&mw).map(|v| (v, &z)).collect::<Vec<_>>())?;
+                let size = c.remove(0);
+                if pass == 0 {
+                    before = size;
+                }
+                c.iter_mut().for_each(|v| *v = -*v);
+                let mut along = refs(&x);
+                along.extend(refs(&w));
+                dev.combine(&along, &c, &mut z)?;
             }
             let mut mz = mul(&md, &z)?;
-            let norm = dev.dot(&z, &mz)?;
-            if !(norm > 0.0) {
+            let left = dev.dots(&[(&z, &z), (&z, &mz)])?;
+            // (nothing is left of a direction that lay in the span of the others)
+            let norm = left[1];
+            if !(left[0] > DEPENDENT * before) || !(norm > 0.0) {
                 continue;
             }
             dev.scale(1.0 / norm.sqrt(), &mut z)?;
@@ -669,13 +766,21 @@ pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask:
         }
         let (mut q, mut kq, mut mq): (Vec<D::V>, Vec<D::V>, Vec<D::V>) = (vec![], vec![], vec![]);
         for ((mut v, mut kv), mut mv) in p.into_iter().zip(kp).zip(mp) {
-            let before = dev.dot(&v, &mv)?;
-            for (set, kset, mset) in [(&x, &kx, &mx), (&w, &kw, &mw), (&q, &kq, &mq)] {
-                for j in 0..set.len() {
-                    let c = dev.dot(&mset[j], &v)?;
-                    dev.axpy(-c, &set[j], &mut v)?;
-                    dev.axpy(-c, &kset[j], &mut kv)?;
-                    dev.axpy(-c, &mset[j], &mut mv)?;
+            let mut before = 0.0;
+            for pass in 0..PASSES {
+                let mut c = dev.dots(&std::iter::once(&mv).chain(&mx).chain(&mw).chain(&mq).map(|other| (other, &v)).collect::<Vec<_>>())?;
+                let size = c.remove(0);
+                if pass == 0 {
+                    before = size;
+                }
+                c.iter_mut().for_each(|t| *t = -*t);
+                // (the products follow the direction in both passes: on a
+                // slender structure a residual is the difference of products
+                // a billion times its size, and a product that lacks what the
+                // second pass took out of its vector stalls the iteration)
+                for (t, sets) in [(&mut v, [&x, &w, &q]), (&mut kv, [&kx, &kw, &kq]), (&mut mv, [&mx, &mw, &mq])] {
+                    let along: Vec<&D::V> = sets.iter().flat_map(|s| s.iter()).collect();
+                    dev.combine(&along, &c, t)?;
                 }
             }
             let mut norm = dev.dot(&v, &mv)?;
@@ -712,13 +817,17 @@ pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask:
             let (l, coef) = rr(&s, &ks, &ms, x.len())?;
             let nxb = x.len();
             let cp: Vec<Vec<f64>> = coef.iter().map(|c| c.iter().enumerate().map(|(i, v)| if i < nxb { 0.0 } else { *v }).collect()).collect();
-            let comb = |set: &[&D::V], cs: &[Vec<f64>]| -> Result<Vec<D::V>> { cs.iter().map(|c| combine(set, c)).collect() };
-            nx = comb(&s, &coef)?;
-            nkx = comb(&ks, &coef)?;
-            nmx = comb(&ms, &coef)?;
-            np = comb(&s, &cp)?;
-            nkp = comb(&ks, &cp)?;
-            nmp = comb(&ms, &cp)?;
+            // (the new vectors and the new directions of a set: combinations of the same vectors, formed together)
+            let both: Vec<&[f64]> = coef.iter().chain(&cp).map(|c| c.as_slice()).collect();
+            let comb = |set: &[&D::V]| -> Result<(Vec<D::V>, Vec<D::V>)> {
+                let mut out: Vec<D::V> = (0..both.len()).map(|_| dev.zeros(n)).collect::<Result<_>>()?;
+                dev.combine_many(set, &both, &mut out.iter_mut().collect::<Vec<_>>())?;
+                let dirs = out.split_off(coef.len());
+                Ok((out, dirs))
+            };
+            (nx, np) = comb(&s)?;
+            (nkx, nkp) = comb(&ks)?;
+            (nmx, nmp) = comb(&ms)?;
             l2 = l;
         }
         (x, kx, mx, p, kp, mp, lam) = (nx, nkx, nmx, np, nkp, nmp, l2);
@@ -1048,6 +1157,37 @@ mod tests {
         let k = BlockOp { nn: grid.nn(), dr: 1, dc: 1, kron: false, eidx: eidx.clone(), escale: vec![], table: kt };
         let m = BlockOp { nn: grid.nn(), dr: 1, dc: 1, kron: false, eidx, escale: vec![], table: mt };
         (grid, k, m)
+    }
+
+    #[test]
+    fn combinations_have_the_bits_of_their_terms_one_by_one() {
+        // on one thread and on several
+        for n in [300usize, 70_001] {
+            let v = |j: usize| -> Vec<f64> { (0..n).map(|i| ((i * (j + 3) * 2654435761) % 1009) as f64 / 1009.0 - 0.5).collect() };
+            let basis: Vec<Vec<f64>> = (0..5).map(v).collect();
+            let refs: Vec<&Vec<f64>> = basis.iter().collect();
+            let coefs = [vec![0.3, -1.7, 0.0, 2.5, 1e-3], vec![0.0; 5], vec![1.0, 1.0, -1.0, 0.25, 7.0]];
+            let mut outs: Vec<Vec<f64>> = (10..13).map(v).collect();
+            let mut exact = outs.clone();
+            for (o, c) in exact.iter_mut().zip(&coefs) {
+                for (b, cj) in basis.iter().zip(c) {
+                    Cpu.axpy(*cj, b, o).unwrap();
+                }
+            }
+            Cpu.combine_many(&refs, &coefs.iter().map(|c| c.as_slice()).collect::<Vec<_>>(), &mut outs.iter_mut().collect::<Vec<_>>()).unwrap();
+            assert_eq!(outs, exact);
+            let mut one = v(10);
+            Cpu.combine(&refs, &coefs[0], &mut one).unwrap();
+            assert_eq!(one, exact[0]);
+            // several dot products: each as it is alone
+            let pairs: Vec<(&Vec<f64>, &Vec<f64>)> = (0..5).map(|j| (&basis[j], &outs[j % 3])).collect();
+            for ((a, b), got) in pairs.iter().zip(Cpu.dots(&pairs).unwrap()) {
+                assert_eq!(got.to_bits(), Cpu.dot(a, b).unwrap().to_bits());
+            }
+        }
+        // coefficients that do not fit the vectors are refused
+        assert!(Cpu.combine(&[&vec![1.0; 4]], &[1.0, 2.0], &mut vec![0.0; 4]).is_err());
+        assert!(Cpu.combine(&[&vec![1.0; 4]], &[1.0], &mut vec![0.0; 5]).is_err());
     }
 
     #[test]

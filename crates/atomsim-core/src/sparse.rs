@@ -264,9 +264,11 @@ pub fn bmat<T: Scalar>(blocks: &[Vec<Option<&Csr<T>>>], rows: &[usize], cols: &[
     Csr::from_rows(nrows, ncols, out)
 }
 
+/// The entries [`dot`] and [`dots`] sum in one piece; the pieces are added in their order.
+const CHUNK: usize = 8192;
+
 /// `sum conj(a_i) b_i`
 pub fn dot<T: Scalar>(a: &[T], b: &[T]) -> T {
-    const CHUNK: usize = 8192;
     if a.len() < 4 * CHUNK {
         let mut s = T::zero();
         for i in 0..a.len() {
@@ -293,6 +295,47 @@ pub fn dot<T: Scalar>(a: &[T], b: &[T]) -> T {
     s
 }
 
+/// Several dot products of real vectors of one length, `pairs[i].0 .
+/// pairs[i].1`, each with the bits [`dot`] gives it. The vectors are read
+/// once, in blocks that stay in the cache while every pair reads them: the
+/// Gram matrix of a few dozen vectors costs one pass over them, not one per
+/// entry.
+pub fn dots(pairs: &[(&[f64], &[f64])]) -> Vec<f64> {
+    const BLOCK: usize = 512;
+    let np = pairs.len();
+    let Some(n) = pairs.first().map(|p| p.0.len()) else { return vec![] };
+    assert!(pairs.iter().all(|(a, b)| a.len() == n && b.len() == n), "dot products of vectors of different lengths");
+    // the sums over the entries `from..to`, every pair in the order of its entries
+    let run = |from: usize, to: usize, acc: &mut [f64]| {
+        let mut at = from;
+        while at < to {
+            let end = (at + BLOCK).min(to);
+            for ((a, b), s) in pairs.iter().zip(acc.iter_mut()) {
+                let mut t = *s;
+                for (x, y) in a[at..end].iter().zip(&b[at..end]) {
+                    t += x * y;
+                }
+                *s = t;
+            }
+            at = end;
+        }
+    };
+    if n < 4 * CHUNK {
+        let mut acc = vec![0.0; np];
+        run(0, n, &mut acc);
+        return acc;
+    }
+    let mut parts = vec![0.0; n.div_ceil(CHUNK) * np];
+    parts.par_chunks_mut(np).enumerate().for_each(|(c, acc)| run(c * CHUNK, ((c + 1) * CHUNK).min(n), acc));
+    let mut total = vec![0.0; np];
+    for row in parts.chunks(np) {
+        for (t, v) in total.iter_mut().zip(row) {
+            *t += v;
+        }
+    }
+    total
+}
+
 pub fn norm<T: Scalar>(a: &[T]) -> f64 {
     dot(a, a).rl().max(0.0).sqrt()
 }
@@ -311,6 +354,21 @@ pub fn axpy<T: Scalar>(alpha: T, x: &[T], y: &mut [T]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_dot_products_have_the_bits_of_each() {
+        // shorter than one piece of the sum, one entry short of the pieces, and many pieces
+        for n in [0usize, 7, 1000, 4 * CHUNK - 1, 100_003] {
+            let v: Vec<Vec<f64>> = (0..5).map(|j| (0..n).map(|i| ((i * (j + 3) * 2654435761) % 1009) as f64 / 1009.0 - 0.5).collect()).collect();
+            let pairs: Vec<(&[f64], &[f64])> = (0..5).flat_map(|i| (i..5).map(move |j| (i, j))).map(|(i, j)| (v[i].as_slice(), v[j].as_slice())).collect();
+            let got = dots(&pairs);
+            assert_eq!(got.len(), 15);
+            for ((a, b), g) in pairs.iter().zip(&got) {
+                assert_eq!(g.to_bits(), dot(a, b).to_bits(), "{n} entries");
+            }
+        }
+        assert!(dots(&[]).is_empty());
+    }
 
     #[test]
     fn triplets_add_transpose() {

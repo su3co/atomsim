@@ -78,6 +78,8 @@ pub struct Cuda {
     k: Kernels,
     /// partial sums of the dot products
     partial: DeviceBuffer<f64>,
+    /// those of several dot products read back together
+    partials: DeviceBuffer<f64>,
     _module: Arc<CudaModule>,
     _ctx: Arc<CudaContext>,
 }
@@ -106,6 +108,8 @@ pub struct CuIdx {
 
 const THREADS: u32 = 256;
 const DOT_BLOCKS: u32 = 512;
+/// Dot products read back together ([`Device::dots`]).
+const DOTS_MOST: usize = 32;
 
 impl Cuda {
     /// Open GPU `ordinal` and load the kernels.
@@ -116,8 +120,9 @@ impl Cuda {
         let f = |nm: &str| module.load_function(nm).with_context(|| format!("kernel {nm} (rebuild the PTX with scripts/build_kernels.sh)"));
         let k = Kernels { apply: f("ebe_apply")?, step: f("ebe_step")?, dot: f("vec_dot")?, axpy: f("vec_axpy")?, xpby: f("vec_xpby")?, mul: f("vec_mul")?, scale: f("vec_scale")?, leapfrog: f("leapfrog")?, gather: f("gather")? };
         let partial = DeviceBuffer::<f64>::zeroed(&stream, DOT_BLOCKS as usize)?;
+        let partials = DeviceBuffer::<f64>::zeroed(&stream, DOT_BLOCKS as usize * DOTS_MOST)?;
         let name = ctx.name().unwrap_or_else(|_| "GPU".into());
-        Ok(Cuda { ordinal, name, stream, k, partial, _module: module, _ctx: ctx })
+        Ok(Cuda { ordinal, name, stream, k, partial, partials, _module: module, _ctx: ctx })
     }
 
     fn launch(&self, fun: &Function, n: usize, smem: u32, grid: Option<u32>, args: Args) -> Result<()> {
@@ -195,6 +200,22 @@ impl Device for Cuda {
     fn dot(&self, a: &CuVec, b: &CuVec) -> Result<f64> {
         self.launch(&self.k.dot, a.n, THREADS * 8, Some(DOT_BLOCKS), Args::new().p(a.buf.cu_deviceptr()).p(b.buf.cu_deviceptr()).p(self.partial.cu_deviceptr()).u(a.n).u((DOT_BLOCKS * THREADS) as usize))?;
         Ok(self.partial.to_host_vec(&self.stream)?.iter().sum())
+    }
+    /// (Every product writes its partial sums at a place of its own; the
+    /// host reads them back together: one round trip where each product took
+    /// one.)
+    fn dots(&self, pairs: &[(&CuVec, &CuVec)]) -> Result<Vec<f64>> {
+        let blocks = DOT_BLOCKS as usize;
+        let mut out = Vec::with_capacity(pairs.len());
+        for some in pairs.chunks(DOTS_MOST) {
+            for (i, (a, b)) in some.iter().enumerate() {
+                let place = self.partials.cu_deviceptr() + (i * blocks * std::mem::size_of::<f64>()) as u64;
+                self.launch(&self.k.dot, a.n, THREADS * 8, Some(DOT_BLOCKS), Args::new().p(a.buf.cu_deviceptr()).p(b.buf.cu_deviceptr()).p(place).u(a.n).u((DOT_BLOCKS * THREADS) as usize))?;
+            }
+            let sums = self.partials.to_host_vec(&self.stream)?;
+            out.extend((0..some.len()).map(|i| sums[i * blocks..(i + 1) * blocks].iter().sum::<f64>()));
+        }
+        Ok(out)
     }
     fn axpy(&self, alpha: f64, x: &CuVec, y: &mut CuVec) -> Result<()> {
         self.launch(&self.k.axpy, x.n, 0, None, Args::new().p(x.buf.cu_deviceptr()).p(y.buf.cu_deviceptr()).f(alpha).u(x.n))

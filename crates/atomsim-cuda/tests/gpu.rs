@@ -67,6 +67,20 @@ fn operator_matches_the_cpu() {
         let d_cpu = Cpu.dot(&x, &y_cpu).unwrap();
         let d_gpu = dev.dot(&xd, &yd).unwrap();
         assert!((d_cpu - d_gpu).abs() < 1e-11 * d_cpu.abs());
+        // several dot products read back together (more of them than one read-back holds): each as it is alone
+        let alone = [d_gpu, dev.dot(&xd, &xd).unwrap(), dev.dot(&yd, &yd).unwrap()];
+        let pairs: Vec<(&_, &_)> = (0..70).map(|i| [(&xd, &yd), (&xd, &xd), (&yd, &yd)][i % 3]).collect();
+        let together = dev.dots(&pairs).unwrap();
+        assert!(together.len() == 70 && together.iter().enumerate().all(|(i, v)| v.to_bits() == alone[i % 3].to_bits()), "dot products read back together");
+        // combinations of vectors, one and several
+        let (mut c1, mut c2) = (x.clone(), vec![0.0; n]);
+        Cpu.combine_many(&[&x, &y_cpu], &[&[0.5, -0.25], &[0.0, 2.0]], &mut [&mut c1, &mut c2]).unwrap();
+        let (mut d1, mut d2) = (dev.upload(&x).unwrap(), dev.zeros(n).unwrap());
+        dev.combine_many(&[&xd, &yd], &[&[0.5, -0.25], &[0.0, 2.0]], &mut [&mut d1, &mut d2]).unwrap();
+        for (got, want) in [(dev.download(&d1).unwrap(), &c1), (dev.download(&d2).unwrap(), &c2)] {
+            let scale = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1e-12 * scale), "combination");
+        }
     }
 }
 

@@ -81,6 +81,17 @@ is as large as the stiffness times the vector while the residual of a
 converged pair of a thin structure is a millionth of that: the solver ends
 at the tolerance or at that level, whichever comes first.
 
+A step of the eigen-solver for six modes takes about 700 dot products (the
+two Gram matrices of its 18 vectors, and the parts of every new direction
+along the others, which are taken out twice so that rounding leaves nothing
+of them) and forms 36 new vectors as combinations of the 18. It asks its
+device for them together. A CPU then reads the vectors once for all the
+products of a batch, and once for all the combinations of a set, in blocks
+that stay in its cache; a GPU hands a batch of products back in one read,
+where each alone is a round trip to the device; a worker on another machine
+answers a batch with one message. Conjugate gradients read the two products
+that follow a step the same way.
+
 `preconditioner="jacobi"` gives the diagonal back.
 
 ## Two backends
@@ -187,7 +198,7 @@ The same block with the diagonal takes 515 iterations on the Radeon (1.04
 s) and, refined in double precision, 1199 on the M4 Pro (3.09 s); the
 smaller plate takes the sparse direct solver 3.3 s and 4.4 s on the two
 CPUs. The six lowest modes of the smaller plate take the block eigen-solver
-26 iterations and 11.8 s on the Radeon.
+26 iterations: 5.8 s on the Radeon and 10.4 s on its CPU.
 
 A run reports what its preconditioner was and what it cost: the set-up of
 the coarse model, which is the CPU's work on any device, and the iteration.

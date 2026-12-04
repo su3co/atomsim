@@ -73,8 +73,63 @@ macro_rules! any_device {
             fn dot(&self, a: &AnyVec, b: &AnyVec) -> Result<f64> {
                 match (self, a, b) { $( $(#[$cfg])? (Any::$var(d), AnyVec::$var(a), AnyVec::$var(b)) => d.dot(a, b), )* #[allow(unreachable_patterns)] _ => Err(mixed()) }
             }
+            fn dots(&self, pairs: &[(&AnyVec, &AnyVec)]) -> Result<Vec<f64>> {
+                match self {
+                    $( $(#[$cfg])? Any::$var(d) => {
+                        let mut inner = Vec::with_capacity(pairs.len());
+                        for pair in pairs {
+                            match pair {
+                                (AnyVec::$var(a), AnyVec::$var(b)) => inner.push((a, b)),
+                                #[allow(unreachable_patterns)]
+                                _ => return Err(mixed()),
+                            }
+                        }
+                        d.dots(&inner)
+                    } )*
+                }
+            }
             fn axpy(&self, alpha: f64, x: &AnyVec, y: &mut AnyVec) -> Result<()> {
                 match (self, x, y) { $( $(#[$cfg])? (Any::$var(d), AnyVec::$var(x), AnyVec::$var(y)) => d.axpy(alpha, x, y), )* #[allow(unreachable_patterns)] _ => Err(mixed()) }
+            }
+            fn combine(&self, basis: &[&AnyVec], coef: &[f64], out: &mut AnyVec) -> Result<()> {
+                match (self, out) {
+                    $( $(#[$cfg])? (Any::$var(d), AnyVec::$var(out)) => {
+                        let mut inner = Vec::with_capacity(basis.len());
+                        for b in basis {
+                            match b {
+                                AnyVec::$var(v) => inner.push(v),
+                                #[allow(unreachable_patterns)]
+                                _ => return Err(mixed()),
+                            }
+                        }
+                        d.combine(&inner, coef, out)
+                    } )*
+                    #[allow(unreachable_patterns)]
+                    _ => Err(mixed()),
+                }
+            }
+            fn combine_many(&self, basis: &[&AnyVec], coefs: &[&[f64]], outs: &mut [&mut AnyVec]) -> Result<()> {
+                match self {
+                    $( $(#[$cfg])? Any::$var(d) => {
+                        let mut inner = Vec::with_capacity(basis.len());
+                        for b in basis {
+                            match b {
+                                AnyVec::$var(v) => inner.push(v),
+                                #[allow(unreachable_patterns)]
+                                _ => return Err(mixed()),
+                            }
+                        }
+                        let mut into = Vec::with_capacity(outs.len());
+                        for o in outs.iter_mut() {
+                            match &mut **o {
+                                AnyVec::$var(v) => into.push(v),
+                                #[allow(unreachable_patterns)]
+                                _ => return Err(mixed()),
+                            }
+                        }
+                        d.combine_many(&inner, coefs, &mut into)
+                    } )*
+                }
             }
             fn xpby(&self, x: &AnyVec, beta: f64, y: &mut AnyVec) -> Result<()> {
                 match (self, x, y) { $( $(#[$cfg])? (Any::$var(d), AnyVec::$var(x), AnyVec::$var(y)) => d.xpby(x, beta, y), )* #[allow(unreachable_patterns)] _ => Err(mixed()) }

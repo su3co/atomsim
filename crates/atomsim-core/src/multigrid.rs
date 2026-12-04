@@ -735,6 +735,8 @@ pub struct Cycle<'a, D: Device> {
     tmp: D::V,
     /// The coarse correction on the device.
     e: D::V,
+    /// The residuals of a block after their first smoothing ([`Cycle::apply_many`]).
+    block: Vec<D::V>,
     /// Cycles applied.
     pub cycles: usize,
     /// Operator applications inside the cycles.
@@ -759,34 +761,55 @@ impl<'a, D: Device> Cycle<'a, D> {
     /// same sum the coarse model was built for).
     pub fn new(mg: &'a Multigrid, dev: &'a D, terms: Vec<(&'a D::Op, f64)>) -> Result<Cycle<'a, D>> {
         let n = mg.free.len();
-        Ok(Cycle { mg, dev, terms, dinv: dev.upload(&mg.dinv)?, d: dev.zeros(n)?, t: dev.zeros(n)?, w: dev.zeros(n)?, s: dev.zeros(n)?, tmp: dev.zeros(n)?, e: dev.zeros(n)?, cycles: 0, applications: 0 })
+        Ok(Cycle { mg, dev, terms, dinv: dev.upload(&mg.dinv)?, d: dev.zeros(n)?, t: dev.zeros(n)?, w: dev.zeros(n)?, s: dev.zeros(n)?, tmp: dev.zeros(n)?, e: dev.zeros(n)?, block: vec![], cycles: 0, applications: 0 })
     }
 
     /// `z = M^-1 r`
     pub fn apply(&mut self, r: &D::V, z: &mut D::V) -> Result<()> {
+        self.apply_many(&[r], std::slice::from_mut(z))
+    }
+
+    /// `z[i] = M^-1 r[i]` for several residuals (the block of the
+    /// eigen-solver): each is smoothed on the device, corrected on the coarse
+    /// model and smoothed again. The coarse corrections of all of them run
+    /// on the threads of the host at once: one after the other they were
+    /// half of the cycles of a block.
+    pub fn apply_many(&mut self, r: &[&D::V], z: &mut [D::V]) -> Result<()> {
         let dev = self.dev;
         let deg = self.mg.options.degree;
-        self.cycles += 1;
-        if deg == 0 {
-            dev.mul(&self.dinv, r, z)?;
-            dev.write(&self.mg.correct(&dev.download(r)?), &mut self.e)?;
-            return dev.axpy(1.0, &self.e, z);
+        let mg = self.mg;
+        self.cycles += r.len();
+        let n = mg.free.len();
+        while self.block.len() < r.len() {
+            self.block.push(dev.zeros(n)?);
         }
-        let (b, a) = (self.mg.lmax, self.mg.lmax / self.mg.options.range.max(1.0 + 1e-9));
+        let (b, a) = (mg.lmax, mg.lmax / mg.options.range.max(1.0 + 1e-9));
         let (theta, delta) = (0.5 * (b + a), 0.5 * (b - a));
-        // z = S r
-        Self::smooth(dev, &self.terms, &self.dinv, theta, delta, deg, r, z, &mut self.d, &mut self.t, &mut self.tmp)?;
-        // w = r - A z, corrected on the coarse model
-        apply_sum(dev, &self.terms, z, &mut self.w, &mut self.tmp)?;
-        dev.xpby(r, -1.0, &mut self.w)?;
-        dev.write(&self.mg.correct(&dev.download(&self.w)?), &mut self.e)?;
-        dev.axpy(1.0, &self.e, z)?;
-        // z += S (r - A z)
-        apply_sum(dev, &self.terms, z, &mut self.w, &mut self.tmp)?;
-        dev.xpby(r, -1.0, &mut self.w)?;
-        Self::smooth(dev, &self.terms, &self.dinv, theta, delta, deg, &self.w, &mut self.s, &mut self.d, &mut self.t, &mut self.tmp)?;
-        dev.axpy(1.0, &self.s, z)?;
-        self.applications += 2 * deg;
+        // z = S r and what is left of each, w = r - A z (with no smoothing: z = D^-1 r, w = r)
+        for i in 0..r.len() {
+            if deg == 0 {
+                dev.mul(&self.dinv, r[i], &mut z[i])?;
+                dev.copy(r[i], &mut self.block[i])?;
+            } else {
+                Self::smooth(dev, &self.terms, &self.dinv, theta, delta, deg, r[i], &mut z[i], &mut self.d, &mut self.t, &mut self.tmp)?;
+                apply_sum(dev, &self.terms, &z[i], &mut self.block[i], &mut self.tmp)?;
+                dev.xpby(r[i], -1.0, &mut self.block[i])?;
+            }
+        }
+        let left: Vec<Vec<f64>> = self.block[..r.len()].iter().map(|w| dev.download(w)).collect::<Result<_>>()?;
+        let corrections: Vec<Vec<f64>> = left.par_iter().map(|w| mg.correct(w)).collect();
+        for i in 0..r.len() {
+            dev.write(&corrections[i], &mut self.e)?;
+            dev.axpy(1.0, &self.e, &mut z[i])?;
+            if deg > 0 {
+                // z += S (r - A z)
+                apply_sum(dev, &self.terms, &z[i], &mut self.w, &mut self.tmp)?;
+                dev.xpby(r[i], -1.0, &mut self.w)?;
+                Self::smooth(dev, &self.terms, &self.dinv, theta, delta, deg, &self.w, &mut self.s, &mut self.d, &mut self.t, &mut self.tmp)?;
+                dev.axpy(1.0, &self.s, &mut z[i])?;
+            }
+        }
+        self.applications += 2 * deg * r.len();
         Ok(())
     }
 
