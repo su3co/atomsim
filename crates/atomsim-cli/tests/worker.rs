@@ -32,3 +32,22 @@ fn a_worker_that_does_not_start_is_reported() {
     let text = String::from_utf8_lossy(&out.stderr).to_string();
     assert!(!out.status.success() && text.contains("the worker local did not start"), "{text}");
 }
+
+/// A device of "another machine": the command that reaches it stands in for
+/// ssh and starts the worker here.
+#[cfg(unix)]
+#[test]
+fn a_device_of_another_machine() {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = env!("CARGO_BIN_EXE_atomsim");
+    let dir = std::env::temp_dir().join(format!("atomsim-ssh-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("ssh");
+    // (the machine's name is the first argument, the command to run there the rest)
+    std::fs::write(&fake, "#!/bin/sh\necho \"reached $1\" >&2\nshift\necho 'a line of the login shell'\nexec \"$@\"\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(exe).args(["validate", "--device", "cpu+lab-a:cpu", "--case", "cantilever-cg"]).env("ATOMSIM_WORKER", exe).env("ATOMSIM_SSH", &fake).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(out.status.success() && text.contains("reached lab-a") && text.contains("+ lab-a: cpu") && text.contains("1 of 1 checks passed"), "{text}");
+}

@@ -118,6 +118,77 @@ def run(model, study, device="auto"):
     return Result(json.loads(meta), dict(arrays), study)
 
 
+def run_many(specs, hosts=("local",), device="auto"):
+    """Run many studies, shared out among machines: a sweep of a parameter,
+    of a load or of a frequency band, each study with its own model.
+
+    `specs` are studies made with `device="spec"`; `hosts` are the machines,
+    each given one study at a time as it becomes free: `"local"` is this
+    one, any other name is reached with ssh and needs atomsim installed
+    there (`"local", "local"` runs two at a time here). `device` is the
+    device on each machine. Returns the results in the order of `specs`.
+
+        specs = [am.modal(plate(t), fixed, device="spec") for t in thicknesses]
+        results = am.run_many(specs, hosts=["local", "lab-a", "lab-b"])
+
+    `ATOMSIM_SSH` (default `ssh -o BatchMode=yes`) is the command that
+    reaches a machine and `ATOMSIM_WORKER` (default `atomsim`) the atomsim
+    command there, as for a `HOST:DEVICE` device."""
+    import io
+    import os
+    import queue
+    import shlex
+    import subprocess
+    import tarfile
+    import tempfile
+    import threading
+
+    specs = list(specs)
+    hosts = list(hosts)
+    if not hosts:
+        raise ValueError("run_many needs at least one host")
+    jobs = queue.Queue()
+    for i, spec in enumerate(specs):
+        if not (isinstance(spec, dict) and "study" in spec):
+            raise ValueError("run_many takes studies made with device=\"spec\"")
+        jobs.put((i, spec))
+    results, errors = [None] * len(specs), []
+    ssh = shlex.split(os.environ.get("ATOMSIM_SSH", "ssh -o BatchMode=yes"))
+    atomsim = os.environ.get("ATOMSIM_WORKER", "atomsim")
+
+    def remote(host, spec):
+        # the study goes in on standard input and the folder of results comes back as a tar stream
+        command = ('d=$(mktemp -d) && cat > "$d/study.json" && ' + atomsim + ' run "$d/study.json" --device ' + shlex.quote(device) +
+                   ' --out "$d/out" >&2 && tar -C "$d/out" --exclude fields.vtk -cf - . ; status=$?; rm -rf "$d"; exit $status')
+        done = subprocess.run([*ssh, host, command], input=json.dumps(spec).encode(), capture_output=True)
+        if done.returncode != 0:
+            raise RuntimeError(f"the study on {host} failed: {done.stderr.decode(errors='replace').strip()[-2000:]}")
+        with tempfile.TemporaryDirectory() as folder:
+            with tarfile.open(fileobj=io.BytesIO(done.stdout)) as tar:
+                tar.extractall(folder, filter="data")
+            return Result.load(folder, spec["study"])
+
+    def work(host):
+        while not errors:
+            try:
+                i, spec = jobs.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                results[i] = run(spec.get("model", {}), spec["study"], device) if host == "local" else remote(host, spec)
+            except Exception as e:  # the first failure ends the sweep
+                errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(h,)) for h in hosts]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if errors:
+        raise errors[0]
+    return results
+
+
 def Connector(region, name="", point=None, fixed="", force=(0.0, 0.0, 0.0), moment=(0.0, 0.0, 0.0), mass=0.0, inertia=(0.0, 0.0, 0.0)):
     """The nodes of a region as one rigid body: a proof mass that does not
     deform, a face that stays plane, the pad a torque acts on.

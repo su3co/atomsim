@@ -785,3 +785,39 @@ def test_a_part_given_as_a_surface_of_triangles(tmp_path):
     assert abs(r.frequencies[0] - r.frequencies[1]) < 1e-3 * r.frequencies[0]
     with pytest.raises(ValueError):
         am.Mesh([[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 3]])
+
+
+def test_studies_are_shared_out_among_machines(tmp_path, monkeypatch):
+    import shutil
+    import stat
+
+    def beam(thickness):
+        m = am.Model(cell=[5 * um, 5 * um, thickness / 2])
+        m.add(am.Box([0, 0, 0], [100 * um, 10 * um, thickness]), "polysilicon")
+        return am.modal(m, [am.Fixed(am.where(x=0.0))], n_modes=2, device="spec")
+
+    thicknesses = [1 * um, 2 * um, 3 * um, 4 * um]
+    specs = [beam(t) for t in thicknesses]
+    here = [s.run("cpu") for s in specs]
+    # two studies at a time on this machine
+    both = am.run_many(specs, hosts=["local", "local"], device="cpu")
+    assert all(np.allclose(a.frequencies, b.frequencies, rtol=1e-12) for a, b in zip(here, both))
+    # a cantilever's first frequency grows with its thickness
+    f = [r.frequencies[0] for r in both]
+    assert np.allclose(np.array(f) / f[0], [1, 2, 3, 4], rtol=0.02)
+    # and on "another machine": a stand-in for ssh that runs the command here
+    fake = tmp_path / "ssh"
+    fake.write_text("#!/bin/sh\nshift\nexec sh -c \"$*\"\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("ATOMSIM_SSH", str(fake))
+    monkeypatch.setenv("ATOMSIM_WORKER", shutil.which("atomsim"))
+    away = am.run_many(specs, hosts=["lab-a", "local", "lab-b"], device="cpu")
+    for a, b in zip(here, away):
+        assert np.allclose(a.frequencies, b.frequencies, rtol=1e-12) and a.arrays["modes"].shape == b.arrays["modes"].shape
+        assert np.allclose(a.arrays["modes"], b.arrays["modes"])
+    # a machine without atomsim says so
+    monkeypatch.setenv("ATOMSIM_WORKER", "/nonexistent/atomsim")
+    with pytest.raises(RuntimeError, match="lab-a"):
+        am.run_many(specs[:1], hosts=["lab-a"], device="cpu")
+    with pytest.raises(ValueError):
+        am.run_many([{"model": {}}], hosts=["local"])
