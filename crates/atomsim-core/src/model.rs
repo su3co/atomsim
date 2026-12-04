@@ -75,6 +75,14 @@ pub struct ModelSpec {
     pub temperature: Option<f64>,
 }
 
+impl Default for ModelSpec {
+    /// No grid and no bodies: the model of a study that brings its own
+    /// structure (a frame, a plate).
+    fn default() -> Self {
+        ModelSpec { grid: GridSpec::Lines { x: vec![], y: vec![], z: vec![] }, materials: BTreeMap::new(), bodies: vec![], min_fill: default_min_fill(), temperature: None }
+    }
+}
+
 /// A voxelised model.
 #[derive(Clone, Debug)]
 pub struct Model {

@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph"]
 }
 
 /// Run one case (see [`names`]).
@@ -982,6 +982,178 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 chk("capacitance of the closed switch", rows[2]["capacitance"][1][1].as_f64().unwrap(), ea / left, 1e-5, "F"),
             ]
         }
+        "fatigue-life" | "weakest-link" => {
+            let (l, a) = (10e-6, 2e-6);
+            let sliding = r#"{"region": {"min": [0,-1,-1], "max": [0,1,1]}, "dofs": "x"}, {"region": {"min": [-1,0,-1], "max": [1,0,1]}, "dofs": "y"}, {"region": {"min": [-1,-1,0], "max": [1,1,0]}, "dofs": "z"}"#;
+            let model = |more: &str| {
+                format!(
+                    r#"{{"grid": {{"min": [0,0,0], "max": [{l},{a},{a}], "cell": [{h},{a},{a}]}},
+                        "materials": {{"m0": {{"density": 2700{more}, "stiffness": [[7e10,0,0,0,0,0],[0,7e10,0,0,0,0],[0,0,7e10,0,0,0],[0,0,0,3.5e10,0,0],[0,0,0,0,3.5e10,0],[0,0,0,0,0,3.5e10]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{l},{a},{a}], "material": "m0"}}]}}"#,
+                    h = l / 4.0
+                )
+            };
+            if name == "fatigue-life" {
+                // a bar whose stress cycles between 0 and 200 MPa: Basquin's curve with Goodman's mean stress
+                let (coefficient, exponent, ultimate, peak) = (900e6f64, -0.1f64, 600e6f64, 200e6f64);
+                let out = run_json(
+                    &format!(
+                        r#"{{"model": {m}, "study": {{"type": "fatigue", "ratio": 0, "fixed": [{sliding}], "loads": [{{"type": "pressure", "region": {{}}, "face": "x+", "pressure": {p}}}],
+                            "blocks": [{{"factor": 1, "cycles": 1000}}, {{"factor": 1.5, "cycles": 100}}]}}}}"#,
+                        m = model(&format!(r#", "fatigue": {{"coefficient": {coefficient}, "exponent": {exponent}, "ultimate": {ultimate}}}"#)),
+                        p = -peak
+                    ),
+                    dev,
+                    is_gpu,
+                )?;
+                // damage of one pass through the blocks (Miner): each block at half its peak on a mean of half its peak
+                let life = |top: f64| 0.5 * (0.5 * top / (1.0 - 0.5 * top / ultimate) / coefficient).powf(1.0 / exponent);
+                vec![chk("fatigue: passes through a history of two blocks until a bar fails", f(&out, "min_life"), 1.0 / (1000.0 / life(peak) + 100.0 / life(1.5 * peak)), 1e-6, "")]
+            } else {
+                // a brittle bar in tension: the weakest link of its volume
+                let (modulus, scale, reference, stress) = (10.0f64, 3e9f64, 1e-15f64, 2.5e9f64);
+                let out = run_json(
+                    &format!(
+                        r#"{{"model": {m}, "study": {{"type": "fatigue", "fixed": [{sliding}], "loads": [{{"type": "pressure", "region": {{}}, "face": "x+", "pressure": {p}}}]}}}}"#,
+                        m = model(&format!(r#", "weibull": {{"modulus": {modulus}, "scale": {scale}, "reference": {reference}}}"#)),
+                        p = -stress
+                    ),
+                    dev,
+                    is_gpu,
+                )?;
+                vec![chk("probability that a brittle bar breaks (Weibull)", f(&out, "failure_probability"), 1.0 - (-(l * a * a / reference) * (stress / scale).powf(modulus)).exp(), 1e-8, "")]
+            }
+        }
+        "frame-suspension" | "column-buckling" => {
+            let (young, rho, length) = (160e9f64, 2320.0f64, 200e-6f64);
+            let material = format!(
+                r#""materials": {{"p": {{"density": {rho}, "expansion": [2.6e-6, 2.6e-6, 2.6e-6], "stiffness": [[{e},0,0,0,0,0],[0,{e},0,0,0,0],[0,0,{e},0,0,0],[0,0,0,{g},0,0],[0,0,0,0,{g},0],[0,0,0,0,0,{g}]]}}}}"#,
+                e = young,
+                g = young / 2.0
+            );
+            if name == "frame-suspension" {
+                // a shuttle of 1 ug between two beams built in at their far ends: two guided beams, 24 E I / L^3
+                let (w, t, mass) = (2e-6f64, 4e-6f64, 1e-9f64);
+                let frame = format!(
+                    r#""nodes": [[{a},0,0], [0,0,0], [0,1e-5,0], [0,0,0], [{length},0,0]], {material}, "shear": false,
+                        "beams": [{{"nodes": [0,1], "material": "p", "section": {{"shape": "rectangle", "width": {w}, "thickness": {t}}}}},
+                                  {{"nodes": [3,4], "material": "p", "section": {{"shape": "rectangle", "width": {w}, "thickness": {t}}}}}],
+                        "links": [{{"master": 2, "slave": 1}}, {{"master": 2, "slave": 3}}], "masses": [{{"node": 2, "mass": {mass}}}],
+                        "supports": [{{"node": 0, "dofs": "xyzabc"}}, {{"node": 4, "dofs": "xyzabc"}}]"#,
+                    a = -length
+                );
+                let s = run_json(&format!(r#"{{"study": {{"type": "frame", "analysis": "static", {frame}, "loads": [{{"type": "force", "node": 2, "force": [0, 1e-6, 0]}}]}}}}"#), dev, is_gpu)?;
+                let m = run_json(&format!(r#"{{"study": {{"type": "frame", "analysis": "modal", "n_modes": 1, {frame}}}}}"#), dev, is_gpu)?;
+                let stiffness = 24.0 * young * (t * w.powi(3) / 12.0) / length.powi(3);
+                // the shuttle with 13/35 of each beam (the consistent mass of one element per beam gives this exactly)
+                let moving = mass + 2.0 * 13.0 / 35.0 * rho * w * t * length;
+                vec![
+                    chk("frame: stiffness of a shuttle on two guided beams", 1e-6 / s.arrays["displacement"].data[6 * 2 + 1], stiffness, 1e-9, "N/m"),
+                    chk("its frequency", fi(&m, "frequencies", 0), (stiffness / moving).sqrt() / (2.0 * PI), 2e-3, "Hz"),
+                ]
+            } else {
+                // a column of 16 beams on two pins, pushed; and built in at both ends, warmed
+                let (w, t) = (4e-6f64, 2e-6f64);
+                let nodes: Vec<String> = (0..=16).map(|i| format!("[{},0,0]", length * i as f64 / 16.0)).collect();
+                let beams: Vec<String> = (0..16).map(|i| format!(r#"{{"nodes": [{i},{}], "material": "p", "section": {{"shape": "rectangle", "width": {w}, "thickness": {t}}}}}"#, i + 1)).collect();
+                let column = format!(r#""nodes": [{}], "beams": [{}], {material}, "shear": false"#, nodes.join(","), beams.join(","));
+                let pinned = run_json(
+                    &format!(r#"{{"study": {{"type": "frame", "analysis": "buckling", "n_modes": 1, {column}, "supports": [{{"node": 0, "dofs": "xyza"}}, {{"node": 16, "dofs": "yz"}}],
+                        "loads": [{{"type": "force", "node": 16, "force": [-1, 0, 0]}}]}}}}"#),
+                    dev,
+                    is_gpu,
+                )?;
+                let warmed = run_json(
+                    &format!(r#"{{"study": {{"type": "frame", "analysis": "buckling", "n_modes": 1, {column}, "supports": [{{"node": 0, "dofs": "xyzabc"}}, {{"node": 16, "dofs": "xyzabc"}}],
+                        "loads": [{{"type": "thermal", "delta_t": 1}}]}}}}"#),
+                    dev,
+                    is_gpu,
+                )?;
+                let inertia = w * t.powi(3) / 12.0;
+                vec![
+                    chk("frame: buckling load of a column on two pins (Euler)", fi(&pinned, "factors", 0), PI * PI * young * inertia / (length * length), 1e-4, "N"),
+                    chk("temperature rise that buckles a beam built in at both ends", fi(&warmed, "factors", 0), 4.0 * PI * PI * inertia / (2.6e-6 * w * t * length * length), 1e-3, "K"),
+                ]
+            }
+        }
+        "plate-pressure" | "membrane-modes" | "bimorph" => {
+            let a = 200e-6f64;
+            let lines = |n: usize, l: f64| (0..=n).map(|i| format!("{}", l * i as f64 / n as f64)).collect::<Vec<_>>().join(",");
+            let iso = |name: &str, young: f64, nu: f64, rho: f64, more: &str| {
+                let (lame, shear) = (young * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)), young / (2.0 * (1.0 + nu)));
+                format!(
+                    r#""{name}": {{"density": {rho}{more}, "stiffness": [[{c11},{lame},{lame},0,0,0],[{lame},{c11},{lame},0,0,0],[{lame},{lame},{c11},0,0,0],[0,0,0,{shear},0,0],[0,0,0,0,{shear},0],[0,0,0,0,0,{shear}]]}}"#,
+                    c11 = lame + 2.0 * shear
+                )
+            };
+            let edges = |x: &str, y: &str| {
+                format!(
+                    r#"[{{"region": [[0,0],[0,{a}]], "dofs": "{x}"}}, {{"region": [[{a},0],[{a},{a}]], "dofs": "{x}"}}, {{"region": [[0,0],[{a},0]], "dofs": "{y}"}}, {{"region": [[0,{a}],[{a},{a}]], "dofs": "{y}"}}]"#
+                )
+            };
+            match name {
+                "plate-pressure" => {
+                    // a square plate under pressure, its edges built in or simply supported (Timoshenko and Woinowsky-Krieger)
+                    let (t, nu, young, q) = (2e-6f64, 0.3f64, 160e9f64, 1e3f64);
+                    let d = young * t.powi(3) / (12.0 * (1.0 - nu * nu));
+                    let solve = |supports: &str| -> Result<f64> {
+                        let out = run_json(
+                            &format!(
+                                r#"{{"study": {{"type": "plate", "analysis": "static", "x": [{g}], "y": [{g}], "layers": [{{"material": "m", "thickness": {t}}}], "materials": {{{m}}},
+                                    "supports": {supports}, "loads": [{{"type": "pressure", "pressure": {q}}}]}}}}"#,
+                                g = lines(8, a),
+                                m = iso("m", young, nu, 2320.0, "")
+                            ),
+                            dev,
+                            is_gpu,
+                        )?;
+                        Ok(f(&out, "max_deflection"))
+                    };
+                    vec![
+                        chk("plate: deflection of a clamped square under pressure", solve(&edges("uvwabc", "uvwabc"))?, 0.001_265_3 * q * a.powi(4) / d, 1e-3, "m"),
+                        chk("the same simply supported", solve(&edges("uvwb", "uvwa"))?, 0.004_062_35 * q * a.powi(4) / d, 1e-3, "m"),
+                    ]
+                }
+                "membrane-modes" => {
+                    // a film of 0.2 um under 100 MPa of tension, simply supported: plate and membrane in one formula
+                    let (t, nu, young, rho, stress) = (0.2e-6f64, 0.23f64, 250e9f64, 3100.0f64, 100e6f64);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"study": {{"type": "plate", "analysis": "modal", "n_modes": 1, "x": [{g}], "y": [{g}], "layers": [{{"material": "film", "thickness": {t}}}], "materials": {{{m}}},
+                                "supports": {s}, "prestress": [{{"type": "residual_stress"}}]}}}}"#,
+                            g = lines(8, a),
+                            m = iso("film", young, nu, rho, &format!(r#", "residual_stress": [{stress},{stress},0,0,0,0]"#)),
+                            s = edges("uvwb", "uvwa")
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let d = young * t.powi(3) / (12.0 * (1.0 - nu * nu));
+                    let bending = PI * (d / (rho * t)).sqrt() / (a * a);
+                    let membrane = (2.0 * stress / (4.0 * a * a * rho)).sqrt();
+                    vec![chk("plate: first mode of a stretched film (plate and membrane)", fi(&out, "frequencies", 0), (bending * bending + membrane * membrane).sqrt(), 3e-4, "Hz"), chk("how much of it is the membrane", membrane / fi(&out, "frequencies", 0), membrane / (bending * bending + membrane * membrane).sqrt(), 3e-4, "")]
+                }
+                _ => {
+                    // aluminium on silicon, warmed by 50 K, free: Timoshenko's bimetal
+                    let (side, t1, t2, e1, e2, a1, a2, rise) = (100e-6f64, 1e-6f64, 0.5e-6f64, 160e9f64, 70e9f64, 2.6e-6f64, 23e-6f64, 50.0f64);
+                    let c = side / 2.0;
+                    let out = run_json(
+                        &format!(
+                            r#"{{"study": {{"type": "plate", "analysis": "static", "x": [{g}], "y": [{g}], "layers": [{{"material": "lower", "thickness": {t1}}}, {{"material": "upper", "thickness": {t2}}}],
+                                "materials": {{{m1}, {m2}}}, "supports": [{{"region": [[{c},{c}],[{c},{c}]], "dofs": "uvwabc"}}], "loads": [{{"type": "thermal", "delta_t": {rise}}}]}}}}"#,
+                            g = lines(6, side),
+                            m1 = iso("lower", e1, 0.0, 2320.0, &format!(r#", "expansion": [{a1},{a1},{a1}]"#)),
+                            m2 = iso("upper", e2, 0.0, 2700.0, &format!(r#", "expansion": [{a2},{a2},{a2}]"#))
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let (m, n, h) = (t1 / t2, e1 / e2, t1 + t2);
+                    let curvature = 6.0 * (a2 - a1) * rise * (1.0 + m).powi(2) / (h * (3.0 * (1.0 + m).powi(2) + (1.0 + m * n) * (m * m + 1.0 / (m * n))));
+                    vec![chk("plate: curl of a bimorph (Timoshenko), corner against centre", -out.arrays["deflection"].data[0], curvature * side * side / 4.0, 1e-6, "m")]
+                }
+            }
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -1010,6 +1182,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 70);
+        assert_eq!(checks, 81);
     }
 }

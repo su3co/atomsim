@@ -211,6 +211,26 @@ def bias(model, fixed, terminals, scales, domain=None, n_modes=0, motional=None,
     return run(model, study, device)
 
 
+def fatigue(model, fixed, loads, steady=(), ratio=-1.0, blocks=(), target=1e6, device="auto"):
+    """How long the structure lasts under a load that repeats.
+
+    `loads` is the cycling load at its peak; it swings between that and
+    `ratio` times it (-1: fully reversed; 0: from nothing to the peak), on
+    top of the `steady` loads (a residual stress, a temperature). Materials
+    with a stress-life curve, `fatigue={"coefficient", "exponent",
+    "ultimate", "limit"}`, give the cycles to failure of each element
+    (`life`), the damage per cycle, and the `safety` factor on the stress
+    for the life `target`. `blocks` is a history of `{"factor", "cycles"}`
+    whose damage adds up (Miner's rule); `life` then counts passes through
+    the history.
+
+    Materials with `weibull={"modulus", "scale", "reference"}` give the
+    `failure_probability` of the structure under the peak load: the weakest
+    link over its volume."""
+    study = {"type": "fatigue", "fixed": fixed, "loads": list(loads), "steady": list(steady), "ratio": ratio, "blocks": [dict(b) for b in blocks], "target": target}
+    return run(model, study, device)
+
+
 def Stop(region, face, gap):
     """A rigid wall parallel to the faces of the structure facing `face` (in
     the region), `gap` beyond them: the faces cannot pass it."""

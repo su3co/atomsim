@@ -31,9 +31,9 @@ map of the gaps as much as of the coverage.
 | Geometric nonlinearity (large deflection) | yes: total Lagrangian with enhanced strains, Newton's method in load steps; modes about the deformed state |
 | Contact | yes without friction: rigid stops, and faces of the structure across a gap along a grid axis; with the field, a switch through pull-in, onto its stop and back to release |
 | Plasticity, hyperelasticity, viscoelasticity, creep | yes: von Mises with isotropic and kinematic hardening; neo-Hooke, Mooney-Rivlin, Yeoh; relaxing branches in time and frequency; Norton's law |
-| Shell, plate, beam and membrane elements | no (solid elements that do not lock in bending) |
+| Shell, plate, beam and membrane elements | yes as models of their own: frames of Timoshenko beams with links, joints and lumped masses; thin layered plates, membranes and flat shells (bicubic, with prestress and buckling). Not joined to the solid grid; no curved shells |
 | Rigid connectors, joints, multibody dynamics | no |
-| Fatigue, fracture | no |
+| Fatigue, fracture | yes: stress-life with mean stress and Miner's rule; Weibull's failure probability; the energy release rate of a crack |
 
 ## MEMS
 

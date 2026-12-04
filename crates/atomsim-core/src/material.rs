@@ -129,6 +129,12 @@ pub struct Material {
     /// Creep (the nonlinear study in time).
     #[serde(default)]
     pub creep: Option<Creep>,
+    /// Stress-life curve (the fatigue study).
+    #[serde(default)]
+    pub fatigue: Option<crate::fatigue::Fatigue>,
+    /// Scatter of the strength of a brittle material (the fatigue study).
+    #[serde(default)]
+    pub weibull: Option<crate::fatigue::Weibull>,
     /// Scale of the permittivity entries (kept at 1; reserved).
     #[serde(default = "one", skip_serializing)]
     pub(crate) _unit: f64,
@@ -362,6 +368,8 @@ impl Default for Material {
             hyperelastic: None,
             viscoelastic: vec![],
             creep: None,
+            fatigue: None,
+            weibull: None,
             _unit: 1.0,
         }
     }

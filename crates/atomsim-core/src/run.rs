@@ -20,6 +20,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Spec {
+    /// The bodies on their grid. A study of a frame or a plate brings its
+    /// own structure and needs none.
+    #[serde(default)]
     pub model: ModelSpec,
     pub study: Study,
 }
@@ -452,6 +455,64 @@ pub enum Study {
         #[serde(default)]
         tol: Option<f64>,
     },
+    /// A frame of beams between nodes, with rigid links, joints, springs
+    /// and lumped masses. It has no grid: the study holds the structure.
+    Frame {
+        #[serde(flatten)]
+        frame: crate::frame::FrameSpec,
+        /// `static`, `modal`, `buckling` or `harmonic`.
+        analysis: String,
+        #[serde(default)]
+        loads: Vec<crate::frame::FrameLoad>,
+        #[serde(default = "six")]
+        n_modes: usize,
+        /// Modal: loads whose axial forces stiffen or soften the modes.
+        #[serde(default)]
+        prestress: Vec<crate::frame::FrameLoad>,
+        #[serde(default)]
+        freqs: Vec<f64>,
+        #[serde(default)]
+        damping: Damping,
+    },
+    /// A thin layered plate, membrane or flat shell on a rectangular grid
+    /// of the plane. The study holds the structure.
+    Plate {
+        #[serde(flatten)]
+        plate: crate::plate::PlateSpec,
+        /// `static`, `modal` or `buckling`.
+        analysis: String,
+        #[serde(default)]
+        loads: Vec<crate::plate::PlateLoad>,
+        #[serde(default = "six")]
+        n_modes: usize,
+        /// Modal: loads whose membrane forces stiffen or soften the modes
+        /// (a residual stress, a temperature rise, a pull on an edge).
+        #[serde(default)]
+        prestress: Vec<crate::plate::PlateLoad>,
+    },
+    /// How long the structure lasts under a load that repeats (materials
+    /// with a stress-life curve), and the probability that a brittle one
+    /// breaks under the peak (materials with Weibull's statistics).
+    Fatigue {
+        fixed: Vec<Fixed>,
+        /// The load that cycles, at its peak.
+        loads: Vec<Load>,
+        /// Loads that stay: a residual stress, a temperature, a dead weight.
+        #[serde(default)]
+        steady: Vec<Load>,
+        /// Trough of the cycling load over its peak (-1: fully reversed;
+        /// 0: from nothing to the peak).
+        #[serde(default = "minus_one")]
+        ratio: f64,
+        /// A history of blocks, each so many cycles at a factor of the load.
+        #[serde(default)]
+        blocks: Vec<crate::fatigue::Block>,
+        /// The life asked of the structure (cycles), for the safety factor.
+        #[serde(default = "million")]
+        target: f64,
+        #[serde(default = "yes")]
+        incompatible: bool,
+    },
     /// The response of a biased electrostatic device to a small voltage on
     /// one terminal: its admittance and motion against frequency.
     BiasResponse {
@@ -537,6 +598,14 @@ pub enum Study {
         #[serde(default)]
         paths: bool,
     },
+}
+
+fn minus_one() -> f64 {
+    -1.0
+}
+
+fn million() -> f64 {
+    1e6
 }
 
 fn one_step() -> usize {
@@ -670,6 +739,9 @@ fn modal_meta(out: &mut Out, modes: &ModalResult) {
 /// Run a study. Iterative and time-domain work runs on `dev`; sparse direct
 /// factorisations run on the CPU.
 pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
+    if matches!(spec.study, Study::Frame { .. } | Study::Plate { .. }) {
+        return run_structure(&spec.study);
+    }
     let model = Model::build(&spec.model)?;
     let mut out = Out::new(&model);
     out.set("device", json!(dev.name()));
@@ -1322,6 +1394,50 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
             }
         }
+        Study::Frame { .. } | Study::Plate { .. } => unreachable!("frames and plates are run before the grid is built"),
+        Study::Fatigue { fixed, loads, steady, ratio, blocks, target, incompatible } => {
+            use crate::fatigue::{failure_probability, has_curves, lives, point_stresses, point_stresses_with};
+            let mech = Mech::new(&model, fixed, *incompatible)?;
+            let (curves, brittle) = has_curves(&model.materials);
+            if !curves && !brittle {
+                bail!("the fatigue study needs a material with a stress-life curve (`fatigue`) or with Weibull's statistics (`weibull`)");
+            }
+            let f = mech.load_vector(loads, None)?;
+            let u = mech.solve_static(&f, Solver::Direct)?.u;
+            let cycling = point_stresses(&mech, &u);
+            let held = if steady.is_empty() {
+                None
+            } else {
+                let rise: f64 = steady.iter().map(|l| if let Load::Thermal { delta_t } = l { *delta_t } else { 0.0 }).sum();
+                let residual = steady.iter().any(|l| matches!(l, Load::ResidualStress));
+                let us = mech.solve_static(&mech.load_vector(steady, None)?, Solver::Direct)?.u;
+                Some(point_stresses_with(&mech, &us, rise, residual))
+            };
+            if curves {
+                let r = lives(&mech, &cycling, held.as_deref(), *ratio, blocks, *target)?;
+                let shortest = r.life.iter().fold(f64::INFINITY, |m, v| m.min(*v));
+                // (a life without end has no number in the summary; the fields carry infinity)
+                out.set("min_life", if shortest.is_finite() { json!(shortest) } else { json!(null) });
+                out.set("min_safety", json!(r.safety.iter().fold(f64::INFINITY, |m, v| m.min(*v)).min(f64::MAX)));
+                out.elem_scalar("life", &r.life);
+                out.elem_scalar("damage", &r.damage);
+                out.elem_scalar("amplitude", &r.amplitude);
+                out.elem_scalar("safety", &r.safety);
+            }
+            if brittle {
+                // under the peak of the cycling load on top of what stays
+                let peak: Vec<[[f64; 6]; 8]> = match &held {
+                    Some(h) => cycling.iter().zip(h).map(|(a, b)| std::array::from_fn(|q| std::array::from_fn(|i| a[q][i] + b[q][i]))).collect(),
+                    None => cycling.clone(),
+                };
+                let (p, risk) = failure_probability(&mech, &peak)?;
+                out.set("failure_probability", json!(p));
+                out.set("risk", json!(risk));
+            }
+            out.set("max_displacement", json!(u.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+            stress_outputs(&mut out, &mech, &u, None, false);
+            out.nodal("displacement", &u, 3);
+        }
         Study::Nonlinear { fixed, loads, large, factors, steps, dt, stops, contacts, probes, n_modes, incompatible, tol } => {
             use crate::nonlinear::Nonlinear;
             let mech = Mech::new(&model, fixed, *incompatible)?;
@@ -1644,6 +1760,106 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
         }
     }
     Ok(out.finish())
+}
+
+/// The studies of structures without a grid: frames and plates.
+fn run_structure(study: &Study) -> Result<Output> {
+    let mut meta = serde_json::Map::new();
+    let mut arrays: BTreeMap<String, Array> = BTreeMap::new();
+    meta.insert("device".into(), json!("cpu"));
+    let largest = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    match study {
+        Study::Frame { frame, analysis, loads, n_modes, prestress, freqs, damping } => {
+            use crate::frame::Frame;
+            let fr = Frame::new(frame)?;
+            let nn = frame.nodes.len();
+            meta.insert("grid".into(), json!({"nodes": [0, 0, 0], "elements": [0, 0, 0], "x": [], "y": [], "z": []}));
+            meta.insert("nodes".into(), json!(frame.nodes));
+            meta.insert("mass".into(), json!(fr.mass()));
+            meta.insert("unknowns".into(), json!(fr.unknowns()));
+            let shapes = |arrays: &mut BTreeMap<String, Array>, modes: &[Vec<f64>]| {
+                arrays.insert("modes".into(), Array { shape: vec![modes.len(), nn, 6], data: modes.iter().flatten().copied().collect() });
+            };
+            match analysis.as_str() {
+                "static" => {
+                    let r = fr.solve_static(loads)?;
+                    meta.insert("max_displacement".into(), json!(r.u.chunks(6).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+                    meta.insert("max_stress".into(), json!(largest(&r.stress)));
+                    arrays.insert("displacement".into(), Array { shape: vec![nn, 6], data: r.u });
+                    arrays.insert("reactions".into(), Array { shape: vec![nn, 6], data: r.reactions });
+                    arrays.insert("end_forces".into(), Array { shape: vec![r.end_forces.len(), 12], data: r.end_forces.iter().flatten().copied().collect() });
+                    arrays.insert("tension".into(), Array { shape: vec![r.tension.len()], data: r.tension });
+                    arrays.insert("stress".into(), Array { shape: vec![r.stress.len()], data: r.stress });
+                }
+                "modal" => {
+                    let tension = if prestress.is_empty() { None } else { Some(fr.solve_static(prestress)?.tension) };
+                    let (f, modes) = fr.modal(*n_modes, tension.as_deref())?;
+                    meta.insert("frequencies".into(), json!(f));
+                    shapes(&mut arrays, &modes);
+                }
+                "buckling" => {
+                    let r = fr.solve_static(loads)?;
+                    let (factors, modes) = fr.buckling(*n_modes, &r.tension)?;
+                    meta.insert("factors".into(), json!(factors));
+                    arrays.insert("tension".into(), Array { shape: vec![r.tension.len()], data: r.tension });
+                    shapes(&mut arrays, &modes);
+                }
+                "harmonic" => {
+                    let (f, _) = fr.load_vector(loads)?;
+                    let u = fr.harmonic(&f, freqs, damping.alpha, damping.beta)?;
+                    meta.insert("freqs".into(), json!(freqs));
+                    arrays.insert("displacement".into(), complex_array(&[freqs.len(), nn, 6], &u.into_iter().flatten().collect::<Vec<_>>()));
+                }
+                other => bail!("frame analysis {other:?}: use static, modal, buckling or harmonic"),
+            }
+        }
+        Study::Plate { plate, analysis, loads, n_modes, prestress } => {
+            use crate::plate::Plate;
+            let pl = Plate::new(plate)?;
+            let (nx, ny) = (plate.x.len(), plate.y.len());
+            meta.insert("grid".into(), json!({"nodes": [nx, ny, 1], "elements": [nx - 1, ny - 1, 0], "x": plate.x, "y": plate.y, "z": []}));
+            meta.insert("mass".into(), json!(pl.mass()));
+            meta.insert("unknowns".into(), json!(pl.unknowns()));
+            let (stiffness, thickness, per_area) = pl.stack_summary();
+            meta.insert("bending_stiffness".into(), json!(stiffness));
+            meta.insert("thickness".into(), json!(thickness));
+            meta.insert("mass_per_area".into(), json!(per_area));
+            let deflections = |arrays: &mut BTreeMap<String, Array>, modes: &[Vec<f64>]| {
+                arrays.insert("modes".into(), Array { shape: vec![modes.len(), nx, ny], data: modes.iter().flat_map(|m| m.chunks(6).map(|c| c[2])).collect() });
+            };
+            let cells = |v: &[[f64; 3]]| Array { shape: vec![nx - 1, ny - 1, 3], data: v.iter().flatten().copied().collect() };
+            match analysis.as_str() {
+                "static" => {
+                    let r = pl.solve_static(loads)?;
+                    let w: Vec<f64> = r.u.chunks(6).map(|c| c[2]).collect();
+                    meta.insert("max_deflection".into(), json!(largest(&w)));
+                    arrays.insert("deflection".into(), Array { shape: vec![nx, ny], data: w });
+                    arrays.insert("displacement".into(), Array { shape: vec![nx, ny, 6], data: r.u });
+                    arrays.insert("forces".into(), cells(&r.forces));
+                    arrays.insert("moments".into(), cells(&r.moments));
+                }
+                "modal" => {
+                    let forces = if prestress.is_empty() { None } else { Some(pl.solve_static(prestress)?.forces) };
+                    let (f, modes) = pl.modal(*n_modes, forces.as_deref())?;
+                    meta.insert("frequencies".into(), json!(f));
+                    deflections(&mut arrays, &modes);
+                    if let Some(n) = &forces {
+                        arrays.insert("forces".into(), cells(n));
+                    }
+                }
+                "buckling" => {
+                    let r = pl.solve_static(loads)?;
+                    let (factors, modes) = pl.buckling(*n_modes, &r.forces)?;
+                    meta.insert("factors".into(), json!(factors));
+                    arrays.insert("forces".into(), cells(&r.forces));
+                    deflections(&mut arrays, &modes);
+                }
+                other => bail!("plate analysis {other:?}: use static, modal or buckling"),
+            }
+        }
+        _ => unreachable!(),
+    }
+    Ok(Output { meta: Value::Object(meta), arrays })
 }
 
 /// Whether `device = "auto"` should stay on the CPU for this study: the

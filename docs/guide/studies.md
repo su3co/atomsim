@@ -174,6 +174,105 @@ Equilibrium is found by Newton's method with a line search along each step,
 to where the forces out of balance do no more work on it. If a step fails,
 take more of them.
 
+### Fatigue and fracture
+
+```python
+r = am.fatigue(model, fixed, loads, steady=[am.ResidualStress()], ratio=0.0, target=1e9)
+g = am.fracture.energy_release_rate(build, length=40e-6, step=2e-6, width=2e-6)
+```
+
+`fatigue` solves the structure under the load that repeats and reads the
+stresses at the Gauss points of its elements. A material with a stress-life
+curve, `fatigue={"coefficient", "exponent", "ultimate", "limit"}` (Basquin:
+the amplitude survived for `n` cycles is `coefficient (2 n)^exponent`), gives
+the cycles to failure of each element (`life`, `min_life`), the damage per
+cycle and the `safety` factor on the stress for the life `target`. The load
+swings between its peak and `ratio` times it, on top of the `steady` loads;
+a mean stress costs amplitude in proportion to the ultimate strength
+(Goodman; Morrow without one). For a stress in several directions the
+amplitude is the von Mises stress of the amplitude tensor and the mean the
+sum of the mean normal stresses. `blocks=[{"factor", "cycles"}, ...]` is a
+history whose damage adds up (Miner's rule).
+
+A brittle material, `weibull={"modulus", "scale", "reference"}`, gives the
+probability that the structure breaks under the peak load
+(`failure_probability`): the weakest link over its volume,
+`1 - exp(-sum (s / scale)^modulus dV / reference)` on the largest principal
+stress where it pulls.
+
+A crack on the grid is a slit one cell wide. `am.fracture.energy_release_rate`
+solves the structure with the slit at two lengths and returns the strain
+energy gained per new crack area, `G`; `am.fracture.stress_intensity(G, E)`
+is `sqrt(E' G)`. A double cantilever agrees with beam theory corrected for
+the give of the arms at their root within 5 % (a test).
+
+## Frames and plates
+
+Structures of long beams and of thin films do not need a solid mesh. Both
+of these have their own small models, solved on the CPU at once, apart from
+the grid of the other studies.
+
+### Frames
+
+```python
+frame = am.Frame("polysilicon")
+anchor, tip = frame.node(0, 0), frame.node(200e-6, 0)
+nodes = frame.line(anchor, tip, 8, width=2e-6, thickness=4e-6)      # a beam in eight elements
+frame.fix(anchor)
+r = frame.static([am.NodeForce(tip, force=[0, 1e-6, 0])])
+f = frame.modal(4).frequencies
+b = frame.buckling([am.Thermal(1.0)]).factors                         # the temperature rise that buckles it
+```
+
+A node has six unknowns, `x y z` and the small rotations `a b c`. A beam is
+the Timoshenko element (bending in two planes with shear, torsion, tension)
+with a rectangular, circular or general section; its modulus is that of its
+material along its axis. `link(master, slave)` carries a node along with
+another as one rigid body (a proof mass, a truss); `tie(a, b, dofs)` makes
+the named unknowns of two nodes equal and leaves the rest free (`"xyzab"` is
+a hinge about z, `"yzabc"` a slider along x); `release` on a beam frees an
+end from its node (a pin); `mass` and `spring` add lumped masses and
+springs. Loads: `am.NodeForce`, `am.LineLoad`, `am.Acceleration`,
+`am.Thermal`.
+
+`static` returns the displacements, the reactions, and for each beam its end
+forces, tension and largest stress; `modal` the frequencies, with
+`prestress` under the axial forces of a load; `buckling` the factors on the
+loads at which the frame gives way; `harmonic` the complex response.
+
+### Plates
+
+```python
+plate = am.Plate.rectangle(400e-6, 400e-6, 16, 16)
+plate.layer("si3n4", 0.2e-6).layer("aluminum", 0.1e-6, regions=[((100e-6, 100e-6), (300e-6, 300e-6))])
+plate.clamp_edges()
+r = plate.static([am.Plate.pressure(100.0)])
+f = plate.modal(4, prestress=[am.ResidualStress()]).frequencies
+```
+
+A thin plate of layers on a rectangular grid of the x-y plane: a diaphragm, a
+membrane under tension, a stack that curls. The deflection is bicubic (the
+conforming rectangle of Bogner, Fox and Schmit: a node carries the
+deflection `w`, its slopes `a` and `b` and its twist `c`), the in-plane
+displacements `u v` bilinear. The layers enter through lamination theory:
+the stiffnesses of stretching and bending and their coupling in a stack
+that is not symmetric, with the resultants of residual stress and of a
+temperature rise. Layers can cover parts of the plate, and rectangles can be
+cut out.
+
+`static` returns the deflection and the force and moment resultants per
+cell. `modal` with `prestress` first solves those loads and lets their
+membrane forces stiffen or soften the plate: with the residual stress of a
+stretched film the result is plate and membrane together,
+`f^2 = f_plate^2 + f_membrane^2` for a simply supported rectangle
+(validation). `buckling` gives the factors on the loads at which the plate
+gives way. Supports: `clamp_edges()`, `support_edges()`, or `fix(region,
+dofs)` on any line or point of the grid.
+
+A plate is flat and thin: no curved shells, and no shear through the
+thickness. A frame or a plate is its own model: it does not join the solid
+grid of the other studies.
+
 ## Electrostatics and electromechanics
 
 ```python

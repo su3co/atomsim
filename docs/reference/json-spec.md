@@ -56,7 +56,8 @@ e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,
 `emissivity`, `phase_change` (melting temperature, latent heat, half width
 of the melting range), `heat_ratio`, `narrow`, `porous`, `electrostriction`
 (two values), `ferroelectric`, `piezoresistive` (6 x 6), `plasticity`,
-`hyperelastic`, `viscoelastic` (pairs of share and time), `creep`. The [materials page](../modules/materials.md) has
+`hyperelastic`, `viscoelastic` (pairs of share and time), `creep`, `fatigue`,
+`weibull`. The [materials page](../modules/materials.md) has
 units and meaning.
 
 A model may have a `temperature` (K): the materials are then taken at that
@@ -74,6 +75,9 @@ optional.
 | `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml` |
 | `transient` | `fixed`, `loads`, `signal`, `steps` or `duration`, `method` (`explicit`, `implicit`), `cfl` (0.9), `dt`, `absorbing`, `damping` (`{"alpha", "beta"}`, implicit), `probes`, `snapshots` |
 | `nonlinear` | `fixed`, `loads`, `large` (false), `steps` (1) or `factors`, `dt`, `stops` (`{"region", "face", "gap"}`), `contacts` (`{"axis", "region", "offset"}`), `probes`, `n_modes` (0), `tol` (1e-8) |
+| `fatigue` | `fixed`, `loads`, `steady` (loads), `ratio` (-1), `blocks` (`{"factor", "cycles"}`), `target` (1e6) |
+| `frame` | `analysis` (`static`, `modal`, `buckling`, `harmonic`), `nodes`, `beams` (`{"nodes", "material", "section", "up", "release"}`), `masses`, `springs`, `links`, `ties`, `supports` (`{"node", "dofs"}`), `materials`, `shear` (true), `loads`, `n_modes`, `prestress`, `freqs`, `damping`; no `model` |
+| `plate` | `analysis` (`static`, `modal`, `buckling`), `x`, `y` (grid lines), `layers` (`{"material", "thickness", "regions"}`), `holes`, `supports` (`{"region", "dofs"}`), `materials`, `loads`, `n_modes`, `prestress`; no `model` |
 | `electrostatics` | `terminals`, `domain` |
 | `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
 | `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads`, `stops`, `contacts` |

@@ -106,6 +106,8 @@ coefficients fall with doping and temperature; set your own with
 | `hyperelastic` | `{"c10", "c01", "c20", "c30", "bulk"}` (Pa) | a rubber-like solid (the nonlinear study with large deflection) |
 | `viscoelastic` | pairs of share and time (s) | branches of the stiffness that relax (the nonlinear study in time, the frequency response) |
 | `creep` | `{"coefficient", "exponent", "activation"}` | Norton's law, 1/s per Pa^exponent, with an activation energy over the gas constant in K |
+| `fatigue` | `{"coefficient", "exponent", "ultimate", "limit"}` | stress-life curve (Basquin) with the ultimate strength for the mean stress and an endurance limit |
+| `weibull` | `{"modulus", "scale", "reference"}` | scatter of the strength of a brittle material: characteristic strength (Pa) of a reference volume (m^3) |
 
 `dT` is the temperature above 293.15 K. The library gives no temperature
 coefficients: they depend on doping, orientation and film, so they are set

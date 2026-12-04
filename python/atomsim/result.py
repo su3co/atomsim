@@ -130,6 +130,8 @@ def _complex_keys(study):
         return ("probe_", "displacement_")
     if t == "bias_response":
         return ("admittance", "probe_")
+    if t == "frame":
+        return ("displacement",) if (study or {}).get("analysis") == "harmonic" else ()
     if t == "acoustic":
         # (the time-domain study returns real probes and fields)
         return ("probe_", "pressure_", "displacement_", "far_pressure") if (study or {}).get("analysis") == "harmonic" else ()

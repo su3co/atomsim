@@ -84,10 +84,21 @@ Output of `atomsim validate` on the CPU:
 | Creep (Norton, exponent 4): stress of a held stretch | 46.25963 MPa | 46.41589 MPa | 0.337 % |
 | Force on the stop of a switch at 90 % of the pull-in voltage, coming down | 220.0000 uN | 220.0000 uN | 0.000 % |
 | Capacitance of the closed switch | 2.213547 fF | 2.213547 fF | 0.000 % |
+| Fatigue: passes through a history of two blocks until a bar fails | 16 054.56 | 16 054.56 | 0.000 % |
+| Probability that a brittle bar breaks (Weibull) | 0.006439401 | 0.006439401 | 0.000 % |
+| Frame: stiffness of a shuttle on two guided beams | 1.280000 N/m | 1.280000 N/m | 0.000 % |
+| Its frequency | 5 686.266 Hz | 5 686.266 Hz | 0.000 % |
+| Frame: buckling load of a column on two pins (Euler) | 105.2760 uN | 105.2758 uN | 0.000 % |
+| Temperature rise that buckles a beam built in at both ends | 126.5375 K | 126.5334 K | 0.003 % |
+| Plate: deflection of a clamped square under pressure | 17.27024 nm | 17.27135 nm | 0.006 % |
+| The same simply supported | 55.45347 nm | 55.45108 nm | 0.004 % |
+| Plate: first mode of a stretched film (plate and membrane) | 636 377.8 Hz | 636 377.7 Hz | 0.000 % |
+| Plate: curl of a bimorph (Timoshenko), corner against centre | 1.817661 um | 1.817661 um | 0.000 % |
 
-72 of 72 checks pass their tolerance (two are not listed: that the
-electrostrictive slab stays free of stress, and that the switch is down at
-the voltages where it should be and nowhere else).
+83 of 83 checks pass their tolerance (three are not listed: that the
+electrostrictive slab stays free of stress, that the switch is down at the
+voltages where it should be and nowhere else, and the share of the membrane
+in the mode of the stretched film).
 
 ## What each case shows
 
@@ -212,6 +223,22 @@ the voltages where it should be and nowhere else).
   the way up and down on the stop at 90 % on the way back, where the stop
   carries `eps A V^2 / 2 g^2 - k x`; it lets go at
   `sqrt(2 k x g^2 / eps A)`, 46 % of the pull-in voltage.
+- **Fatigue**: a bar whose stress cycles between nothing and its peak, in a
+  history of 1000 cycles at 200 MPa and 100 at 300 MPa: Basquin's curve with
+  Goodman's mean stress, and Miner's sum of the damage.
+- **Weakest link**: a brittle bar in tension breaks with
+  `1 - exp(-(V / V0)(s / s0)^m)`; in pure bending only `1 / (2 (m + 1))` of
+  its volume is at risk (unit test, with 16 elements through the thickness).
+- **Frame**: a shuttle between two beams built in at their far ends is on two
+  guided beams, `24 E I / L^3`; a column on two pins buckles at
+  `pi^2 E I / L^2`, and one built in at both ends at the temperature rise
+  `4 pi^2 I / (alpha A L^2)`. Unit tests: a cantilever in every direction to
+  twelve digits, modes under tension, a pin, a hinge, a rigid arm.
+- **Plate**: a square plate under pressure deflects by `0.0012653 q a^4 / D`
+  with its edges built in and `0.0040624 q a^4 / D` simply supported; a
+  stretched film rings at `sqrt(f_plate^2 + f_membrane^2)`; a bimorph curls
+  with Timoshenko's curvature. Unit tests: buckling at `4 pi^2 D / a^2`, a
+  point load, holes and patches.
 - **Radiating inclusion**: a ball that swells and shrinks in an elastic
   space, one eighth of it between three symmetry planes and three absorbing
   layers. Outside the ball the displacement is

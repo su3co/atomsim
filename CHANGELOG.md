@@ -38,6 +38,13 @@
   about a deformed state. `am.bias` with stops follows a switch through
   pull-in, onto its stop and back to its release. Materials that relax also
   do so in the frequency response.
+- Fatigue and fracture: `am.fatigue` (stress-life curves with mean stress,
+  Miner's rule, Weibull's failure probability of a brittle structure) and
+  `am.fracture.energy_release_rate` for a crack.
+- Structures without a grid: `am.Frame` (Timoshenko beams with rigid links,
+  joints, springs and lumped masses: static, modes, buckling, frequency
+  response) and `am.Plate` (thin layered plates, membranes and flat shells:
+  static, modes under prestress, buckling).
 - Piezoelectric devices in time: `piezo_transient` steps the coupled
   equations under a voltage waveform on a terminal (Newmark, any time step)
   and returns the motion, the fields and the charge. `piezo_harmonic` returns

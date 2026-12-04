@@ -440,3 +440,127 @@ def test_relaxation_and_creep():
     assert abs(r.reactions[-1, 3, 0] / side**2 - want) < 1e-2 * want
     with pytest.raises(Exception, match="dt"):
         am.nonlinear(m, fixed, device="cpu")
+
+
+def test_fatigue_and_strength():
+    length, side, stress = 10 * um, 2 * um, 200e6
+    metal = am.Material("al", density=2700.0, young=70e9, poisson=0.3, fatigue={"coefficient": 900e6, "exponent": -0.1, "ultimate": 600e6})
+    m, fixed = strained_bar(metal)
+    pull = [am.Pressure(am.Region(), "x+", -stress)]
+    r = am.fatigue(m, fixed, pull, device="cpu")
+    want = 0.5 * (stress / 900e6) ** -10
+    assert abs(r.min_life - want) < 1e-6 * want and abs(r.arrays["life"].min() - want) < 1e-6 * want
+    # from zero to the peak: half the amplitude on a mean of half the peak (Goodman)
+    r0 = am.fatigue(m, fixed, pull, ratio=0.0, device="cpu")
+    assert abs(r0.min_life - 0.5 * (100e6 / (1 - 100e6 / 600e6) / 900e6) ** -10) < 1e-6 * r0.min_life
+    # blocks add up
+    blocks = [{"factor": 1.0, "cycles": 1000}, {"factor": 1.5, "cycles": 100}]
+    rb = am.fatigue(m, fixed, pull, blocks=blocks, device="cpu")
+    assert abs(1 / rb.min_life - (1000 / want + 100 / (0.5 * (300e6 / 900e6) ** -10))) < 1e-6 / rb.min_life
+    # a brittle bar: the weakest link of its volume
+    silicon = am.Material("si0", density=2329.0, young=160e9, poisson=0.0, weibull={"modulus": 10.0, "scale": 3e9, "reference": 1e-15})
+    m, fixed = strained_bar(silicon)
+    p = am.fatigue(m, fixed, [am.Pressure(am.Region(), "x+", -2.5e9)], device="cpu").failure_probability
+    assert abs(p - (1 - math.exp(-length * side**2 / 1e-15 * (2.5 / 3) ** 10))) < 1e-9
+
+
+def test_energy_release_rate_of_a_crack():
+    # a double cantilever: two arms of height h prised apart at the mouth of a crack of length a.
+    # G = P^2 (a + 0.64 h)^2 / (b E I): beam theory with the give of the arms at their root (Kanninen 1973)
+    h, b, young, cell = 4 * um, 2 * um, 160e9, 1 * um
+    total, force = 80 * um, 1e-6
+
+    def build(a):
+        m = am.Model(cell=[cell, b, cell])
+        m.add(am.Box([0, 0, 0], [total, b, 2 * h + cell]), am.Material("m0", density=2329.0, young=young, poisson=0.0))
+        m.add(am.Box([0, 0, h], [a, b, h + cell]), "void")
+        mouth = lambda z0, z1: am.Region([0, -1, z0], [0, 1, z1])
+        loads = [am.Force(mouth(h + cell, 2 * h + cell), [0, 0, force]), am.Force(mouth(0, h), [0, 0, -force])]
+        return m, [am.Fixed(am.where(x=total))], loads
+
+    a = 40 * um
+    g = am.fracture.energy_release_rate(build, a, 2 * cell, b, device="cpu")
+    inertia = b * h**3 / 12
+    want = force**2 * (a + cell + 0.64 * h) ** 2 / (b * young * inertia)       # (the mean length of the two)
+    assert abs(g - want) < 0.05 * want
+    assert abs(am.fracture.stress_intensity(g, young) - math.sqrt(young * g)) < 1e-12
+
+
+def test_frame_of_beams():
+    # a shuttle between two beams built in at their far ends: each is guided at the shuttle, 12 E I / L^3
+    length, w, t, young = 200 * um, 2 * um, 4 * um, 160e9
+    poly = am.Material("p", density=2320.0, young=young, poisson=0.22, expansion=2.6e-6)
+    frame = am.Frame(poly, shear=False)
+    left, right, shuttle = frame.node(-length, 0), frame.node(length, 0), frame.node(0, 10 * um)
+    ends = [frame.node(0, 0), frame.node(0, 0)]
+    frame.line(left, ends[0], 4, width=w, thickness=t)
+    frame.line(ends[1], right, 4, width=w, thickness=t)
+    for end in ends:
+        frame.link(shuttle, end)
+    frame.fix(left).fix(right)
+    frame.mass(shuttle, 1e-9)
+    r = frame.static([am.NodeForce(shuttle, force=[0, 1e-6, 0])])
+    stiffness = 24 * young * (t * w**3 / 12) / length**3
+    assert abs(1e-6 / r.displacement[shuttle, 1] - stiffness) < 1e-9 * stiffness
+    f = frame.modal(1).frequencies[0]
+    moving = 1e-9 + 2 * 13 / 35 * 2320 * w * t * length
+    assert abs(f - math.sqrt(stiffness / moving) / (2 * math.pi)) < 2e-3 * f
+    # an acceleration of 1 g along y: the shuttle sags by its weight over the stiffness (and the beams by theirs)
+    g = frame.static([am.Acceleration([0, 9.81, 0])])
+    assert abs(g.displacement[shuttle, 1] - 9.81 * (1e-9 + 2320 * w * t * length) / stiffness) < 1e-3 * g.displacement[shuttle, 1]
+    # at resonance with damping beta K the shuttle swings Q times its static deflection
+    q = 100.0
+    h = frame.harmonic([am.NodeForce(shuttle, force=[0, 1e-6, 0])], [f], beta=1 / (q * 2 * math.pi * f))
+    assert np.iscomplexobj(h.displacement) and abs(abs(h.displacement[0, shuttle, 1]) - q * 1e-6 / stiffness) < 2e-2 * q * 1e-6 / stiffness
+    # a column on two pins buckles at pi^2 E I / L^2; built in at both ends and warmed, at 4 pi^2 I / (alpha A L^2)
+    column = am.Frame(poly, shear=False)
+    nodes = column.line(column.node(0, 0), column.node(length, 0), 16, width=4 * um, thickness=2 * um)
+    column.fix(nodes[0], "xyza").fix(nodes[-1], "yz")
+    inertia = 4 * um * (2 * um) ** 3 / 12
+    b = column.buckling([am.NodeForce(nodes[-1], force=[-1, 0, 0])], n_modes=1)
+    assert abs(b.factors[0] - math.pi**2 * young * inertia / length**2) < 1e-4 * b.factors[0]
+    column = am.Frame(poly, shear=False)
+    nodes = column.line(column.node(0, 0), column.node(length, 0), 16, width=4 * um, thickness=2 * um)
+    column.fix(nodes[0]).fix(nodes[-1])
+    b = column.buckling([am.Thermal(1.0)])
+    assert abs(b.factors[0] - 4 * math.pi**2 * inertia / (2.6e-6 * 8 * um**2 * length**2)) < 1e-3 * b.factors[0]
+
+
+def test_plates_and_membranes():
+    a, t, nu, young = 200 * um, 2 * um, 0.3, 160e9
+    material = am.Material("m", density=2320.0, young=young, poisson=nu)
+    d = young * t**3 / (12 * (1 - nu**2))
+    clamped = am.Plate.rectangle(a, a, 8, 8).layer(material, t).clamp_edges()
+    r = clamped.static([am.Plate.pressure(1e3)])
+    assert abs(r.max_deflection - 0.0012653 * 1e3 * a**4 / d) < 1e-3 * r.max_deflection
+    assert r.deflection.shape == (9, 9) and abs(r.bending_stiffness - d) < 1e-9 * d
+    supported = am.Plate.rectangle(a, a, 8, 8).layer(material, t).support_edges()
+    r = supported.static([am.Plate.pressure(1e3)])
+    assert abs(r.max_deflection - 0.00406235 * 1e3 * a**4 / d) < 1e-3 * r.max_deflection
+    f = supported.modal(3).frequencies
+    base = math.pi / 2 * math.sqrt(d / (2320 * t)) / a**2
+    assert np.allclose(f, [2 * base, 5 * base, 5 * base], rtol=3e-4)
+    # a film under 100 MPa of tension rings higher: plate and membrane together
+    film = am.Material("film", density=3100.0, young=250e9, poisson=0.23, residual_stress=100e6)
+    thin = 0.2 * um
+    membrane = am.Plate.rectangle(a, a, 8, 8).layer(film, thin).support_edges()
+    f = membrane.modal(1, prestress=[am.ResidualStress()]).frequencies[0]
+    stiff = 250e9 * thin**3 / (12 * (1 - 0.23**2))
+    want = math.sqrt((math.pi * math.sqrt(stiff / (3100 * thin)) / a**2) ** 2 + 2 * 100e6 / (4 * a * a * 3100))
+    assert abs(f - want) < 3e-4 * want
+    # a simply supported plate pushed along x on two edges buckles at 4 pi^2 D / a^2
+    free = am.Plate.rectangle(a, a, 8, 8).layer(material, t)
+    free.fix(((0, 0), (0, a)), "uwb").fix(((a, 0), (a, a)), "wb").fix(((0, 0), (a, 0)), "vwa").fix(((0, a), (a, a)), "wa")
+    b = free.buckling([am.Plate.edge_load(((a, 0), (a, a)), [-1, 0, 0])])
+    assert abs(b.factors[0] - 4 * math.pi**2 * d / a**2) < 1e-3 * b.factors[0]
+    # two layers that expand differently curl: Timoshenko's bimetal
+    t1, t2, e1, e2, a1, a2, rise = 1 * um, 0.5 * um, 160e9, 70e9, 2.6e-6, 23e-6, 50.0
+    lower = am.Material("lower", density=2320.0, young=e1, poisson=0.0, expansion=a1)
+    upper = am.Material("upper", density=2700.0, young=e2, poisson=0.0, expansion=a2)
+    side = 100 * um
+    bimorph = am.Plate.rectangle(side, side, 6, 6).layer(lower, t1).layer(upper, t2)
+    bimorph.fix(((side / 2, side / 2), (side / 2, side / 2)))
+    r = bimorph.static([am.Thermal(rise)])
+    m, n, h = t1 / t2, e1 / e2, t1 + t2
+    curvature = 6 * (a2 - a1) * rise * (1 + m) ** 2 / (h * (3 * (1 + m) ** 2 + (1 + m * n) * (m * m + 1 / (m * n))))
+    assert abs(r.deflection[0, 0] + curvature * side**2 / 4) < 1e-6 * curvature * side**2
