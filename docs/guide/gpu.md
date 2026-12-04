@@ -4,18 +4,76 @@
 
 | Work | CPU | GPU |
 |---|---|---|
-| Static solution | sparse direct, or matrix-free conjugate gradients | matrix-free conjugate gradients |
-| Modes | shift-invert Lanczos on a sparse factorisation | block preconditioned eigen-solver, no factorisation |
+| Static solution | sparse direct, or matrix-free conjugate gradients with multigrid | matrix-free conjugate gradients with multigrid |
+| Modes | shift-invert Lanczos on a sparse factorisation, or the block eigen-solver with multigrid | the block eigen-solver with multigrid, no factorisation of the stiffness |
 | Explicit time stepping | threads | one kernel launch per step |
-| Frequency response, electrostatics, pull-in, piezoelectricity, heat, acoustics, damping | sparse direct | not yet |
+| Frequency response, electrostatics, pull-in, piezoelectricity, heat, acoustics, flow, damping, nonlinear statics | sparse direct | the CPU's |
 
-The split follows the numerics. Thin MEMS structures give stiffness matrices
-with condition numbers of 10^8 and more: a sparse factorisation solves them
-in one pass, an iteration needs many steps. A GPU pays off where the work is
-an operator applied over and over to a large grid: explicit wave propagation
-and the iterative solution of large, bulky models. `device="auto"` therefore
-stays on the CPU for static and modal studies below about 300 000 nodes and
-for short transient runs; name a device to override it.
+A GPU pays off where the work is an operator applied over and over to a
+large grid: explicit wave propagation, and the static solution and the modes
+of large models, which the matrix-free solvers find without a factorisation
+of the stiffness. A sparse factorisation is the faster route for a small
+model. `device="auto"` therefore stays on the CPU for static and modal
+studies below about 300 000 nodes and for short transient runs; name a
+device to override it.
+
+## Multigrid
+
+Conjugate gradients with the diagonal as preconditioner take a number of
+iterations that grows with the size of the grid and, far more, with the
+slenderness of the structure: the stiffness matrix of a thin plate has a
+condition number of 10^8 and more, because bending it takes so little force
+next to stretching it. The diagonal removes the error that changes from
+node to node and leaves the smooth error, the bending of the whole plate,
+to the iteration.
+
+atomsim removes the smooth error on a coarse model of the structure. The
+nodes are gathered into aggregates: boxes of the grid, a few nodes along
+each axis and about as long as they are wide and high, cut where the solid
+is not connected inside the box (a plate over its electrode makes two). An
+aggregate moves as a rigid body, with three translations and three
+rotations. These motions are the coarse model; its matrix is assembled
+element by element and factorised on the CPU. One cycle smooths on the
+device (a Chebyshev polynomial of the diagonally scaled operator), corrects
+with the coarse solve, and smooths again. The operator, the smoothing and
+the vector algebra stay on the device; the residual crosses to the host
+once per cycle.
+
+`cargo run --release -p atomsim-core --example multigrid_bench` solves a
+cantilever of each shape to a relative residual of 1e-10 with both
+preconditioners (CPU, 32 threads; seconds):
+
+| Structure (elements) | Unknowns | Sparse direct | Diagonal: iterations | time | Multigrid: iterations | set-up and solve |
+|---|---|---|---|---|---|---|
+| Plate, 30 x 30 x 2, cells 10 x 10 x 2 um | 8 370 | 0.05 | 15 447 | 2.23 | 18 | 0.03 |
+| Plate, 60 x 60 x 2, cells 10 x 10 x 1 um | 32 940 | 0.22 | 300 664 | 257 | 34 | 0.25 |
+| Beam, 200 x 4 x 4 | 15 000 | 0.07 | 2 999 | 0.79 | 27 | 0.05 |
+| Plate, 60 x 60 x 2, cells 5 x 5 x 2 um | 32 940 | 0.24 | 14 815 | 12.6 | 35 | 0.18 |
+| Plate, 120 x 120 x 2 | 130 680 | 1.10 | 15 778 | 21.9 | 22 | 0.31 |
+| Plate, 150 x 150 x 4 | 339 750 | 7.16 | 4 348 | 10.4 | 28 | 0.84 |
+| Block, 16 x 16 x 16 | 13 872 | 0.23 | 146 | 0.04 | 22 | 0.04 |
+| Block, 36 x 36 x 36 | 147 852 | 5.78 | 325 | 0.52 | 28 | 0.31 |
+| Block, 64 x 64 x 64 | 811 200 | | 571 | 2.85 | 33 | 1.49 |
+
+The size of the aggregates is chosen so that the coarse factorisation stays
+cheap next to the structure: two or three nodes along each axis for small
+models, more for large blocks. An aggregate must not be flat, since a flat
+piece bends with little force, which neither its rigid motion nor the
+smoother takes up: in a plate of three node layers meshed with cells five
+times wider than thick, the aggregates are single columns of nodes (the
+first two rows of the table).
+
+The block eigen-solver uses the same cycle. With the diagonal it does not
+find the modes of a thin plate at all (the plate of 60 x 60 x 2 elements:
+no convergence, frequencies off by a factor); with the cycle it takes 18 to
+24 iterations there, and also finds the modes of a structure that is held
+nowhere, where a small share of the mass makes the coarse matrix definite.
+An eigen-residual cannot fall below what rounding leaves of `K x`, which
+is as large as the stiffness times the vector while the residual of a
+converged pair of a thin structure is a millionth of that: the solver ends
+at the tolerance or at that level, whichever comes first.
+
+`preconditioner="jacobi"` gives the diagonal back.
 
 ## Two backends
 
@@ -38,23 +96,26 @@ and each solver does what single precision allows:
 
 - explicit time stepping runs as it is (a wave run agrees with the CPU to
   2e-7 of its amplitude after 200 steps);
-- the conjugate gradients are refined in double precision: the GPU solves
-  for corrections, the CPU takes the residual of their sum in double
-  precision, and the tolerance is compared with that true residual (down to
-  the rounding of its own evaluation, where the solve ends as converged).
-  On a compact structure the static solution then meets the same tolerance
-  as on a GPU with doubles (2e-11 from the direct solver in the test of the
-  backend). A slender one takes several rounds of corrections and with them
-  more iterations than in double precision (the stub of the validation, 25
-  times longer than thick, is such a case and passes). On a thin one (a beam
-  a hundred times longer than thick: a condition number beyond what single
-  precision resolves) the corrections stop gaining, and the solve ends with
-  an error that says so and names the direct solver;
+- the conjugate gradients share the work with the host. A thin structure is
+  beyond an iteration in single precision whatever its preconditioner: the
+  operator applied to a smooth vector is the small difference of large
+  numbers, of which single precision leaves nothing once the condition
+  number passes 10^7. The multigrid cycle has no such difficulty: its
+  smoothing acts on what changes from node to node, which single precision
+  holds, and its coarse solve is in double precision on the CPU as on any
+  device. So the GPU computes the cycle of each residual, and the host
+  keeps the residual, the search directions and the operator applied to
+  them in double precision. A beam a hundred times longer than thick, which
+  0.1.0 refused on such a device, is solved to 1e-9 in the tests;
+- with the diagonal as preconditioner (`preconditioner="jacobi"`) the
+  conjugate gradients run on the GPU and are refined in double precision
+  on the CPU, as far as single precision allows: a slender structure takes
+  several rounds, a thin one ends with an error that names the cure;
 - the block eigen-solver is refused with an error that says so (single
   precision would leave it three digits of a frequency).
 
-`method="auto"` therefore takes the direct solver on the CPU for static and
-modal studies on such a device, and the device for explicit runs.
+`method="auto"` therefore takes the device for static studies and for
+explicit runs, and the direct solver on the CPU for the modes.
 
 ## The kernels
 
@@ -84,20 +145,42 @@ read that finds the count short fails instead of returning such numbers.
 
 ## What has been run
 
-| GPU | Backend | `cargo test` of the backend | `atomsim validate` on the device |
-|---|---|---|---|
-| NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | passes | 20 of 20 checks |
-| the same card | `vulkan:0` | passes | 20 of 20 checks |
-| NVIDIA GB10 (arm64, Linux) | `cuda:0` | | 20 of 20 checks |
-| the same GPU | `vulkan:0` | | 20 of 20 checks |
-| AMD Radeon 8065S, integrated (x86-64, Linux, RADV) | `vulkan:0` | passes | 20 of 20 checks |
-| Apple M4 Pro (macOS) | `metal:0`, single precision | passes | 18 of 18 checks (the two of the block eigen-solver do not apply) |
+| GPU | Backend | atomsim | Tests of the backend | `atomsim validate` on the device | On two slabs of the device |
+|---|---|---|---|---|---|
+| AMD Radeon 8065S, integrated (x86-64, Linux, RADV) | `vulkan:0` | this version, from source | pass | 102 of 102 checks | 102 of 102 |
+| Apple M4 Pro (macOS) | `metal:0`, single precision | this version, from source | pass | 98 of 98 checks (the four of the block eigen-solver do not apply) | 98 of 98 |
+| NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | 0.1.0, wheel | pass | 20 of 20 checks (the suite of 0.1.0) | |
+| the same card | `vulkan:0` | 0.1.0, wheel | pass | 20 of 20 | |
+| NVIDIA GB10 (arm64, Linux) | `cuda:0` | 0.1.0, wheel | | 20 of 20 | |
+| the same GPU | `vulkan:0` | 0.1.0, wheel | | 20 of 20 | |
 
-The `atomsim validate` column is from the wheels the release workflow
-builds (Linux x86-64 and arm64, macOS arm64), each installed in a clean
-environment on a machine with that GPU. The Metal row's arithmetic, single
-precision, is also run on the CPU by the tests of `atomsim-core` on every
-platform, and on any Vulkan device with `ATOMSIM_WGPU_SINGLE=1`.
+A row "from source" is a build on that machine with what the release
+workflow runs (the Rust and Python tests, the smoke test, the validation on
+the CPU) and, on its GPU, the tests of the backend, the validation suite on
+the device alone, on two slabs of it (the device opened twice and joined
+with `+`), joined with the CPU, and behind a worker process. A row "wheel"
+is a wheel of the release workflow installed in a clean environment. The
+Metal row's arithmetic, single precision, is also run on the CPU by the
+tests of `atomsim-core` on every platform, and on any Vulkan device with
+`ATOMSIM_WGPU_SINGLE=1`.
+
+Static studies with the multigrid cycle on these two GPUs, against their
+CPUs (the whole run of `atomsim run`, model and output included; seconds):
+
+| Study | Unknowns | Iterations | Radeon 8065S | its CPU, 32 threads | M4 Pro (mixed precision) | its CPU, 12 threads |
+|---|---|---|---|---|---|---|
+| Plate, 200 x 200 x 2 elements, 250 times wider than thick | 364 000 | 31 | 1.01 | 1.31 | 0.93 | 1.43 |
+| Plate, 400 x 400 x 2, 500 times wider than thick | 1 450 000 | 32 | 4.33 | 5.30 | 4.35 | 5.79 |
+| Block, 64 x 64 x 64 | 811 000 | 27 | 0.97 | 1.79 | 1.42 | 2.74 |
+
+The same block with the diagonal takes 515 iterations on the Radeon (1.02
+s) and, refined in double precision, 1199 on the M4 Pro (2.93 s); the
+smaller plate takes the sparse direct solver 3.3 s and 4.6 s on the two
+CPUs. The six lowest modes of the smaller plate take the block eigen-solver
+26 iterations and 11.9 s on the Radeon. On a thin plate the coarse model is
+large (a quarter of a million unknowns for the larger one), and its
+factorisation and solves on the CPU are most of the time: the GPU gains
+little there, and more on the block.
 
 The tests of a backend (`cargo test -p atomsim-cuda`, `cargo test -p
 atomsim-wgpu`) compare it with the CPU: the operator on the GPU equals the
@@ -132,8 +215,50 @@ separate launches for the operator and the update (`--no-fused`) the middle
 grid runs at 842 (CUDA) and 755 (Vulkan). A small model does not gain:
 `device="auto"` keeps it on the CPU.
 
-Not run yet: Intel GPUs, the Vulkan backend on Windows (the Windows wheel is
-CPU only) and a run on more than one GPU.
+Two slabs on one GPU step at 70 to 85 % of the rate of the GPU alone (on
+the Radeon 169 against 198 million node updates per second for the first
+grid and 168 against 210 for the second; on the M4 Pro 156 against 220 and
+195 against 229): the planes that cross between the slabs, and the step in
+two kernels where a single device fuses it into one. That is the cost a
+second GPU has to win back.
+
+Not run yet: Intel GPUs, and the Vulkan backend on Windows (the Windows
+wheel is CPU only).
+
+## Several devices
+
+A device string may name several devices joined by `+`:
+
+```python
+res = am.static(model, fixed, loads, device="cuda:0+cuda:1")       # two GPUs of this machine
+res = am.transient(model, fixed, loads, signal, device="2*cuda:0+cuda:1+lab-b:cuda:0")
+```
+
+The grid is cut into slabs along x, one per device, in equal shares or in
+the shares given (`2*` for a device twice as fast). A slab holds its node
+planes and one plane of each neighbour. Everything the matrix-free solvers
+do entry by entry and every dot product needs nothing from the neighbours;
+before the operator is applied, each slab receives the plane next to it
+from its neighbour. The solvers are the ones of a single device, written
+against the same interface: conjugate gradients with the multigrid cycle,
+the block eigen-solver and explicit time stepping all run on the slabs
+unchanged, and give what one device gives (the tests compare them: the
+explicit run to 1e-12 of its amplitude on slabs of the CPU, the static
+solution and the modes to the tolerance of the solvers).
+
+`HOST:DEVICE` is a device of another machine: atomsim starts `atomsim
+worker --device DEVICE` there through ssh and sends it the operations of
+the device interface; the worker answers the ones that return numbers.
+What crosses the network per step of a solver is a few dozen bytes per
+operation, the planes between the slabs, and the dot products. atomsim has
+to be installed on that machine in the same version (`ATOMSIM_WORKER` names
+its command when it is not `atomsim` on the path, `ATOMSIM_SSH` the command
+that reaches the machine when it is not `ssh -o BatchMode=yes`).
+`local:DEVICE` is a worker process on this machine.
+
+For many studies rather than one large one (a sweep of a dimension, of a
+load, of a frequency band), `am.run_many(specs, hosts=[...])` hands each
+machine one study at a time and returns the results in order.
 
 ## Building the kernels
 

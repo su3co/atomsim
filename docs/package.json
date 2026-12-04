@@ -20,7 +20,7 @@
     ]},
     {"id": "evidence", "title": "Evidence", "pages": [
       {"file": "docs/validation.md", "title": "Validation", "summary": "Checks against closed-form results, run by one command."},
-      {"file": "docs/features.md", "title": "Features and roadmap", "summary": "Coverage against the modules of a commercial multiphysics package."}
+      {"file": "docs/features.md", "title": "Capabilities", "summary": "What atomsim computes, area by area: models, mechanics, MEMS, acoustics, heat and flow, solvers and devices."}
     ]},
     {"id": "reference", "title": "Reference", "pages": [
       {"file": "docs/modules/materials.md", "title": "Materials", "summary": "The library and the properties of a material."},

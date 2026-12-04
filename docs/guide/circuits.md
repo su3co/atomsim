@@ -109,6 +109,6 @@ that is small against the wavelength the lumped model is already useful:
 `am.circuits.shunt_s21(capacitance, freqs, z0=50)` gives the transmission of
 a line with the switch across it, and the example `rf_switch.py` reports
 0.56 dB of insertion loss and 31.5 dB of isolation at 30 GHz that way.
-A shared layout description for the two solvers is planned
-([features](../features.md)); today the link is the capacitance values and
-the equivalent circuit.
+The two solvers also share a description of the layout: the structures
+of a lightsim simulation are read as a model, and a deformed structure
+goes back as an index grid ([structures and light](light.md)).
