@@ -372,7 +372,7 @@ jobs:
       - name: Every file carries the tag's version
         run: |
           ls -l dist
-          v="${GITHUB_REF_atomsim#v}"
+          v="${GITHUB_REF_NAME#v}"
           test "$(ls dist | wc -l)" -ge 6
           ! ls dist | grep -v "^atomsim-${v}[-.]"
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
