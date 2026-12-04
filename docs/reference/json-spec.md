@@ -70,14 +70,15 @@ optional.
 
 | `type` | Fields (defaults in parentheses) |
 |---|---|
-| `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `tol` (1e-8), `max_iter` |
-| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s) |
-| `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml` |
+| `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `tol` (1e-8), `max_iter`, `connectors`, `joints` |
+| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s), `connectors`, `joints` |
+| `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml`, `connectors`, `joints` |
 | `transient` | `fixed`, `loads`, `signal`, `steps` or `duration`, `method` (`explicit`, `implicit`), `cfl` (0.9), `dt`, `absorbing`, `damping` (`{"alpha", "beta"}`, implicit), `probes`, `snapshots` |
 | `nonlinear` | `fixed`, `loads`, `large` (false), `steps` (1) or `factors`, `dt`, `stops` (`{"region", "face", "gap"}`), `contacts` (`{"axis", "region", "offset"}`), `probes`, `n_modes` (0), `tol` (1e-8) |
 | `fatigue` | `fixed`, `loads`, `steady` (loads), `ratio` (-1), `blocks` (`{"factor", "cycles"}`), `target` (1e6) |
 | `frame` | `analysis` (`static`, `modal`, `buckling`, `harmonic`), `nodes`, `beams` (`{"nodes", "material", "section", "up", "release"}`), `masses`, `springs`, `links`, `ties`, `supports` (`{"node", "dofs"}`), `materials`, `shear` (true), `loads`, `n_modes`, `prestress`, `freqs`, `damping`; no `model` |
 | `plate` | `analysis` (`static`, `modal`, `buckling`), `x`, `y` (grid lines), `layers` (`{"material", "thickness", "regions"}`), `holes`, `supports` (`{"region", "dofs"}`), `materials`, `loads`, `n_modes`, `prestress`; no `model` |
+| `multibody` | `bodies` (`{"name", "mass", "inertia", "position", "rotation", "velocity", "angular_velocity"}`), `joints` (`type`: `hinge`, `ball`, `slider`, `weld`; `a`, `b`, `at`, `axis`), `springs`, `forces`, `gravity`, `dt`, `steps`, `every` (1); no `model` |
 | `electrostatics` | `terminals`, `domain` |
 | `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
 | `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads`, `stops`, `contacts` |
@@ -93,6 +94,9 @@ optional.
 | `rays` | `sources` (`{"origin", "count", "directions", "axis", "half_angle"}`), `receivers` (`{"center", "radius"}`), `max_time`, `absorption` (0), `speed_gradient`, `min_power` (1e-6), `paths` (false) |
 
 Constraints: `{"region": {...}, "dofs": "xyz", "value": [0, 0, 0]}`.
+
+Connectors: `{"region", "name", "point", "fixed", "force", "moment", "mass",
+"inertia"}`; joints between them: `{"a", "b", "at", "free"}`.
 
 Loads (`type`): `force` (`region`, `force`), `pressure` (`region`, `face`,
 `pressure`), `acceleration` (`accel`), `thermal` (`delta_t`),

@@ -117,6 +117,31 @@ res = am.transient(model, fixed, loads, {"type": "step"}, method="implicit", dt=
 The rule lengthens a period by `(omega dt)^2 / 12`: 0.2 % at forty steps per
 period.
 
+### Rigid connectors and joints
+
+```python
+mass = am.Connector(am.where(material="proof"), name="mass")                    # a proof mass that does not deform
+pad = am.Connector(am.where(x=length), fixed="abc", force=[0, 0, 1e-6])         # a face that stays plane and upright
+r = am.static(model, fixed, connectors=[pad])
+print(r.connector_motion)                                                       # six numbers per body
+```
+
+A connector makes the nodes of a region one rigid body: three displacements
+of a reference point (the centre of the nodes unless given) and three small
+rotations about it take the place of all their unknowns. `fixed` holds some
+of the six (`x y z`, and `a b c` for the rotations), `force` and `moment`
+act on the reference point, `mass` and `inertia` add to those of the
+material. A moment on the end of a beam bends it into an arc, `M L / E I`,
+to six digits (validation).
+
+`am.Joint(a, b, at, free)` joins two connectors at a point: the relative
+motions named in `free` stay free and the rest are tied. `"c"` is a hinge
+about z, `"x"` a slider along x, `"abc"` a ball, `""` a weld.
+
+The static, modal and frequency-response studies take `connectors` and
+`joints`; they are then solved directly on the CPU, on the reduced
+unknowns `u = T q`, exactly.
+
 ### Nonlinear statics
 
 ```python
@@ -272,6 +297,32 @@ dofs)` on any line or point of the grid.
 A plate is flat and thin: no curved shells, and no shear through the
 thickness. A frame or a plate is its own model: it does not join the solid
 grid of the other studies.
+
+### Rigid bodies in time
+
+```python
+system = am.Multibody(gravity=[0, 0, -9.81])
+rod = system.body(mass=2e-9, inertia=[1e-24, 1.7e-18, 1.7e-18], position=[50e-6, 0, 0])
+system.hinge(None, rod, at=[0, 0, 0], axis=[0, 1, 0])           # None is the ground
+r = system.run(dt=1e-5, steps=2000)
+```
+
+Masses joined by hinges, sliders, balls and welds, with springs, dampers,
+gravity and steady forces, at any rotation: a mirror on its gimbal, a
+latch, a ratchet arm. Each body has a position and an orientation (a unit
+quaternion); the joints are constraints between body-fixed points and
+directions, kept by forces solved for at every evaluation. Time is stepped
+by the fourth-order Runge-Kutta rule, and after every step positions and
+velocities are brought back onto the constraints. Joints that say the same
+thing twice, as the hinges of a mechanism in a plane do, are shared out
+rather than refused. The result has the position, orientation, velocity
+and angular velocity of each body in time, the energy and the angular
+momentum. A rod let go from the horizontal is back after
+`4 sqrt(I / m g d) K(sin 45 degrees)` to six digits, with its energy kept
+to seven (validation).
+
+The bodies are rigid. A flexible structure in small motion is a frame, or
+the solid model with connectors.
 
 ## Electrostatics and electromechanics
 

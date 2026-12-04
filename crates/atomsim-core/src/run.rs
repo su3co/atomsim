@@ -111,7 +111,13 @@ pub enum Study {
     Static {
         #[serde(default)]
         fixed: Vec<Fixed>,
+        #[serde(default)]
         loads: Vec<Load>,
+        /// Regions that move as rigid bodies, and joints between them.
+        #[serde(default)]
+        connectors: Vec<crate::connect::Connector>,
+        #[serde(default)]
+        joints: Vec<crate::connect::Joint>,
         #[serde(default)]
         method: Method,
         #[serde(default = "default_tol")]
@@ -126,6 +132,10 @@ pub enum Study {
     Modal {
         #[serde(default)]
         fixed: Vec<Fixed>,
+        #[serde(default)]
+        connectors: Vec<crate::connect::Connector>,
+        #[serde(default)]
+        joints: Vec<crate::connect::Joint>,
         #[serde(default = "six")]
         n_modes: usize,
         #[serde(default)]
@@ -164,7 +174,12 @@ pub enum Study {
     Harmonic {
         #[serde(default)]
         fixed: Vec<Fixed>,
+        #[serde(default)]
         loads: Vec<Load>,
+        #[serde(default)]
+        connectors: Vec<crate::connect::Connector>,
+        #[serde(default)]
+        joints: Vec<crate::connect::Joint>,
         freqs: Vec<f64>,
         #[serde(default)]
         damping: Damping,
@@ -490,6 +505,18 @@ pub enum Study {
         #[serde(default)]
         prestress: Vec<crate::plate::PlateLoad>,
     },
+    /// Rigid bodies in time: joints, springs, gravity, forces, at any
+    /// rotation. The study holds the system; it has no grid.
+    Multibody {
+        #[serde(flatten)]
+        system: crate::multibody::MultibodySpec,
+        /// Time step (s) and number of steps.
+        dt: f64,
+        steps: usize,
+        /// The state is recorded every so many steps.
+        #[serde(default = "one_step")]
+        every: usize,
+    },
     /// How long the structure lasts under a load that repeats (materials
     /// with a stress-life curve), and the probability that a brittle one
     /// breaks under the peak (materials with Weibull's statistics).
@@ -705,6 +732,12 @@ impl<'m> Out<'m> {
     }
 }
 
+/// Names and reference points of the connectors of a study.
+fn connector_outputs(out: &mut Out, connectors: &[crate::connect::Connector], points: &[[f64; 3]]) {
+    out.set("connectors", json!(connectors.iter().map(|c| c.name.clone()).collect::<Vec<_>>()));
+    out.set("connector_points", json!(points));
+}
+
 /// Node lists of the probes.
 fn probe_nodes(model: &Model, probes: &[Probe], allowed: Option<&[bool]>) -> Result<Vec<Vec<usize>>> {
     probes
@@ -739,7 +772,7 @@ fn modal_meta(out: &mut Out, modes: &ModalResult) {
 /// Run a study. Iterative and time-domain work runs on `dev`; sparse direct
 /// factorisations run on the CPU.
 pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
-    if matches!(spec.study, Study::Frame { .. } | Study::Plate { .. }) {
+    if matches!(spec.study, Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
         return run_structure(&spec.study);
     }
     let model = Model::build(&spec.model)?;
@@ -748,12 +781,23 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
     out.materials_map();
     let iterative = |m: Method| m == Method::Iterative || (m == Method::Auto && is_gpu);
     match &spec.study {
-        Study::Static { fixed, loads, method, tol, max_iter, incompatible } => {
+        Study::Static { fixed, loads, connectors, joints, method, tol, max_iter, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;
             // (a GPU in single precision leaves the solution to the direct method unless the study asks for the iterative one)
-            let on_device = iterative(*method) && (dev.double() || *method == Method::Iterative);
-            let r = if on_device { mech.solve_static_on(dev, &f, *tol, *max_iter)? } else { mech.solve_static(&f, Solver::Direct)? };
+            let on_device = connectors.is_empty() && iterative(*method) && (dev.double() || *method == Method::Iterative);
+            let r = if !connectors.is_empty() {
+                // rigid bodies: the reduced structure, factorised on the CPU
+                let red = crate::connect::Reduction::new(&mech, connectors, joints)?;
+                let (r, motion) = red.solve_static(&mech, &f)?;
+                connector_outputs(&mut out, connectors, &red.points);
+                out.arrays.insert("connector_motion".into(), Array { shape: vec![motion.len(), 6], data: motion.iter().flatten().copied().collect() });
+                r
+            } else if on_device {
+                mech.solve_static_on(dev, &f, *tol, *max_iter)?
+            } else {
+                mech.solve_static(&f, Solver::Direct)?
+            };
             out.set("solver", json!(if on_device { "conjugate gradients" } else { "sparse direct" }));
             if let Some(i) = &r.info {
                 out.set("iterations", json!(i.iterations));
@@ -773,7 +817,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.nodal("displacement", &r.u, 3);
             out.nodal("reactions", &r.reactions, 3);
         }
-        Study::Modal { fixed, n_modes, shift_hz, prestress, method, tol, max_iter, thermoelastic, temperature, film, slide, pml, incompatible, rotation } => {
+        Study::Modal { fixed, connectors, joints, n_modes, shift_hz, prestress, method, tol, max_iter, thermoelastic, temperature, film, slide, pml, incompatible, rotation } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let stress = if prestress.is_empty() {
                 None
@@ -785,8 +829,22 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 Some(mech.stress(&r.u, if dt != 0.0 { Some(&dts) } else { None }, prestress.iter().any(|l| matches!(l, Load::ResidualStress))))
             };
             // (a GPU in single precision leaves the modes to the direct method unless the study asks for the iterative one)
-            let on_device = iterative(*method) && (dev.double() || *method == Method::Iterative);
-            let modes = if on_device && stress.is_none() && shift_hz.is_none() { mech.modal_on(dev, *n_modes, tol.max(1e-9), *max_iter)? } else { mech.modal(*n_modes, *shift_hz, stress.as_deref())? };
+            let on_device = connectors.is_empty() && iterative(*method) && (dev.double() || *method == Method::Iterative);
+            let modes = if !connectors.is_empty() {
+                if pml.is_some() {
+                    bail!("absorbing layers and connectors do not go together in the modal study");
+                }
+                let red = crate::connect::Reduction::new(&mech, connectors, joints)?;
+                let extra = stress.as_ref().map(|s| mech.assemble(&mech.geometric_stiffness(s)));
+                let (modes, motion) = red.modal(&mech, *n_modes, *shift_hz, extra.as_ref())?;
+                connector_outputs(&mut out, connectors, &red.points);
+                out.arrays.insert("connector_motion".into(), Array { shape: vec![motion.len(), connectors.len(), 6], data: motion.iter().flatten().flatten().copied().collect() });
+                modes
+            } else if on_device && stress.is_none() && shift_hz.is_none() {
+                mech.modal_on(dev, *n_modes, tol.max(1e-9), *max_iter)?
+            } else {
+                mech.modal(*n_modes, *shift_hz, stress.as_deref())?
+            };
             modal_meta(&mut out, &modes);
             out.set("lambda", json!(modes.lambda));
             if let Some(w) = rotation {
@@ -865,7 +923,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.set("q", json!(qinv.iter().map(|v| if *v > 0.0 { Some(1.0 / v) } else { None }).collect::<Vec<_>>()));
             }
         }
-        Study::Harmonic { fixed, loads, freqs, damping, n_modes, q, probes, fields, incompatible, pml } => {
+        Study::Harmonic { fixed, loads, connectors, joints, freqs, damping, n_modes, q, probes, fields, incompatible, pml } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;
             let pn = probe_nodes(&model, probes, Some(&mech.active))?;
@@ -884,7 +942,19 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             if pml.is_some() && n_modes.is_some() {
                 bail!("absorbing layers go with the direct frequency response: leave n_modes out");
             }
+            if !connectors.is_empty() && (pml.is_some() || n_modes.is_some()) {
+                bail!("connectors go with the direct frequency response without absorbing layers");
+            }
+            let mut motions: Vec<Complex64> = vec![];
             match n_modes {
+                None if !connectors.is_empty() => {
+                    let red = crate::connect::Reduction::new(&mech, connectors, joints)?;
+                    red.harmonic(&mech, &f, freqs, *damping, &mut |i, u, motion| {
+                        visit(i, u);
+                        motions.extend(motion.iter().flatten());
+                    })?;
+                    connector_outputs(&mut out, connectors, &red.points);
+                }
                 Some(nm) => {
                     let modes = mech.modal(*nm, None, None)?;
                     let qs = vec![q.unwrap_or(f64::INFINITY); modes.freqs.len()];
@@ -897,6 +967,9 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 },
             }
             out.set("freqs", json!(freqs));
+            if !connectors.is_empty() {
+                out.arrays.insert("connector_motion".into(), complex_array(&[freqs.len(), connectors.len(), 6], &motions));
+            }
             for (p, s) in probes.iter().zip(&series) {
                 out.arrays.insert(format!("probe_{}", p.name), complex_array(&[freqs.len(), 3], s));
             }
@@ -1394,7 +1467,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
             }
         }
-        Study::Frame { .. } | Study::Plate { .. } => unreachable!("frames and plates are run before the grid is built"),
+        Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. } => unreachable!("frames, plates and rigid bodies are run before the grid is built"),
         Study::Fatigue { fixed, loads, steady, ratio, blocks, target, incompatible } => {
             use crate::fatigue::{failure_probability, has_curves, lives, point_stresses, point_stresses_with};
             let mech = Mech::new(&model, fixed, *incompatible)?;
@@ -1856,6 +1929,47 @@ fn run_structure(study: &Study) -> Result<Output> {
                 }
                 other => bail!("plate analysis {other:?}: use static, modal or buckling"),
             }
+        }
+        Study::Multibody { system, dt, steps, every } => {
+            use crate::multibody::Multibody;
+            if !(*dt > 0.0) || *steps == 0 {
+                bail!("rigid bodies in time need a time step dt and a number of steps");
+            }
+            let mut sys = Multibody::new(system)?;
+            let nb = system.bodies.len();
+            let every = (*every).max(1);
+            meta.insert("grid".into(), json!({"nodes": [0, 0, 0], "elements": [0, 0, 0], "x": [], "y": [], "z": []}));
+            meta.insert("bodies".into(), json!(system.bodies.iter().map(|b| b.name.clone()).collect::<Vec<_>>()));
+            meta.insert("mass".into(), json!(system.bodies.iter().map(|b| b.mass).sum::<f64>()));
+            let (mut time, mut position, mut orientation, mut velocity, mut spin, mut energy, mut momentum) = (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+            let mut worst = 0.0f64;
+            let mut record = |sys: &Multibody| {
+                time.push(sys.time);
+                position.extend(sys.state.x.iter().flatten());
+                orientation.extend(sys.state.q.iter().flatten());
+                velocity.extend(sys.state.v.iter().flatten());
+                spin.extend(sys.state.w.iter().flatten());
+                let (k, p) = sys.energy();
+                energy.extend([k, p]);
+                momentum.extend(sys.angular_momentum());
+            };
+            record(&sys);
+            for step in 1..=*steps {
+                sys.step(*dt).map_err(|e| anyhow!("step {step}: {e}"))?;
+                worst = worst.max(sys.violation());
+                if step % every == 0 {
+                    record(&sys);
+                }
+            }
+            let n = time.len();
+            meta.insert("violation".into(), json!(worst));
+            arrays.insert("time".into(), Array { shape: vec![n], data: time });
+            arrays.insert("position".into(), Array { shape: vec![n, nb, 3], data: position });
+            arrays.insert("orientation".into(), Array { shape: vec![n, nb, 4], data: orientation });
+            arrays.insert("velocity".into(), Array { shape: vec![n, nb, 3], data: velocity });
+            arrays.insert("angular_velocity".into(), Array { shape: vec![n, nb, 3], data: spin });
+            arrays.insert("energy".into(), Array { shape: vec![n, 2], data: energy });
+            arrays.insert("angular_momentum".into(), Array { shape: vec![n, 3], data: momentum });
         }
         _ => unreachable!(),
     }

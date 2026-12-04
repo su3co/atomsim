@@ -118,16 +118,38 @@ def run(model, study, device="auto"):
     return Result(json.loads(meta), dict(arrays), study)
 
 
-def static(model, fixed, loads, method="auto", tol=1e-8, max_iter=100000, device="auto"):
+def Connector(region, name="", point=None, fixed="", force=(0.0, 0.0, 0.0), moment=(0.0, 0.0, 0.0), mass=0.0, inertia=(0.0, 0.0, 0.0)):
+    """The nodes of a region as one rigid body: a proof mass that does not
+    deform, a face that stays plane, the pad a torque acts on.
+
+    The body has three displacements of its reference `point` (the centre
+    of its nodes unless given) and three small rotations about it, named
+    `x y z` and `a b c`; `fixed` holds some of them. `force` and `moment`
+    act on the reference point; `mass` and `inertia` add to those of the
+    material. The result has `connector_motion` (six numbers per body)."""
+    return {"region": region, "name": name, "point": None if point is None else [float(v) for v in point], "fixed": fixed, "force": [float(v) for v in force],
+            "moment": [float(v) for v in moment], "mass": float(mass), "inertia": [float(v) for v in inertia]}
+
+
+def Joint(a, b, at, free=""):
+    """A joint between the connectors number `a` and `b`, at the point `at`:
+    the relative motions in `free` stay free and the rest are tied. `"c"` is
+    a hinge about z, `"x"` a slider along x, `"abc"` a ball, `""` a weld."""
+    return {"a": int(a), "b": int(b), "at": [float(v) for v in at], "free": free}
+
+
+def static(model, fixed, loads=(), method="auto", tol=1e-8, max_iter=100000, connectors=(), joints=(), device="auto"):
     """Static equilibrium. Returns displacement, stress, von Mises stress,
     reactions and strain energy. `method`: "direct" (sparse factorisation on
     the CPU), "iterative" (matrix-free conjugate gradients on the device) or
-    "auto" (direct on a CPU, iterative on a GPU)."""
-    return run(model, {"type": "static", "fixed": fixed, "loads": loads, "method": method, "tol": tol, "max_iter": max_iter}, device)
+    "auto" (direct on a CPU, iterative on a GPU). With `connectors` (and
+    `joints` between them) regions move as rigid bodies; the study is then
+    solved directly."""
+    return run(model, {"type": "static", "fixed": fixed, "loads": list(loads), "method": method, "tol": tol, "max_iter": max_iter, "connectors": list(connectors), "joints": list(joints)}, device)
 
 
 def modal(model, fixed=(), n_modes=6, shift_hz=None, prestress=(), method="auto", tol=1e-8, max_iter=100000,
-          thermoelastic=False, temperature=293.15, film=None, slide=(), pml=None, rotation=None, device="auto"):
+          thermoelastic=False, temperature=293.15, film=None, slide=(), pml=None, rotation=None, connectors=(), joints=(), device="auto"):
     """Eigenfrequencies and mode shapes (unit modal mass).
 
     `prestress` is a list of static loads (residual stress, temperature,
@@ -141,11 +163,11 @@ def modal(model, fixed=(), n_modes=6, shift_hz=None, prestress=(), method="auto"
     """
     study = {"type": "modal", "fixed": list(fixed), "n_modes": n_modes, "shift_hz": shift_hz, "prestress": list(prestress), "method": method,
              "tol": tol, "max_iter": max_iter, "thermoelastic": thermoelastic, "temperature": temperature, "film": film, "slide": list(slide), "pml": pml,
-             "rotation": None if rotation is None else [float(v) for v in rotation]}
+             "rotation": None if rotation is None else [float(v) for v in rotation], "connectors": list(connectors), "joints": list(joints)}
     return run(model, study, device)
 
 
-def harmonic(model, fixed, loads, freqs, alpha=0.0, beta=0.0, n_modes=None, q=None, probes=None, fields=(), pml=None, device="auto"):
+def harmonic(model, fixed, loads, freqs, alpha=0.0, beta=0.0, n_modes=None, q=None, probes=None, fields=(), pml=None, connectors=(), joints=(), device="auto"):
     """Frequency response to harmonic loads at `freqs` (Hz): the complex
     displacement at each probe (`probes`: name -> region; arrays `probe_<name>`
     of shape (frequencies, 3)). Solved directly with the material loss factors
@@ -154,7 +176,7 @@ def harmonic(model, fixed, loads, freqs, alpha=0.0, beta=0.0, n_modes=None, q=No
     absorbing layers: elastic waves that reach them leave, as into a support
     without end (direct solution)."""
     study = {"type": "harmonic", "fixed": fixed, "loads": loads, "freqs": [float(f) for f in freqs], "damping": {"alpha": alpha, "beta": beta},
-             "n_modes": n_modes, "q": q, "probes": _probes(probes), "fields": list(fields), "pml": pml}
+             "n_modes": n_modes, "q": q, "probes": _probes(probes), "fields": list(fields), "pml": pml, "connectors": list(connectors), "joints": list(joints)}
     return run(model, study, device)
 
 

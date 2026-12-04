@@ -94,8 +94,13 @@ Output of `atomsim validate` on the CPU:
 | The same simply supported | 55.45347 nm | 55.45108 nm | 0.004 % |
 | Plate: first mode of a stretched film (plate and membrane) | 636 377.8 Hz | 636 377.7 Hz | 0.000 % |
 | Plate: curl of a bimorph (Timoshenko), corner against centre | 1.817661 um | 1.817661 um | 0.000 % |
+| Rigid connector: turn of a beam's end under a moment | 93.75000 urad | 93.75000 urad | 0.000 % |
+| Its drop | 1.875000 nm | 1.875000 nm | 0.000 % |
+| Rigid bodies: a pendulum swung from the horizontal, at the far side after half its period | 1.000000 | 1.000000 | 0.000 % |
+| And at the bottom after a quarter | 1.000000 | 1.000000 | 0.000 % |
+| Its energy at the end against the start | 1.000000 | 1.000000 | 0.000 % |
 
-83 of 83 checks pass their tolerance (three are not listed: that the
+88 of 88 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
@@ -239,6 +244,18 @@ in the mode of the stretched film).
   stretched film rings at `sqrt(f_plate^2 + f_membrane^2)`; a bimorph curls
   with Timoshenko's curvature. Unit tests: buckling at `4 pi^2 D / a^2`, a
   point load, holes and patches.
+- **Rigid connector**: the end face of a beam as one rigid body with a
+  moment on it: the beam bends into an arc, its end turns by `M L / E I` and
+  drops by `M L^2 / 2 E I`. Unit tests: a pull, a twist, a guided end; a
+  rigid block against the same block of a material a thousand times
+  stiffer; a hinge and a weld between two beams.
+- **Pendulum**: a rod hinged at one end and let go from the horizontal. The
+  period of so large a swing is `4 sqrt(I / m g d) K(sin 45 degrees)`, with
+  the complete elliptic integral. Unit tests: the spin of a free symmetric
+  body goes round its axis at `w3 (I3 - I1) / I1` while the angular momentum
+  stays; a mass on a rail with a spring and a damper; a crank, a rod and a
+  piston, whose position is `r cos t + sqrt(l^2 - r^2 sin^2 t)` at every
+  angle.
 - **Radiating inclusion**: a ball that swells and shrinks in an elastic
   space, one eighth of it between three symmetry planes and three absorbing
   layers. Outside the ball the displacement is

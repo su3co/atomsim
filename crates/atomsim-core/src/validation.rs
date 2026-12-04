@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum"]
 }
 
 /// Run one case (see [`names`]).
@@ -1154,6 +1154,55 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 }
             }
         }
+        "rigid-end" | "pendulum" => {
+            if name == "pendulum" {
+                // a rod hinged at one end, let go from the horizontal: after 4 sqrt(I / m g d) K(sin 45 degrees) it is back
+                let (m, l, g) = (2e-9f64, 100e-6f64, 9.81f64);
+                let (mut a, mut b) = (1.0f64, 0.5f64.sqrt());
+                for _ in 0..40 {
+                    (a, b) = (0.5 * (a + b), (a * b).sqrt());
+                }
+                let period = 4.0 * (m * l * l / 3.0 / (m * g * 0.5 * l)).sqrt() * PI / (2.0 * a);
+                let inertia = m * l * l / 12.0;
+                let out = run_json(
+                    &format!(
+                        r#"{{"study": {{"type": "multibody", "dt": {dt}, "steps": 2000, "every": 500, "gravity": [0, 0, {gz}],
+                            "bodies": [{{"name": "rod", "mass": {m}, "inertia": [{ix}, {inertia}, {inertia}], "position": [{c}, 0, 0]}}],
+                            "joints": [{{"type": "hinge", "b": 0, "at": [0, 0, 0], "axis": [0, 1, 0]}}]}}}}"#,
+                        dt = period / 2000.0,
+                        gz = -g,
+                        ix = 1e-6 * inertia,
+                        c = 0.5 * l
+                    ),
+                    dev,
+                    is_gpu,
+                )?;
+                let x = &out.arrays["position"].data;
+                // five records: the start, the bottom, the far side, the bottom, the start again
+                return Ok(vec![
+                    chk("rigid bodies: a pendulum swung from the horizontal, at the far side after half its period", -x[3 * 2] / (0.5 * l), 1.0, 1e-6, ""),
+                    chk("and at the bottom after a quarter", -x[3 + 2] / (0.5 * l), 1.0, 1e-6, ""),
+                    chk("its energy at the end against the start", 1.0 + (out.arrays["energy"].data[8] + out.arrays["energy"].data[9]) / (m * g * 0.5 * l), 1.0, 1e-7, ""),
+                ]);
+            }
+            // a beam built in at one end, its other end a rigid body with a moment on it: an arc
+            let (lb, wb, tb, young, moment) = (40e-6f64, 4e-6f64, 2e-6f64, 160e9f64, 1e-12f64);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lb},{wb},{tb}], "cell": [2e-6, 1e-6, 1e-6]}},
+                        "materials": {{"m0": {{"density": 2320, "stiffness": [[{young},0,0,0,0,0],[0,{young},0,0,0,0],[0,0,{young},0,0,0],[0,0,0,{g},0,0],[0,0,0,0,{g},0],[0,0,0,0,0,{g}]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lb},{wb},{tb}], "material": "m0"}}]}},
+                        "study": {{"type": "static", "fixed": [{{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}}}],
+                            "connectors": [{{"name": "end", "region": {{"min": [{lb},-1,-1], "max": [{lb},1,1]}}, "moment": [0, {moment}, 0]}}]}}}}"#,
+                    g = young / 2.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let inertia = wb * tb.powi(3) / 12.0;
+            let motion = &out.arrays["connector_motion"].data;
+            vec![chk("rigid connector: turn of a beam's end under a moment", motion[4], moment * lb / (young * inertia), 1e-6, "rad"), chk("its drop", -motion[2], moment * lb * lb / (2.0 * young * inertia), 1e-6, "m")]
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -1182,6 +1231,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 81);
+        assert_eq!(checks, 86);
     }
 }

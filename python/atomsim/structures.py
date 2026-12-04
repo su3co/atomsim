@@ -243,3 +243,71 @@ class Plate:
     def buckling(self, loads, n_modes=1):
         """The factors on the loads at which the plate buckles."""
         return _run(self.spec("buckling", loads=list(loads), n_modes=n_modes))
+
+
+class Multibody:
+    """Rigid bodies in time: masses joined by hinges, sliders, balls and
+    welds, with springs, dampers, gravity and forces, at any rotation.
+
+        system = am.Multibody(gravity=[0, 0, -9.81])
+        rod = system.body(mass=2e-9, inertia=[1e-24, 1.7e-18, 1.7e-18], position=[50e-6, 0, 0])
+        system.hinge(None, rod, at=[0, 0, 0], axis=[0, 1, 0])        # None: the ground
+        r = system.run(dt=1e-5, steps=2000)
+        print(r.position[:, rod])
+    """
+
+    def __init__(self, gravity=(0.0, 0.0, 0.0)):
+        self.gravity = [float(v) for v in gravity]
+        self.bodies, self.joints, self.springs, self.forces = [], [], [], []
+
+    def body(self, mass, inertia, position, rotation=(0.0, 0.0, 0.0), velocity=(0.0, 0.0, 0.0), angular_velocity=(0.0, 0.0, 0.0), name=""):
+        """Add a body; returns its number. `inertia`: the three principal
+        moments about the body's own axes; `rotation`: a rotation vector
+        (axis times angle) that turns those axes from the global ones."""
+        self.bodies.append({"name": name, "mass": float(mass), "inertia": [float(v) for v in inertia], "position": [float(v) for v in position], "rotation": [float(v) for v in rotation],
+                            "velocity": [float(v) for v in velocity], "angular_velocity": [float(v) for v in angular_velocity]})
+        return len(self.bodies) - 1
+
+    def _joint(self, kind, a, b, at, axis=None):
+        j = {"type": kind, "a": a, "b": int(b), "at": [float(v) for v in at]}
+        if axis is not None:
+            j["axis"] = [float(v) for v in axis]
+        self.joints.append(j)
+        return self
+
+    def hinge(self, a, b, at, axis):
+        """Body `b` turns against `a` (None: the ground) about an axis through `at`."""
+        return self._joint("hinge", a, b, at, axis)
+
+    def ball(self, a, b, at):
+        """Body `b` turns freely against `a` about the point `at`."""
+        return self._joint("ball", a, b, at)
+
+    def slider(self, a, b, at, axis):
+        """Body `b` slides along an axis of `a` without turning."""
+        return self._joint("slider", a, b, at, axis)
+
+    def weld(self, a, b, at):
+        """Bodies `a` and `b` move as one."""
+        return self._joint("weld", a, b, at)
+
+    def spring(self, a, b, at_a, at_b, stiffness, damping=0.0, length=None):
+        """A spring and damper between a point of `a` (None: the ground) and
+        a point of `b`; `length` is its length without force (that at the
+        start when absent)."""
+        self.springs.append({"a": a, "b": int(b), "at_a": [float(v) for v in at_a], "at_b": [float(v) for v in at_b], "stiffness": float(stiffness), "damping": float(damping), "length": length})
+        return self
+
+    def force(self, body, force=(0.0, 0.0, 0.0), torque=(0.0, 0.0, 0.0), at=None):
+        """A steady force on a point of a body (its centre of mass when
+        absent) and a steady torque, in the global axes."""
+        self.forces.append({"body": int(body), "force": [float(v) for v in force], "torque": [float(v) for v in torque], "at": None if at is None else [float(v) for v in at]})
+        return self
+
+    def run(self, dt, steps, every=1):
+        """Step the system (fourth-order Runge-Kutta, the joints kept
+        exactly). Returns `time`, `position` and `velocity` (times x bodies
+        x 3), `orientation` (unit quaternions w, x, y, z),
+        `angular_velocity`, `energy` (kinetic, potential) and
+        `angular_momentum`, recorded every `every` steps."""
+        return _run({"type": "multibody", "bodies": self.bodies, "joints": self.joints, "springs": self.springs, "forces": self.forces, "gravity": self.gravity, "dt": dt, "steps": steps, "every": every})

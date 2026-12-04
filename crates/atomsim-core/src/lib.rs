@@ -13,6 +13,7 @@
 
 pub mod acoustic;
 pub mod blockop;
+pub mod connect;
 pub mod damping;
 pub mod device;
 pub mod eigen;
@@ -28,6 +29,7 @@ pub mod linsolve;
 pub mod material;
 pub mod mech;
 pub mod model;
+pub mod multibody;
 pub mod nonlinear;
 pub mod piezo;
 pub mod plate;

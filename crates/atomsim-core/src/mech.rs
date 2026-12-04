@@ -199,11 +199,11 @@ impl<'m> Mech<'m> {
         (0..self.n_lattice()).any(|d| self.active[d / 3] && !self.free[d])
     }
 
-    fn gather(&self, lattice: &[f64]) -> Vec<f64> {
+    pub(crate) fn gather(&self, lattice: &[f64]) -> Vec<f64> {
         (0..lattice.len()).filter(|d| self.free[*d]).map(|d| lattice[d]).collect()
     }
 
-    fn scatter(&self, x: &[f64], lattice: &mut [f64]) {
+    pub(crate) fn scatter(&self, x: &[f64], lattice: &mut [f64]) {
         let mut q = 0;
         for d in 0..lattice.len() {
             if self.free[d] {
@@ -533,6 +533,20 @@ impl<'m> Mech<'m> {
         self.modal_of(k, nev, shift_hz, prestress.is_none())
     }
 
+    /// The imaginary part of the stiffness on the unknowns: the loss factors
+    /// of the materials. None when no material has one.
+    pub fn loss_matrix(&self) -> Option<Csr<f64>> {
+        let model = self.model;
+        let (_, table) = build_table(&model.grid, &self.classes, |e| if self.k.eidx[e] != 0 { Some(model.mat[e] as u32) } else { None }, |h, mi| {
+            let mat = &model.materials[mi as usize - 1];
+            elastic_brick::<f64>(h, mat.stiffness.as_ref().unwrap(), self.incompatible).iter().map(|v| v * mat.loss_factor).collect()
+        });
+        if table.iter().all(|v| *v == 0.0) {
+            return None;
+        }
+        Some(self.assemble(&BlockOp { table, ..self.k.clone() }))
+    }
+
     /// Eigenfrequencies and shapes with the stiffness `k` on the unknowns
     /// (the tangent stiffness of a deformed or loaded state) and the mass of
     /// the structure. `stable` says that `k` is known to be positive
@@ -677,17 +691,7 @@ impl<'m> Mech<'m> {
         let n = self.n_lattice();
         let k = self.assemble(&self.k);
         let m = self.assemble(&self.m);
-        // imaginary part of the stiffness: the loss factors of the materials
-        let eta_table: Vec<f64> = {
-            let model = self.model;
-            let (_, t) = build_table(&model.grid, &self.classes, |e| if self.k.eidx[e] != 0 { Some(model.mat[e] as u32) } else { None }, |h, mi| {
-                let mat = &model.materials[mi as usize - 1];
-                elastic_brick::<f64>(h, mat.stiffness.as_ref().unwrap(), self.incompatible).iter().map(|v| v * mat.loss_factor).collect()
-            });
-            t
-        };
-        let has_eta = eta_table.iter().any(|v| *v != 0.0);
-        let ki = if has_eta { Some(self.assemble(&BlockOp { table: eta_table, ..self.k.clone() })) } else { None };
+        let ki = self.loss_matrix();
         // materials that relax: their part of the stiffness, to be scaled by the complex modulus of each frequency
         let relaxing: Vec<(usize, Csr<f64>)> = (0..self.model.materials.len())
             .filter(|mi| self.model.materials[*mi].is_solid() && !self.model.materials[*mi].viscoelastic.is_empty())

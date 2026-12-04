@@ -45,6 +45,11 @@
   joints, springs and lumped masses: static, modes, buckling, frequency
   response) and `am.Plate` (thin layered plates, membranes and flat shells:
   static, modes under prestress, buckling).
+- Rigid bodies: `am.Connector` makes a region of the solid one rigid body
+  (a proof mass, a face that stays plane, the pad a torque acts on) and
+  `am.Joint` joins two of them (hinge, slider, ball, weld), in the static,
+  modal and frequency-response studies; `am.Multibody` steps rigid bodies
+  with joints, springs and gravity in time, at any rotation.
 - Piezoelectric devices in time: `piezo_transient` steps the coupled
   equations under a voltage waveform on a terminal (Newmark, any time step)
   and returns the motion, the fields and the charge. `piezo_harmonic` returns

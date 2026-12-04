@@ -564,3 +564,51 @@ def test_plates_and_membranes():
     m, n, h = t1 / t2, e1 / e2, t1 + t2
     curvature = 6 * (a2 - a1) * rise * (1 + m) ** 2 / (h * (3 * (1 + m) ** 2 + (1 + m * n) * (m * m + 1 / (m * n))))
     assert abs(r.deflection[0, 0] + curvature * side**2 / 4) < 1e-6 * curvature * side**2
+
+
+def test_rigid_connectors_and_joints():
+    # the end face of a beam as a rigid body: a moment bends the beam into an arc, M L / E I
+    length, w, t, young = 40 * um, 4 * um, 2 * um, 160e9
+    m = am.Model(cell=[length / 20, w / 4, t / 2])
+    m.add(am.Box([0, 0, 0], [length, w, t]), am.Material("m0", density=2320.0, young=young, poisson=0.0))
+    fixed = [am.Fixed(am.where(x=0.0))]
+    moment = 1e-12
+    r = am.static(m, fixed, connectors=[am.Connector(am.where(x=length), name="end", moment=[0, moment, 0])], device="cpu")
+    inertia = w * t**3 / 12
+    assert abs(r.connector_motion[0, 4] - moment * length / (young * inertia)) < 1e-6 * r.connector_motion[0, 4]
+    assert r.connectors == ["end"] and abs(r.connector_motion[0, 2] + moment * length**2 / (2 * young * inertia)) < 1e-6 * abs(r.connector_motion[0, 2])
+    # held against turning, the end slides: a guided beam (with its shear)
+    guided = am.Connector(am.where(x=length), fixed="abc", force=[0, 0, 1e-6])
+    r = am.static(m, fixed, connectors=[guided], device="cpu")
+    want = 1e-6 * length**3 / (12 * young * inertia) + 1e-6 * length / (5 / 6 * young / 2 * w * t)
+    assert abs(r.connector_motion[0, 2] - want) < 5e-3 * want
+    # a mass on the end lowers the frequency: sqrt(k / (m + 13/35 of the beam)) for the guided end
+    mass = 1e-10
+    heavy = am.Connector(am.where(x=length), fixed="abc", mass=mass)
+    f = am.modal(m, fixed, n_modes=1, connectors=[heavy], device="cpu").frequencies[0]
+    stiffness = 1e-6 / want
+    estimate = math.sqrt(stiffness / (mass + 13 / 35 * 2320 * w * t * length)) / (2 * math.pi)
+    assert abs(f - estimate) < 0.02 * estimate
+    # and the response at that frequency with damping beta K: Q times the static motion
+    q = 50.0
+    h = am.harmonic(m, fixed, [], [f], beta=1 / (q * 2 * math.pi * f), connectors=[am.Connector(am.where(x=length), fixed="abc", mass=mass, force=[0, 0, 1e-6])], device="cpu")
+    assert abs(abs(h.connector_motion[0, 0, 2]) - q * want) < 0.03 * q * want
+
+
+def test_rigid_bodies_in_time():
+    # a rod hinged at one end and let go from the horizontal: the period 4 sqrt(I / m g d) K(sin 45 degrees)
+    mass, length, g = 2e-9, 100 * um, 9.81
+    inertia = mass * length**2 / 12
+    system = am.Multibody(gravity=[0, 0, -g])
+    rod = system.body(mass, [1e-6 * inertia, inertia, inertia], [length / 2, 0, 0], name="rod")
+    system.hinge(None, rod, at=[0, 0, 0], axis=[0, 1, 0])
+    a, b = 1.0, math.sqrt(0.5)
+    for _ in range(40):
+        a, b = (a + b) / 2, math.sqrt(a * b)
+    period = 4 * math.sqrt(mass * length**2 / 3 / (mass * g * length / 2)) * math.pi / (2 * a)
+    r = system.run(dt=period / 2000, steps=2000, every=500)
+    x = r.position[:, rod]
+    assert r.bodies == ["rod"] and x.shape == (5, 3)
+    assert abs(x[-1, 0] - length / 2) < 1e-6 * length and abs(x[2, 0] + length / 2) < 1e-6 * length      # back, and at the far side half way
+    assert abs(x[1, 2] + length / 2) < 1e-6 * length                                                      # at the bottom a quarter of the way
+    assert np.ptp(r.energy.sum(axis=1)) < 1e-8 * mass * g * length and r.violation < 1e-10 * length

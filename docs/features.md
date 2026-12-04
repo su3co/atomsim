@@ -32,7 +32,7 @@ map of the gaps as much as of the coverage.
 | Contact | yes without friction: rigid stops, and faces of the structure across a gap along a grid axis; with the field, a switch through pull-in, onto its stop and back to release |
 | Plasticity, hyperelasticity, viscoelasticity, creep | yes: von Mises with isotropic and kinematic hardening; neo-Hooke, Mooney-Rivlin, Yeoh; relaxing branches in time and frequency; Norton's law |
 | Shell, plate, beam and membrane elements | yes as models of their own: frames of Timoshenko beams with links, joints and lumped masses; thin layered plates, membranes and flat shells (bicubic, with prestress and buckling). Not joined to the solid grid; no curved shells |
-| Rigid connectors, joints, multibody dynamics | no |
+| Rigid connectors, joints, multibody dynamics | yes: regions of the solid as rigid bodies with joints between them (static, modes, frequency response); rigid links and joints in frames; rigid bodies with joints and springs in time, at any rotation. Flexible bodies only in small motion |
 | Fatigue, fracture | yes: stress-life with mean stress and Miner's rule; Weibull's failure probability; the energy release rate of a crack |
 
 ## MEMS

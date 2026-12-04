@@ -127,7 +127,7 @@ class Result:
 def _complex_keys(study):
     t = (study or {}).get("type")
     if t == "harmonic":
-        return ("probe_", "displacement_")
+        return ("probe_", "displacement_", "connector_motion")
     if t == "bias_response":
         return ("admittance", "probe_")
     if t == "frame":
