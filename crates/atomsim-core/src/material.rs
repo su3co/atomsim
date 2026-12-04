@@ -210,7 +210,7 @@ pub struct Plasticity {
     pub kinematic: f64,
 }
 
-/// A rubber-like material (see [`Law::Hyper`]). The small-strain shear
+/// A rubber-like material (see [`crate::nonlinear::Law::Hyper`]). The small-strain shear
 /// modulus is `2 (c10 + c01)`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Hyperelastic {
