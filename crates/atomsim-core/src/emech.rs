@@ -11,6 +11,7 @@ use crate::linsolve::Direct;
 use crate::mech::{Mech, ModalResult};
 use crate::model::Region;
 use anyhow::{Result, bail};
+use num_complex::Complex64;
 
 pub struct Emech<'a, 'm> {
     pub mech: &'a Mech<'m>,
@@ -54,6 +55,23 @@ pub struct Motional {
     pub cm: f64,
     /// Resonance frequency with the electrostatic softening (Hz).
     pub freq: f64,
+}
+
+/// The response of a biased structure to a small voltage on one terminal,
+/// in the basis of its modes.
+#[derive(Clone, Debug)]
+pub struct SmallSignal {
+    /// Admittance of the terminal at each frequency (S).
+    pub admittance: Vec<Complex64>,
+    /// Amplitude of each mode per volt, at each frequency.
+    pub amplitudes: Vec<Vec<Complex64>>,
+    /// Capacitance of the terminal at the bias state (F).
+    pub c0: f64,
+    /// Transduction factor of each mode (C per unit modal amplitude; also
+    /// the modal force per volt).
+    pub eta: Vec<f64>,
+    /// Eigenfrequencies with the field in place (Hz).
+    pub freqs: Vec<f64>,
 }
 
 impl<'a, 'm> Emech<'a, 'm> {
@@ -236,6 +254,94 @@ impl<'a, 'm> Emech<'a, 'm> {
         Ok(out)
     }
 
+    /// The response to a small voltage on `terminal` on top of the bias
+    /// state `u` (terminal voltages scaled by `scale`), at `freqs` (Hz),
+    /// with the modes `modes` as the basis and the quality factor `q` for
+    /// each. The field couples the modes (its stiffness is a full matrix
+    /// between them) and each to the terminal:
+    ///
+    /// `(Lambda + S - w^2 + i w D) a = eta v`, `charge = C0 v + eta . a`,
+    ///
+    /// so the admittance is `i w (C0 + eta . a / v)`. `S` and `eta` are the
+    /// derivatives of the modal electrostatic forces along the modes and
+    /// against the voltage, by central differences on the moving mesh.
+    pub fn small_signal(&self, u: &[f64], scale: f64, modes: &ModalResult, terminal: usize, freqs: &[f64], q: f64) -> Result<SmallSignal> {
+        let n = self.mech.n_lattice();
+        let nm = modes.shapes.len();
+        if nm == 0 {
+            bail!("the small-signal response needs modes");
+        }
+        if terminal >= self.estat.terminals.len() || self.estat.terminals[terminal].floating {
+            bail!("the small-signal response is seen from a driven terminal");
+        }
+        let h = self.mech.model.grid.min_cell();
+        let project = |f: &[f64]| -> Vec<f64> { modes.shapes.iter().map(|s| crate::sparse::dot(s, f)).collect() };
+        // stiffness of the field between the modes
+        let mut s = vec![0.0; nm * nm];
+        for (j, shape) in modes.shapes.iter().enumerate() {
+            let top = shape.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let a = 1e-3 * h / top;
+            let up: Vec<f64> = (0..n).map(|d| u[d] + a * shape[d]).collect();
+            let dn: Vec<f64> = (0..n).map(|d| u[d] - a * shape[d]).collect();
+            let (fp, fm) = (project(&self.field_and_forces(&up, scale)?.1), project(&self.field_and_forces(&dn, scale)?.1));
+            for i in 0..nm {
+                s[i * nm + j] = -(fp[i] - fm[i]) / (2.0 * a);
+            }
+        }
+        for i in 0..nm {
+            for j in 0..i {
+                let m = 0.5 * (s[i * nm + j] + s[j * nm + i]);
+                s[i * nm + j] = m;
+                s[j * nm + i] = m;
+            }
+        }
+        // force of each mode per volt on the terminal (the forces are quadratic in the voltages: the difference is exact)
+        let moved = u.iter().any(|v| *v != 0.0);
+        let d = if moved { Some(self.estat.mesh_displacement(&self.mech.active, u)?) } else { None };
+        let volts: Vec<f64> = self.estat.terminals.iter().map(|t| t.voltage * scale).collect();
+        let forces_at = |dv: f64| -> Result<Vec<f64>> {
+            let mut v = volts.clone();
+            v[terminal] += dv;
+            let sol = self.estat.solve_volts(&v, d.as_deref())?;
+            let mut f = self.estat.forces(&sol.phi, d.as_deref());
+            for (i, fi) in f.iter_mut().enumerate() {
+                if !self.mech.active[i / 3] {
+                    *fi = 0.0;
+                }
+            }
+            Ok(project(&f))
+        };
+        let (fp, fm) = (forces_at(1.0)?, forces_at(-1.0)?);
+        let eta: Vec<f64> = (0..nm).map(|i| 0.5 * (fp[i] - fm[i])).collect();
+        let c0 = self.estat.capacitance(d.as_deref())?[terminal][terminal];
+        // the modes with the field: eigenvalues of Lambda + S
+        let stiff = |i: usize, j: usize| s[i * nm + j] + if i == j { modes.lambda[i] } else { 0.0 };
+        let top = modes.lambda.iter().fold(1e-300f64, |m, l| m.max(l.abs()));
+        let ev = faer::Mat::<f64>::from_fn(nm, nm, |i, j| stiff(i, j) / top).eigenvalues().map_err(|e| anyhow::anyhow!("the eigenvalues of the biased modes: {e:?}"))?;
+        let mut biased: Vec<f64> = ev.iter().map(|e| (e.re * top).max(0.0).sqrt() / (2.0 * std::f64::consts::PI)).collect();
+        biased.sort_by(|a, b| a.total_cmp(b));
+        let (mut admittance, mut amplitudes) = (vec![], vec![]);
+        for fr in freqs {
+            let w = 2.0 * std::f64::consts::PI * fr;
+            let mut a: Vec<Complex64> = (0..nm * nm).map(|k| {
+                let (i, j) = (k / nm, k % nm);
+                let mut v = Complex64::new(stiff(i, j), 0.0);
+                if i == j {
+                    v += Complex64::new(-w * w, w * stiff(i, i).max(0.0).sqrt() / q);
+                }
+                v
+            }).collect();
+            let mut b: Vec<Complex64> = eta.iter().map(|e| Complex64::new(*e, 0.0)).collect();
+            if !crate::scalar::dense_solve(&mut a, nm, &mut b, 1) {
+                bail!("the small-signal response is singular at {fr} Hz: give the modes a finite quality factor");
+            }
+            let motion: Complex64 = eta.iter().zip(&b).map(|(e, x)| x * *e).sum();
+            admittance.push(Complex64::new(0.0, w) * (motion + c0));
+            amplitudes.push(b);
+        }
+        Ok(SmallSignal { admittance, amplitudes, c0, eta, freqs: biased })
+    }
+
     /// Equivalent circuit of mode `mode` seen from terminal `terminal` at
     /// the bias state `u` (terminal voltages scaled by `scale`), with quality
     /// factor `q`.
@@ -363,5 +469,22 @@ mod tests {
         let fs = 1.0 / (2.0 * std::f64::consts::PI * (mo.lm * mo.cm).sqrt());
         assert!((fs - mo.freq).abs() < 1e-9 * fs);
         assert!(mo.freq < modes.freqs[0]);
+        // the response to a small voltage on top of the bias, with all six modes as the basis: the plate on its
+        // spring softened by the field, i w (C0 + eta^2 / (k - w^2 + i w sqrt(k) / Q))
+        let q = 50.0;
+        let lam = modes.lambda[0] + exact;
+        let f0 = lam.sqrt() / (2.0 * std::f64::consts::PI);
+        let freqs = [0.2 * f0, 0.98 * f0, f0, 1.03 * f0, 3.0 * f0];
+        let ss = em.small_signal(&b.u, v, &all, 1, &freqs, q).unwrap();
+        for (fr, y) in freqs.iter().zip(&ss.admittance) {
+            let w = 2.0 * std::f64::consts::PI * fr;
+            let want = Complex64::new(0.0, w) * (EPS0 * area / gd + eta * eta / Complex64::new(lam - w * w, w * lam.sqrt() / q));
+            assert!((y - want).norm() < 5e-3 * want.norm(), "{y} vs {want} at {fr}");
+        }
+        assert!(ss.freqs.iter().any(|f| (f - f0).abs() < 1e-3 * f0), "{:?} vs {f0}", ss.freqs);
+        // per volt the plate moves by eta / (k - w^2 + ...) times its shape
+        let moved: Complex64 = ss.amplitudes[0].iter().zip(&all.shapes).map(|(a, s)| a * s[3 * plate + 2]).sum();
+        let w = 2.0 * std::f64::consts::PI * freqs[0];
+        assert!((moved.norm() - (eta * phi_p / (lam - w * w)).abs()).abs() < 5e-3 * moved.norm(), "{moved}");
     }
 }

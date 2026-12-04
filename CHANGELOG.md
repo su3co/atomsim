@@ -24,6 +24,13 @@
   (`am.ray_acoustics`). Acoustic conditions have constructors
   (`am.SoundRadiation`, `am.Impedance`, `am.FixedPressure`,
   `am.WallAcceleration`).
+- MEMS: the response of a biased device to a small voltage
+  (`am.bias_response`); piezoresistors (`am.piezoresistive`, doped silicon
+  in the library); electrostriction (`am.electrostriction`) and
+  ferroelectric hysteresis (`am.ferroelectric`); slide-film damping
+  (`am.SlideFilm`) and perforated plates (`am.Perforation`) in the modal
+  study; absorbing layers in the frequency response (`am.harmonic(...,
+  pml=...)`), checked in three dimensions.
 - Piezoelectric devices in time: `piezo_transient` steps the coupled
   equations under a voltage waveform on a terminal (Newmark, any time step)
   and returns the motion, the fields and the charge. `piezo_harmonic` returns

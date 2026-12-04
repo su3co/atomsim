@@ -19,6 +19,8 @@ heat capacity in J/kg/K, expansion in 1e-6/K, conductivity in S/m.
 |---|---|---|---|---|---|---|---|---|
 | `silicon` | solid | 2329 | c11 165.6, c12 63.9, c13 63.9, c33 165.6, c44 79.5 | 11.7, 11.7 | 130 | 700 | 2.6 | 0 |
 | `si_110` | solid | 2329 | c11 194.2, c12 35.25, c13 63.9, c33 165.6, c44 79.5 | 11.7, 11.7 | 130 | 700 | 2.6 | 0 |
+| `p_silicon`, `n_silicon` | solid, piezoresistive | 2329 | as `silicon` | 11.7, 11.7 | 130 | 700 | 2.6 | 12.8, 8.55 |
+| `p_si_110`, `n_si_110` | solid, piezoresistive | 2329 | as `si_110` | 11.7, 11.7 | 130 | 700 | 2.6 | 12.8, 8.55 |
 | `si_iso` | solid | 2329 | c11 217.3, c12 84.52, c13 84.52, c33 217.3, c44 66.41 | 11.7, 11.7 | 130 | 700 | 2.6 | 0 |
 | `polysilicon` | solid | 2320 | c11 182.7, c12 51.52, c13 51.52, c33 182.7, c44 65.57 | 11.7, 11.7 | 34 | 678 | 2.6 | 0 |
 | `sio2` | solid | 2200 | c11 75.24, c12 15.41, c13 15.41, c33 75.24, c44 29.91 | 3.9, 3.9 | 1.4 | 730 | 0.5 | 0 |
@@ -51,9 +53,23 @@ Piezoelectric matrices (C/m^2, poled along z):
 | `pzt5h` | -6.62281 | 23.2403 | 17.0345 |
 | `zno` | -0.573 | 1.32 | -0.48 |
 
+Piezoresistive coefficients (1e-11 / Pa, crystal axes; lightly doped
+silicon at room temperature, 7.8 ohm cm p-type and 11.7 ohm cm n-type):
+
+| Name | pi11 | pi12 | pi44 | along <110> | across <110> |
+|---|---|---|---|---|---|
+| `p_silicon` | 6.6 | -1.1 | 138.1 | 71.8 | -66.3 |
+| `n_silicon` | -102.2 | 53.4 | -13.6 | -31.2 | -17.6 |
+
+`p_si_110` and `n_si_110` are the same crystals turned by 45 degrees about
+z, with the matrix turned too: a resistor along x lies along <110>. The
+coefficients fall with doping and temperature; set your own with
+`piezoresistive=` (the 6 x 6 matrix).
+
 ## Sources
 
 - Silicon: M. A. Hopcroft, W. D. Nix and T. W. Kenny, J. Microelectromech. Syst. 19, 229 (2010).
+- Piezoresistance of silicon: C. S. Smith, Phys. Rev. 94, 42 (1954).
 - Aluminium nitride: K. Tsubouchi and N. Mikoshiba, IEEE Trans. Sonics Ultrason. 32, 634 (1985).
 - PZT-5H: the constants of D. Berlincourt, as tabulated by piezoelectric ceramic manufacturers.
 - Zinc oxide: commonly tabulated bulk constants.
@@ -83,6 +99,9 @@ Piezoelectric matrices (C/m^2, poled along z):
 | `heat_ratio` | | ratio of the specific heats of a gas (1.4 for air): thermal loss of sound in narrow gaps and pores |
 | `narrow` | `{"shape": "slit", "height"}` or `{"shape": "circular", "radius"}` | a fluid confined in a gap or duct: sound with its viscous and thermal boundary layers |
 | `porous` | `{"porosity", "resistivity", "tortuosity", "viscous_length", "thermal_length"}` | a porous absorber with a rigid frame, saturated by this fluid |
+| `electrostriction` | m^2/V^2, two values | strain `M11 E^2` along a field and `M12 E^2` across it |
+| `ferroelectric` | `{"saturation", "remanent", "coercive", "axis", "strain"}` | hysteresis of the polarization (C/m^2, V/m) along an axis, and its strain `Q11 P^2`, `Q12 P^2` (m^4/C^2) |
+| `piezoresistive` | 1/Pa, 6 x 6 | relative change of the resistivity tensor per stress |
 
 `dT` is the temperature above 293.15 K. The library gives no temperature
 coefficients: they depend on doping, orientation and film, so they are set

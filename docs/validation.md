@@ -56,8 +56,25 @@ Output of `atomsim validate` on the CPU:
 | Its travel time | 88.75303 ms | 88.75407 ms | 0.001 % |
 | Sound intensity of a source and its echo from a floor | 1.108992 mW/m^2 | 1.104828 mW/m^2 | 0.377 % |
 | Arrival time of the echo | 37.31388 ms | 37.31424 ms | 0.001 % |
+| Slide-film Q of a plate on a spring (Stokes flow with slip) | 724.8472 | 724.8472 | 0.000 % |
+| Its drag against plain Couette flow with slip | 5.387076 Pa s/m | 5.386905 Pa s/m | 0.003 % |
+| Squeeze-film Q of a perforated plate (Reynolds series with leaking holes) | 4.868238 | 4.851237 | 0.350 % |
+| Electrostriction: thickening of a slab | 10.00000 nm | 10.00000 nm | 0.000 % |
+| Its sideways contraction | -15.00000 nm | -15.00000 nm | 0.000 % |
+| Ferroelectric loop: remanent polarization | 0.2000000 C/m^2 | 0.2000000 C/m^2 | 0.000 % |
+| Charge left on the electrode at zero volts | 20.00000 pC | 20.00000 pC | 0.000 % |
+| Coercive field | 10.00000 MV/m | 10.00000 MV/m | 0.000 % |
+| Energy lost in one loop | 1.196166 nJ | 1.196166 nJ | 0.000 % |
+| Strain of the polarization at the top of the loop | 8.048325 nm | 8.048325 nm | 0.000 % |
+| Piezoresistor along <110> under 100 MPa of tension | 7.180000 % | 7.180000 % | 0.000 % |
+| The same pressed from the side | 6.630000 % | 6.630000 % | 0.000 % |
+| Small-signal capacitance of a biased plate on a spring | 0.5400339 fF | 0.5407047 fF | 0.124 % |
+| Its capacitance with the plate held | 0.4711740 fF | 0.4711740 fF | 0.000 % |
+| Wave of a swelling inclusion into absorbing layers, three-dimensional: in phase | 15.09377 pm | 15.23579 pm | 0.932 % |
+| And a quarter period behind | -9.678611 pm | -9.718899 pm | 0.415 % |
 
-42 of 42 checks pass their tolerance.
+59 of 59 checks pass their tolerance (one more check of the electrostriction
+case, that the slab stays free of stress, is not listed).
 
 ## What each case shows
 
@@ -133,6 +150,39 @@ Output of `atomsim validate` on the CPU:
 - **Room echo**: 200 000 rays from a source; a receiver hears the direct
   sound and the echo from a floor that takes 30 % of the power:
   `(1 / r1^2 + 0.7 / r2^2) / 4 pi` per watt, and the echo at `r2 / c`.
+- **Slide film**: the plate of the squeeze-film case slides on the gas under
+  it, at a tenth of an atmosphere: `Q = w m / c` with the drag of Stokes flow
+  between two walls that the gas slips on,
+  `mu q (cosh + s q sinh) / ((1 + s^2 q^2) sinh + 2 s q cosh)` of `q g`,
+  `q = sqrt(i w rho / mu)`; at this frequency it is Couette's
+  `mu / (g + 2 s)` within 0.003 %.
+- **Perforated plate**: the same plate bounces, with holes of 2 um radius
+  every 10 um: the sine series of the Reynolds equation with the leak of the
+  holes, each draining its cell (Bao, Yang, Sun and Fang 2003). The holes
+  lower the damping twelve times.
+- **Electrostriction**: a free slab in the field `V / t` strains by
+  `M11 E^2` along it and `M12 E^2` across.
+- **Ferroelectric loop**: a slab taken to five coercive fields and back and
+  forth. At zero volts the remanent polarization is left, as charge on the
+  electrodes; the polarization changes sign at the coercive field; the area
+  of the loop of charge against voltage is the energy lost; and the strain
+  `Q11 P^2` thickens the slab at the top of the loop.
+- **Piezoresistor**: p-type silicon along <110> with Smith's coefficients:
+  `(pi11 + pi12 + pi44) / 2` along the current, `(pi11 + pi12 - pi44) / 2`
+  across it.
+- **Small signal at a bias**: the plate of the pull-in case at 60 % of its
+  pull-in voltage. Far below resonance its admittance is that of the slope
+  of the charge-voltage curve, `C + (dC/dx V)^2 / (k - eps A V^2 / g^3)`.
+  Unit test: the admittance through and beyond the resonance within 0.5 %.
+- **Radiating inclusion**: a ball that swells and shrinks in an elastic
+  space, one eighth of it between three symmetry planes and three absorbing
+  layers. Outside the ball the displacement is
+  `-B (1 + i k r) exp(-i k r) / r^2`,
+  `B = S (exp(i k a) - (1 + i k a) sin(k a) / (k a))`,
+  `S = 3 K strain a / (rho w^2)`: the static field of Eshelby's inclusion at
+  low frequency, a spherical pressure wave at this one (`k a = 1`). Without
+  the layers the wave returns from the faces of the block and the field is
+  another.
 
 ## Further checks in the unit tests
 
@@ -152,6 +202,8 @@ Output of `atomsim validate` on the CPU:
 | Confined fluids | slit and duct between Poiseuille flow with isothermal gas and the free fluid with wall losses; the absorber between Darcy's law and the tortuous fluid; Miki's fit in its two published forms |
 | Rays | Snell's law and the transmitted power between air and water; total reflection beyond 13.4 degrees |
 | Anchor loss | a rod radiating into a softer rod that ends in an absorbing layer: `Q = pi / ln(1/R)` within 3 % |
+| Films | a perforated plate far from its edges against the drainage of one cell; a long perforated strip against `(12 mu l^2 / h^3)(a - 2 l tanh(a / 2l))`; the gas carried along by a sliding plate, a third of the film; Stokes's depth at high frequency |
+| Materials | piezoresistive matrix turned to <110>: 71.8 and -66.3 for p-type silicon; the ferroelectric branches at zero and coercive field |
 
 ## Sources
 

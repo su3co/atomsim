@@ -54,7 +54,8 @@ e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,
 (six values), `sound_speed`, `viscosity`, `dielectric_loss`, `piezo_loss`,
 `tc_stiffness` (two values), `tc_resistivity`, `tc_thermal_conductivity`,
 `emissivity`, `phase_change` (melting temperature, latent heat, half width
-of the melting range), `heat_ratio`, `narrow`, `porous`. The [materials page](../modules/materials.md) has
+of the melting range), `heat_ratio`, `narrow`, `porous`, `electrostriction`
+(two values), `ferroelectric`, `piezoresistive` (6 x 6). The [materials page](../modules/materials.md) has
 units and meaning.
 
 A model may have a `temperature` (K): the materials are then taken at that
@@ -68,13 +69,17 @@ optional.
 | `type` | Fields (defaults in parentheses) |
 |---|---|
 | `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `tol` (1e-8), `max_iter` |
-| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film`, `pml`, `rotation` (three rates in rad/s) |
-| `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields` |
+| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s) |
+| `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml` |
 | `transient` | `fixed`, `loads`, `signal`, `steps` or `duration`, `method` (`explicit`, `implicit`), `cfl` (0.9), `dt`, `absorbing`, `damping` (`{"alpha", "beta"}`, implicit), `probes`, `snapshots` |
 | `electrostatics` | `terminals`, `domain` |
 | `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
 | `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads` |
 | `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells) |
+| `bias_response` | `fixed`, `terminals`, `domain`, `scale` (1), `terminal` (index), `freqs`, `n_modes` (6), `q`, `loads`, `probes` |
+| `electrostriction` | `fixed`, `terminals`, `domain`, `loads` |
+| `ferroelectric` | `terminals`, `domain`, `scales`, `fixed`, `probes` |
+| `piezoresistive` | `fixed`, `loads`, `terminals`, `probes` |
 | `piezo` | `analysis` (`static`, `modal`, `admittance`, `transient`), `fixed`, `terminals`, `loads`, `n_modes`, `port`, `shift_hz`, `freqs`, `damping`, `probes`, `fields`; for `transient`: `signal`, `volts`, `dt`, `steps` or `duration`, `snapshots` |
 | `thermal` | `bcs`, `dt`, `steps`, `probes`, `initial` (0), `reference` (293.15: the absolute temperature of the study's zero) |
 | `joule` | `terminals`, `bcs`, `fixed`, `reference` |

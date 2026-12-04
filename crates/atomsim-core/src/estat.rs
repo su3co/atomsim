@@ -238,6 +238,130 @@ impl<'m> Estat<'m> {
         Ok(EstatSolution { phi, volts: v, charges, energy })
     }
 
+    /// A voltage history on a model with ferroelectrics: at each step the
+    /// driven terminals are at their voltages times `scales[step]`, and the
+    /// polarization of every ferroelectric element follows its hysteresis
+    /// loop from where the step before left it (from zero at the start, or
+    /// from `start`, per element). The field equation, nonlinear in the
+    /// potential, is solved by Newton's method with a line search. `visit`
+    /// receives the step, the potential, the charge on each terminal and
+    /// the polarization of each element along its axis.
+    pub fn ferroelectric(&self, scales: &[f64], start: Option<&[f64]>, visit: &mut dyn FnMut(usize, &[f64], &[f64], &[f64])) -> Result<()> {
+        let model = self.model;
+        let g = &model.grid;
+        let n = g.n_nodes();
+        if self.terminals.iter().any(|t| t.floating) {
+            bail!("the ferroelectric study takes driven terminals only");
+        }
+        // the ferroelectric elements, their axes and volumes
+        let ferro: Vec<(usize, &crate::material::Ferroelectric, [f64; 3], f64)> =
+            (0..g.n_elems()).filter(|e| self.domain[*e]).filter_map(|e| model.material(e).and_then(|m| m.ferroelectric.as_ref()).map(|f| (e, f, f.direction(), model.fill[e] as f64))).collect();
+        if ferro.is_empty() {
+            bail!("no material of the electrostatic domain is ferroelectric");
+        }
+        // slope operator: (axis . g_a)(axis . g_b) / V per element, scaled by dP/dE
+        let key = |e: usize| model.material(e).filter(|m| self.domain[e] && m.ferroelectric.is_some()).map(|_| model.mat[e] as u32);
+        let (sidx, stable) = build_table(g, &self.classes, key, |h, m| {
+            let axis = model.materials[m as usize - 1].ferroelectric.as_ref().unwrap().direction();
+            let ga: Vec<f64> = (0..8).map(|a| (0..3).map(|i| axis[i] * crate::element::area_vector(h, a)[i]).sum()).collect();
+            let vol = h[0] * h[1] * h[2];
+            (0..64).map(|q| ga[q / 8] * ga[q % 8] / vol).collect()
+        });
+        let free: Vec<bool> = (0..n).map(|i| self.active[i] && self.term[i] < 0).collect();
+        let (map, nfree) = number_free(&free);
+        let k = self.kop.assemble(&map, &map, nfree, nfree);
+        // field along the axis, polarization and slope of each ferroelectric element for a potential
+        let state = |phi: &[f64], before: &[f64]| -> Vec<(f64, f64)> {
+            ferro
+                .iter()
+                .map(|(e, f, axis, _)| {
+                    let h = g.elem_size(*e);
+                    let mut field = 0.0;
+                    for (a, nd) in g.elem_nodes(*e).into_iter().enumerate() {
+                        let gr = crate::element::center_grad(h, a);
+                        field -= phi[nd] * (axis[0] * gr[0] + axis[1] * gr[1] + axis[2] * gr[2]);
+                    }
+                    f.polarization(before[*e], field)
+                })
+                .collect()
+        };
+        // what is out of balance at each node: K phi - int grad N . axis P
+        let residual = |phi: &[f64], pol: &[(f64, f64)]| -> Vec<f64> {
+            let mut r = self.kop.apply_vec(phi);
+            for ((e, _, axis, fill), (p, _)) in ferro.iter().zip(pol) {
+                let h = g.elem_size(*e);
+                for (a, nd) in g.elem_nodes(*e).into_iter().enumerate() {
+                    let ga = crate::element::area_vector(h, a);
+                    r[nd] -= fill * p * (axis[0] * ga[0] + axis[1] * ga[1] + axis[2] * ga[2]);
+                }
+            }
+            r
+        };
+        let norm_free = |r: &[f64]| (0..n).filter(|i| free[*i]).map(|i| r[i] * r[i]).sum::<f64>().sqrt();
+        let mut before = start.map_or(vec![0.0; g.n_elems()], |s| s.to_vec());
+        let mut phi = vec![0.0; n];
+        for (step, scale) in scales.iter().enumerate() {
+            for i in 0..n {
+                if self.term[i] >= 0 {
+                    phi[i] = self.terminals[self.term[i] as usize].voltage * scale;
+                }
+            }
+            let mut pol = state(&phi, &before);
+            let mut r = residual(&phi, &pol);
+            // the scale of the charges: those of the linear dielectric at these voltages, or of the polarization
+            let size = (0..n).filter(|i| self.term[*i] >= 0).map(|i| r[i].abs()).fold(1e-300, f64::max).max(ferro.iter().map(|(e, f, _, _)| f.saturation * g.elem_volume(*e).powf(2.0 / 3.0)).fold(0.0, f64::max));
+            if nfree > 0 {
+                for round in 0..100 {
+                    if norm_free(&r) <= 1e-10 * size {
+                        break;
+                    }
+                    let mut slope = vec![0.0; g.n_elems()];
+                    for ((e, _, _, fill), (_, dp)) in ferro.iter().zip(&pol) {
+                        slope[*e] = fill * dp;
+                    }
+                    let sop = BlockOp { nn: g.nn(), dr: 1, dc: 1, kron: false, eidx: sidx.clone(), escale: slope, table: stable.clone() };
+                    let a = k.add_scaled(1.0, &sop.assemble(&map, &map, nfree, nfree), 1.0);
+                    let rhs: Vec<f64> = (0..n).filter(|i| free[*i]).map(|i| -r[i]).collect();
+                    let x = Direct::cholesky(&a)?.solve(&rhs);
+                    // the longest step that brings the balance closer
+                    let r0 = norm_free(&r);
+                    let mut length = 1.0;
+                    loop {
+                        let mut trial = phi.clone();
+                        let mut q = 0;
+                        for i in 0..n {
+                            if free[i] {
+                                trial[i] += length * x[q];
+                                q += 1;
+                            }
+                        }
+                        let tp = state(&trial, &before);
+                        let tr = residual(&trial, &tp);
+                        if norm_free(&tr) <= (1.0 - 1e-4 * length) * r0 || length < 1e-4 {
+                            (phi, pol, r) = (trial, tp, tr);
+                            break;
+                        }
+                        length *= 0.5;
+                    }
+                    if round == 99 {
+                        bail!("step {step} of the ferroelectric study did not settle (charge out of balance by {:.2e} of its scale): take smaller voltage steps", norm_free(&r) / size);
+                    }
+                }
+            }
+            let mut charges = vec![0.0; self.terminals.len()];
+            for i in 0..n {
+                if self.term[i] >= 0 {
+                    charges[self.term[i] as usize] += r[i];
+                }
+            }
+            for ((e, _, _, _), (p, _)) in ferro.iter().zip(&pol) {
+                before[*e] = *p;
+            }
+            visit(step, &phi, &charges, &before);
+        }
+        Ok(())
+    }
+
     /// The Maxwell capacitance matrix (F) between the terminals: `C[i][j]`
     /// is the charge on terminal `i` for one volt on terminal `j` with the
     /// others grounded. Floating terminals are treated as driven here.

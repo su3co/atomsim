@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates"]
 }
 
 /// Run one case (see [`names`]).
@@ -571,6 +571,237 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 chk("arrival time of the echo", latest, echo / 343.2, 1e-3, "s"),
             ]
         }
+        "slide-film" | "perforated-film" => {
+            // a stiff plate under a soft layer that is fixed on top: the plate slides, or bounces, on the gas below it
+            let (lp, wp, tp, ls, gap) = (200e-6, 100e-6, 2e-6, 2e-6, 2e-6);
+            let sliding = name == "slide-film";
+            let study = if sliding {
+                format!(r#""fixed": [{{"dofs": "yz"}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}], "slide": [{{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "face": "z-", "gap": {gap}, "pressure": 10132.5}}]"#, top = tp + ls)
+            } else {
+                format!(
+                    r#""fixed": [{{"dofs": "xy"}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}],
+                       "film": {{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "face": "z-", "gap": {gap}, "mean_free_path": 0, "perforation": {{"pitch": 1e-5, "radius": 2e-6, "thickness": {tp}}}}}"#,
+                    top = tp + ls
+                )
+            };
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lp},{wp},{top}], "cell": [{hx}, {hy}, 1e-6]}},
+                        "materials": {{"plate0": {{"density": 2700, "stiffness": [[1e12,0,0,0,0,0],[0,1e12,0,0,0,0],[0,0,1e12,0,0,0],[0,0,0,5e11,0,0],[0,0,0,0,5e11,0],[0,0,0,0,0,5e11]]}},
+                                       "soft0": {{"density": 1000, "stiffness": [[1e4,0,0,0,0,0],[0,1e4,0,0,0,0],[0,0,1e4,0,0,0],[0,0,0,5e3,0,0],[0,0,0,0,5e3,0],[0,0,0,0,0,5e3]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lp},{wp},{tp}], "material": "plate0"}},
+                                   {{"type": "box", "min": [0,0,{tp}], "max": [{lp},{wp},{top}], "material": "soft0"}}]}},
+                        "study": {{"type": "modal", "method": "direct", "n_modes": 1, {study}}}}}"#,
+                    top = tp + ls,
+                    hx = lp / 48.0,
+                    hy = wp / 24.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let w1 = 2.0 * PI * fi(&out, "frequencies", 0);
+            let mu = 1.81e-5;
+            if sliding {
+                // the gas at a tenth of an atmosphere: it slips on both walls by ten times 68 nm, and follows the
+                // plate through the whole gap (Stokes: mu q coth(q g) with slip)
+                let (slip, rho) = (68e-8, 0.1204);
+                let q = num_complex::Complex64::new(0.0, w1 * rho / mu).sqrt();
+                let (ch, sh) = ((q * gap).cosh(), (q * gap).sinh());
+                let drag = (mu * q * (ch + slip * q * sh) / ((1.0 + slip * slip * q * q) * sh + 2.0 * slip * q * ch)).re;
+                // displacement of the plate along x in the mode of unit modal mass
+                let phi = out.arrays["modes"].data[0];
+                vec![chk("slide-film Q of a plate on a spring (Stokes flow with slip)", fi(&out, "q_slide", 0), w1 / (drag * lp * wp * phi * phi), 2e-3, ""), chk("its drag against plain Couette flow with slip", drag, mu / (gap + 2.0 * slip), 2e-3, "Pa s/m")]
+            } else {
+                // each hole drains the cell around it (Bao and others 2003): the leak of the film
+                let cell = 1e-5 / PI.sqrt();
+                let beta: f64 = 2e-6 / cell;
+                let leak = 1.0 / (3.0 * mu * cell * cell * (4.0 * beta * beta - beta.powi(4) - 4.0 * beta.ln() - 3.0) / (2.0 * gap.powi(3)) + 8.0 * mu * (tp + 3.0 * PI * 2e-6 / 8.0) / (beta * beta * 4e-12));
+                let (c, _) = crate::damping::perforated_plate_film(lp, wp, gap, mu, 101_325.0, w1, leak);
+                let phi = out.arrays["modes"].data[2];
+                vec![chk("squeeze-film Q of a perforated plate (Reynolds series with leaking holes)", fi(&out, "q_film", 0), w1 / (c * phi * phi), 0.03, "")]
+            }
+        }
+        "electrostriction" => {
+            // a slab between two electrodes, free to strain: M11 E^2 along the field, M12 E^2 across
+            let (a, tt, volts, m11, m12) = (10e-6, 2e-6, 100.0f64, 2e-18, -0.6e-18);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{a},{a},{tt}], "cell": [{h}, {h}, {hz}]}},
+                        "materials": {{"relaxor": {{"density": 7800, "permittivity": [[2000,0,0],[0,2000,0],[0,0,2000]], "electrostriction": [{m11}, {m12}],
+                                        "stiffness": [[1.2e11,6e10,6e10,0,0,0],[6e10,1.2e11,6e10,0,0,0],[6e10,6e10,1.2e11,0,0,0],[0,0,0,3e10,0,0],[0,0,0,0,3e10,0],[0,0,0,0,0,3e10]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{a},{a},{tt}], "material": "relaxor"}}]}},
+                        "study": {{"type": "electrostriction",
+                            "terminals": [{{"name": "bottom", "region": {{"min": [-1,-1,0], "max": [1,1,0]}}}}, {{"name": "top", "region": {{"min": [-1,-1,{tt}], "max": [1,1,{tt}]}}, "voltage": {volts}}}],
+                            "fixed": [{{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "dofs": "z"}}, {{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "dofs": "x"}}, {{"region": {{"min": [-1,0,-1], "max": [1,0,1]}}, "dofs": "y"}}]}}}}"#,
+                    h = a / 4.0,
+                    hz = tt / 2.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let u = &out.arrays["displacement"];
+            // the far top corner: last node of the lattice
+            let n = u.data.len();
+            let field = volts / tt;
+            vec![chk("electrostriction: thickening of a slab", u.data[n - 1], m11 * field * field * tt, 1e-9, "m"), chk("its sideways contraction", u.data[n - 3], m12 * field * field * a, 1e-9, "m"), chk("it stays free of stress", 1.0 + f(&out, "max_von_mises") / 1e6, 1.0, 1e-6, "")]
+        }
+        "ferroelectric-loop" => {
+            // a slab of a ferroelectric taken to five coercive fields, back and forth
+            let (a, tt, ps, pr, ec, er, q11) = (10e-6, 1e-6, 0.3f64, 0.2f64, 1e7f64, 500.0, 0.09);
+            let em = 5.0 * ec;
+            let per = 200usize;
+            // up, down, up: the last 4 * per steps are one closed loop
+            let scales: Vec<f64> = (1..=per).map(|i| i as f64 / per as f64).chain((1..=2 * per).map(|i| 1.0 - i as f64 / per as f64)).chain((1..=2 * per).map(|i| -1.0 + i as f64 / per as f64)).collect();
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{a},{a},{tt}], "cell": [{h}, {h}, {hz}]}},
+                        "materials": {{"pzt0": {{"density": 7500, "permittivity": [[{er},0,0],[0,{er},0],[0,0,{er}]], "ferroelectric": {{"saturation": {ps}, "remanent": {pr}, "coercive": {ec}, "strain": [{q11}, -0.04]}},
+                                        "stiffness": [[1.2e11,6e10,6e10,0,0,0],[6e10,1.2e11,6e10,0,0,0],[6e10,6e10,1.2e11,0,0,0],[0,0,0,3e10,0,0],[0,0,0,0,3e10,0],[0,0,0,0,0,3e10]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{a},{a},{tt}], "material": "pzt0"}}]}},
+                        "study": {{"type": "ferroelectric", "scales": {scales:?},
+                            "terminals": [{{"name": "bottom", "region": {{"min": [-1,-1,0], "max": [1,1,0]}}}}, {{"name": "top", "region": {{"min": [-1,-1,{tt}], "max": [1,1,{tt}]}}, "voltage": {volts}}}],
+                            "fixed": [{{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "dofs": "z"}}, {{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "dofs": "x"}}, {{"region": {{"min": [-1,0,-1], "max": [1,0,1]}}, "dofs": "y"}}],
+                            "probes": [{{"name": "top", "region": {{"min": [-1,-1,{tt}], "max": [1,1,{tt}]}}}}]}}}}"#,
+                    h = a / 2.0,
+                    hz = tt / 2.0,
+                    volts = em * tt
+                ),
+                dev,
+                is_gpu,
+            )?;
+            // (a positive top electrode makes a field down the axis: the polarization is negative on the way up)
+            let charge: Vec<f64> = out.arrays["charges"].data.iter().step_by(2).copied().collect();
+            let pol = &out.arrays["mean_polarization"].data;
+            let area = a * a;
+            // the first return to zero volts: the remanent polarization
+            let at_zero = 2 * per - 1;
+            // further down, where the polarization changes sign
+            let cross = (at_zero..3 * per).find(|i| pol[*i] >= 0.0).unwrap();
+            let frac = pol[cross - 1] / (pol[cross - 1] - pol[cross]);
+            let coercive = -(scales[cross - 1] + frac * (scales[cross] - scales[cross - 1])) * em;
+            // energy lost in the closed loop: the area of charge against voltage
+            let first = per - 1;
+            let mut loss = 0.0;
+            for i in first + 1..scales.len() {
+                loss += 0.5 * (scales[i] + scales[i - 1]) * em * tt * (charge[i] - charge[i - 1]);
+            }
+            let width = ec / ((1.0 + pr / ps) / (1.0 - pr / ps)).ln();
+            let p_top = ps * ((em - ec) / (2.0 * width)).tanh();
+            // the loop between -Em and Em: two branches and two flat ends 2 Ec long
+            let branch = |e: f64| 2.0 * width * ps * ((e + ec) / (2.0 * width)).cosh().ln();
+            let area_loop = 2.0 * (p_top * 2.0 * ec + branch(em - 2.0 * ec) - branch(-em));
+            let lift = out.arrays["probe_top"].data[3 * (scales.len() - 1) + 2];
+            vec![
+                chk("ferroelectric loop: remanent polarization", pol[at_zero].abs(), pr, 1e-6, "C/m^2"),
+                chk("charge left on the electrode at zero volts", charge[at_zero].abs(), pr * area, 1e-6, "C"),
+                chk("coercive field", coercive, ec, 2e-3, "V/m"),
+                chk("energy lost in one loop", loss.abs(), area_loop * area * tt, 5e-3, "J"),
+                chk("strain of the polarization at the top of the loop", lift, q11 * p_top * p_top * tt, 1e-6, "m"),
+            ]
+        }
+        "piezoresistor" => {
+            // a p-type silicon resistor along <110>, pulled along its length and pressed from the side with 100 MPa
+            let (lb, wb) = (40e-6, 4e-6);
+            let run_one = |face: &str, pressure: f64| -> Result<f64> {
+                let out = run_json(
+                    &format!(
+                        r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lb},{wb},{wb}], "cell": [{h}, {wb}, {wb}]}}, "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lb},{wb},{wb}], "material": "p_si_110"}}]}},
+                            "study": {{"type": "piezoresistive", "loads": [{{"type": "pressure", "region": {{}}, "face": "{face}", "pressure": {pressure}}}],
+                                "fixed": [{{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "dofs": "x"}}, {{"region": {{"min": [-1,0,-1], "max": [1,0,1]}}, "dofs": "y"}}, {{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "dofs": "z"}}],
+                                "terminals": [{{"name": "a", "region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "voltage": 1}}, {{"name": "b", "region": {{"min": [{lb},-1,-1], "max": [{lb},1,1]}}, "voltage": 0}}]}}}}"#,
+                        h = lb / 10.0
+                    ),
+                    dev,
+                    is_gpu,
+                )?;
+                Ok(f(&out, "resistance_change"))
+            };
+            // Smith's coefficients turned to <110>
+            let (p11, p12, p44) = (6.6e-11, -1.1e-11, 138.1e-11);
+            vec![
+                chk("piezoresistor along <110> under 100 MPa of tension", run_one("x+", -1e8)?, 0.5 * (p11 + p12 + p44) * 1e8, 1e-6, ""),
+                chk("the same pressed from the side", run_one("y+", 1e8)?, -0.5 * (p11 + p12 - p44) * 1e8, 1e-6, ""),
+            ]
+        }
+        "bias-response" | "inclusion-radiates" => {
+            if name == "inclusion-radiates" {
+                // a ball that swells in an elastic space, one eighth of it between symmetry planes and absorbing layers
+                let (h, cells, young, nu, rho, alpha) = (1e-6, 18usize, 160e9f64, 0.22f64, 2320.0f64, 1e-5);
+                let (side, radius) = (cells as f64 * h, 5.0 * h);
+                let (lame, shear) = (young * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)), young / (2.0 * (1.0 + nu)));
+                let speed = ((lame + 2.0 * shear) / rho).sqrt();
+                // the ball as the grid has it: the cells whose centre lies in it
+                let inside = (0..cells.pow(3)).filter(|q| {
+                    let c = [(q / (cells * cells)) as f64 + 0.5, ((q / cells) % cells) as f64 + 0.5, (q % cells) as f64 + 0.5];
+                    c[0] * c[0] + c[1] * c[1] + c[2] * c[2] < 25.0
+                });
+                let a = (6.0 * inside.count() as f64 * h * h * h / PI).powf(1.0 / 3.0);
+                let fr = speed / (2.0 * PI * a);
+                let stiff = |extra: &str| {
+                    format!(
+                        r#"{{"density": {rho}{extra}, "stiffness": [[{c11},{c12},{c12},0,0,0],[{c12},{c11},{c12},0,0,0],[{c12},{c12},{c11},0,0,0],[0,0,0,{shear},0,0],[0,0,0,0,{shear},0],[0,0,0,0,0,{shear}]]}}"#,
+                        c11 = lame + 2.0 * shear,
+                        c12 = lame
+                    )
+                };
+                let r = 8.0 * h;
+                let out = run_json(
+                    &format!(
+                        r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{side},{side},{side}], "cell": {h}, "snap": false}}, "materials": {{"medium": {m}, "core": {c}}},
+                            "bodies": [{{"type": "box", "min": [0,0,0], "max": [{side},{side},{side}], "material": "medium"}}, {{"type": "sphere", "center": [0,0,0], "radius": {radius}, "material": "core"}}]}},
+                            "study": {{"type": "harmonic", "freqs": [{fr}], "loads": [{{"type": "thermal", "delta_t": 1}}], "pml": {{"thickness": [[0,{t}],[0,{t}],[0,{t}]], "strength": 6}},
+                                "fixed": [{{"region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "dofs": "x"}}, {{"region": {{"min": [-1,0,-1], "max": [1,0,1]}}, "dofs": "y"}}, {{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "dofs": "z"}}],
+                                "probes": [{{"name": "out", "region": {{"min": [{r},0,0], "max": [{r},0,0]}}}}]}}}}"#,
+                        m = stiff(""),
+                        c = stiff(&format!(r#", "expansion": [{alpha},{alpha},{alpha}]"#)),
+                        t = 8.0 * h
+                    ),
+                    dev,
+                    is_gpu,
+                )?;
+                let d = &out.arrays["probe_out"].data;
+                let (w, i) = (2.0 * PI * fr, num_complex::Complex64::new(0.0, 1.0));
+                let k = w / speed;
+                let s = (3.0 * lame + 2.0 * shear) * alpha * a / (rho * w * w);
+                let b = s * ((i * k * a).exp() - (1.0 + i * k * a) * (k * a).sin() / (k * a));
+                let exact = -b * (1.0 + i * k * r) * (-i * k * r).exp() / (r * r);
+                return Ok(vec![chk("wave of a swelling inclusion into absorbing layers, three-dimensional: in phase", d[0], exact.re, 0.05, "m"), chk("and a quarter period behind", d[1], exact.im, 0.05, "m")]);
+            }
+            // the plate on a spring of the pull-in case, at 60 % of its pull-in voltage, with a small voltage on top
+            let (a, tp, gap, ls, es): (f64, f64, f64, f64, f64) = (10e-6, 1e-6, 2e-6, 2e-6, 1e6);
+            let k = es * a * a / ls;
+            let v = 0.6 * (8.0 * k * gap.powi(3) / (27.0 * EPS0 * a * a)).sqrt();
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{a},{a},{top}], "cell": [5e-6, 5e-6, 0.25e-6]}},
+                        "materials": {{"metal0": {{"density": 2700, "conductor": true, "stiffness": [[1e12,0,0,0,0,0],[0,1e12,0,0,0,0],[0,0,1e12,0,0,0],[0,0,0,5e11,0,0],[0,0,0,0,5e11,0],[0,0,0,0,0,5e11]]}},
+                                       "soft0": {{"density": 1000, "stiffness": [[{es},0,0,0,0,0],[0,{es},0,0,0,0],[0,0,{es},0,0,0],[0,0,0,{gs},0,0],[0,0,0,0,{gs},0],[0,0,0,0,0,{gs}]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{a},{a},{tp}], "material": "metal0"}},
+                                   {{"type": "box", "min": [0,0,{z1}], "max": [{a},{a},{z2}], "material": "metal0"}},
+                                   {{"type": "box", "min": [0,0,{z2}], "max": [{a},{a},{top}], "material": "soft0"}}]}},
+                        "study": {{"type": "bias_response", "scale": {v}, "terminal": 1, "freqs": [10], "n_modes": 6,
+                                   "fixed": [{{"region": {{"min": [-1,-1,0], "max": [1,1,{tp}]}}}}, {{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}],
+                                   "terminals": [{{"name": "bottom", "region": {{"min": [-1,-1,0], "max": [1,1,{tp}]}}, "voltage": 0}},
+                                                 {{"name": "top", "region": {{"min": [-1,-1,{z1}], "max": [1,1,{z2}]}}, "voltage": 1}}],
+                                   "domain": {{"min": [-1,-1,{tp}], "max": [1,1,{z1}]}}}}}}"#,
+                    top = 2.0 * tp + gap + ls,
+                    z1 = tp + gap,
+                    z2 = 2.0 * tp + gap,
+                    gs = es / 2.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            // the gap at the bias: k (g0 - g) = eps A V^2 / (2 g^2)
+            let ea = EPS0 * a * a;
+            let mut g = gap;
+            for _ in 0..60 {
+                g -= (k * (gap - g) - ea * v * v / (2.0 * g * g)) / (-k + ea * v * v / g.powi(3));
+            }
+            // far below the resonance the device is the capacitance dQ/dV of the charge-voltage curve
+            let slow = ea / g + (ea * v / (g * g)).powi(2) / (k - ea * v * v / g.powi(3));
+            vec![chk("small-signal capacitance of a biased plate on a spring", out.arrays["admittance"].data[1] / (2.0 * PI * 10.0), slow, 3e-3, "F"), chk("its capacitance with the plate held", f(&out, "capacitance"), ea / g, 1e-3, "F")]
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -599,6 +830,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 40);
+        assert_eq!(checks, 57);
     }
 }

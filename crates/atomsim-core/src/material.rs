@@ -103,6 +103,17 @@ pub struct Material {
     /// A porous absorber with a rigid frame, saturated by this fluid.
     #[serde(default)]
     pub porous: Option<Porous>,
+    /// Electrostriction (m^2/V^2): a field `E` strains the material by
+    /// `M11 E^2` along itself and `M12 E^2` across.
+    #[serde(default)]
+    pub electrostriction: Option<[f64; 2]>,
+    /// A ferroelectric: its polarization follows a hysteresis loop.
+    #[serde(default)]
+    pub ferroelectric: Option<Ferroelectric>,
+    /// Piezoresistive coefficients (1/Pa), 6 x 6: the relative change of
+    /// the resistivity tensor (`xx, yy, zz, yz, xz, xy`) per stress.
+    #[serde(default)]
+    pub piezoresistive: Option<[[f64; 6]; 6]>,
     /// Scale of the permittivity entries (kept at 1; reserved).
     #[serde(default = "one", skip_serializing)]
     pub(crate) _unit: f64,
@@ -140,6 +151,105 @@ pub struct Porous {
     /// Thermal characteristic length (m); the viscous one when absent.
     #[serde(default)]
     pub thermal_length: Option<f64>,
+}
+
+fn z_axis() -> [f64; 3] {
+    [0.0, 0.0, 1.0]
+}
+
+/// The hysteresis of a ferroelectric along one axis. The saturated loop is
+/// the pair of branches `Ps tanh((E -/+ Ec) / 2 d)`, with `d` set so that
+/// the polarization at zero field is the remanent one; between the branches
+/// the polarization stays where it is, and the linear permittivity of the
+/// material carries the reversible part.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ferroelectric {
+    /// Saturation polarization (C/m^2).
+    pub saturation: f64,
+    /// Remanent polarization (C/m^2): what is left at zero field.
+    pub remanent: f64,
+    /// Coercive field (V/m): where the polarization changes sign.
+    pub coercive: f64,
+    /// The axis along which the polarization switches.
+    #[serde(default = "z_axis")]
+    pub axis: [f64; 3],
+    /// Strain from the polarization (m^4/C^2): `Q11 P^2` along the axis and
+    /// `Q12 P^2` across it. The butterfly loop of an actuator.
+    #[serde(default)]
+    pub strain: Option<[f64; 2]>,
+}
+
+impl Ferroelectric {
+    fn width(&self) -> f64 {
+        let r = self.remanent / self.saturation;
+        self.coercive / ((1.0 + r) / (1.0 - r)).ln()
+    }
+
+    /// The branch of the saturated loop that a rising field follows, and its
+    /// slope.
+    pub fn rising(&self, e: f64) -> (f64, f64) {
+        let d = self.width();
+        let t = ((e - self.coercive) / (2.0 * d)).tanh();
+        (self.saturation * t, self.saturation * (1.0 - t * t) / (2.0 * d))
+    }
+
+    /// The branch that a falling field follows, and its slope.
+    pub fn falling(&self, e: f64) -> (f64, f64) {
+        let d = self.width();
+        let t = ((e + self.coercive) / (2.0 * d)).tanh();
+        (self.saturation * t, self.saturation * (1.0 - t * t) / (2.0 * d))
+    }
+
+    /// The polarization at the field `e` of a material that had the
+    /// polarization `before`, and its slope against the field.
+    pub fn polarization(&self, before: f64, e: f64) -> (f64, f64) {
+        let (low, dlow) = self.rising(e);
+        let (high, dhigh) = self.falling(e);
+        if before < low {
+            (low, dlow)
+        } else if before > high {
+            (high, dhigh)
+        } else {
+            (before, 0.0)
+        }
+    }
+
+    /// Unit vector of the axis.
+    pub fn direction(&self) -> [f64; 3] {
+        let n = (self.axis[0] * self.axis[0] + self.axis[1] * self.axis[1] + self.axis[2] * self.axis[2]).sqrt();
+        [self.axis[0] / n, self.axis[1] / n, self.axis[2] / n]
+    }
+}
+
+/// Piezoresistive matrix of a cubic crystal with its axes along x, y, z:
+/// `pi11` (resistivity along a stress), `pi12` (across it), `pi44` (shear).
+pub fn piezoresistive_cubic(pi11: f64, pi12: f64, pi44: f64) -> [[f64; 6]; 6] {
+    let mut p = [[0.0; 6]; 6];
+    for i in 0..3 {
+        for j in 0..3 {
+            p[i][j] = if i == j { pi11 } else { pi12 };
+        }
+        p[i + 3][i + 3] = pi44;
+    }
+    p
+}
+
+/// A piezoresistive matrix in axes turned by `r`. (Its shear columns hold
+/// twice the tensor components, which are what turns.)
+pub fn rotate_piezoresistive(p: &[[f64; 6]; 6], r: &[[f64; 3]; 3]) -> [[f64; 6]; 6] {
+    let mut t = *p;
+    for row in t.iter_mut() {
+        for v in row[3..].iter_mut() {
+            *v *= 0.5;
+        }
+    }
+    let mut out = rotate_stiffness(&t, r);
+    for row in out.iter_mut() {
+        for v in row[3..].iter_mut() {
+            *v *= 2.0;
+        }
+    }
+    out
 }
 
 /// `I1(z) / I0(z)` of the modified Bessel functions, for a complex argument
@@ -186,6 +296,9 @@ impl Default for Material {
             heat_ratio: 1.0,
             narrow: None,
             porous: None,
+            electrostriction: None,
+            ferroelectric: None,
+            piezoresistive: None,
             _unit: 1.0,
         }
     }
@@ -324,7 +437,35 @@ impl Material {
         let ar = rotate_rank2(&a, r);
         m.expansion = [ar[0][0], ar[1][1], ar[2][2]];
         m.residual_stress = self.residual_stress;
+        if let Some(p) = &self.piezoresistive {
+            m.piezoresistive = Some(rotate_piezoresistive(p, r));
+        }
+        if let Some(f) = &mut m.ferroelectric {
+            let a = f.axis;
+            f.axis = [r[0][0] * a[0] + r[0][1] * a[1] + r[0][2] * a[2], r[1][0] * a[0] + r[1][1] * a[1] + r[1][2] * a[2], r[2][0] * a[0] + r[2][1] * a[1] + r[2][2] * a[2]];
+        }
         m
+    }
+
+    /// The conductivity tensor (`xx, yy, zz, yz, xz, xy`, S/m) under the
+    /// stress `s` (Voigt): the resistivity `rho (1 + Pi s)`, inverted.
+    pub fn conductivity_under(&self, s: &[f64; 6]) -> [f64; 6] {
+        let c = self.conductivity;
+        let Some(pi) = &self.piezoresistive else { return [c, c, c, 0.0, 0.0, 0.0] };
+        let mut d = [0.0; 6];
+        for i in 0..6 {
+            for j in 0..6 {
+                d[i] += pi[i][j] * s[j];
+            }
+        }
+        // relative resistivity: 1 + d, a symmetric 3 x 3 matrix
+        let m = [[1.0 + d[0], d[5], d[4]], [d[5], 1.0 + d[1], d[3]], [d[4], d[3], 1.0 + d[2]]];
+        let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        let inv = |i: usize, j: usize| {
+            let (a, b, cc, dd) = ((i + 1) % 3, (i + 2) % 3, (j + 1) % 3, (j + 2) % 3);
+            (m[a][cc] * m[b][dd] - m[a][dd] * m[b][cc]) / det
+        };
+        [c * inv(0, 0), c * inv(1, 1), c * inv(2, 2), c * inv(1, 2), c * inv(0, 2), c * inv(0, 1)]
     }
     /// The material at the temperature `t` (K): its stiffness, electrical
     /// conductivity and thermal conductivity with their temperature
@@ -386,6 +527,11 @@ impl Material {
         if let Some(p) = &self.porous {
             if !(p.resistivity > 0.0) || !(p.porosity > 0.0 && p.porosity <= 1.0) || !(p.tortuosity >= 1.0) {
                 bail!("material {}: a porous absorber needs a positive flow resistivity, a porosity in (0, 1] and a tortuosity of 1 or more", self.name);
+            }
+        }
+        if let Some(f) = &self.ferroelectric {
+            if !(f.saturation > 0.0 && f.remanent > 0.0 && f.remanent < f.saturation && f.coercive > 0.0) || f.axis.iter().all(|v| *v == 0.0) {
+                bail!("material {}: a ferroelectric needs a coercive field, a remanent polarization below its saturation and an axis", self.name);
             }
         }
         Ok(())
@@ -576,6 +722,11 @@ pub fn library(name: &str) -> Option<Material> {
         "silicon" | "si" | "si_100" => Material { name: "silicon".into(), density: 2329.0, stiffness: Some(cubic_stiffness(165.6e9, 63.9e9, 79.5e9)), ..Default::default() }.with_thermal(130.0, 700.0, 2.6e-6).with_permittivity(11.7),
         // the same crystal on a (100) wafer with x along <110>
         "si_110" => library("silicon")?.rotated(&rot_z(45.0)).named("si_110"),
+        // piezoresistors: lightly doped silicon after Smith (1954), 7.8 and 11.7 ohm cm
+        "p_silicon" => Material { conductivity: 1.0 / 7.8e-2, piezoresistive: Some(piezoresistive_cubic(6.6e-11, -1.1e-11, 138.1e-11)), ..library("silicon")? }.named("p_silicon"),
+        "n_silicon" => Material { conductivity: 1.0 / 11.7e-2, piezoresistive: Some(piezoresistive_cubic(-102.2e-11, 53.4e-11, -13.6e-11)), ..library("silicon")? }.named("n_silicon"),
+        "p_si_110" => library("p_silicon")?.rotated(&rot_z(45.0)).named("p_si_110"),
+        "n_si_110" => library("n_silicon")?.rotated(&rot_z(45.0)).named("n_si_110"),
         "si_iso" => iso("si_iso", 170e9, 0.28, 2329.0).with_thermal(130.0, 700.0, 2.6e-6).with_permittivity(11.7),
         "polysilicon" | "poly" => iso("polysilicon", 160e9, 0.22, 2320.0).with_thermal(34.0, 678.0, 2.6e-6).with_permittivity(11.7),
         "sio2" | "oxide" => iso("sio2", 70e9, 0.17, 2200.0).with_thermal(1.4, 730.0, 0.5e-6).with_permittivity(3.9),
@@ -628,7 +779,7 @@ pub fn library(name: &str) -> Option<Material> {
 
 /// Names of the built-in materials.
 pub fn library_names() -> Vec<&'static str> {
-    vec!["silicon", "si_110", "si_iso", "polysilicon", "sio2", "si3n4", "aluminum", "gold", "copper", "nickel", "tungsten", "molybdenum", "platinum", "su8", "pdms", "aln", "pzt5h", "zno", "air", "water", "vacuum"]
+    vec!["silicon", "si_110", "si_iso", "p_silicon", "n_silicon", "p_si_110", "n_si_110", "polysilicon", "sio2", "si3n4", "aluminum", "gold", "copper", "nickel", "tungsten", "molybdenum", "platinum", "su8", "pdms", "aln", "pzt5h", "zno", "air", "water", "vacuum"]
 }
 
 impl Material {
@@ -728,6 +879,33 @@ mod tests {
         let zc = (rho * bulk).sqrt() / (rho0 * c0);
         assert!((zc.re - (1.0 + 0.070 * 0.1f64.powf(-0.632))).abs() < 2e-3 && (zc.im + 0.107 * 0.1f64.powf(-0.632)).abs() < 2e-3, "{zc}");
         assert!((bessel_ratio(Complex64::new(1e-3, 0.0)).re - 5e-4).abs() < 1e-9 && (bessel_ratio(Complex64::new(500.0, 0.0)).re - (1.0 - 1.0 / 1000.0)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn piezoresistors_along_110() {
+        // p-type silicon along <110>: (pi11 + pi12 + pi44) / 2 along the current and (pi11 + pi12 - pi44) / 2 across
+        let p = library("p_si_110").unwrap().piezoresistive.unwrap();
+        assert!((p[0][0] - 71.8e-11).abs() < 1e-14 && (p[0][1] + 66.3e-11).abs() < 1e-14 && (p[0][2] + 1.1e-11).abs() < 1e-20, "{:?}", p[0]);
+        assert!((p[5][5] - (6.6e-11 + 1.1e-11)).abs() < 1e-20 && (p[3][3] - 138.1e-11).abs() < 1e-20);
+        // 100 MPa along the resistor: 7.18 % more resistance, inverted exactly
+        let m = library("p_si_110").unwrap();
+        let k = m.conductivity_under(&[1e8, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert!((m.conductivity / k[0] - 1.0718).abs() < 1e-12 && k[3] == 0.0);
+        // a shear stress in the plane turns the field out of the direction of the current
+        let k = library("p_silicon").unwrap().conductivity_under(&[0.0, 0.0, 0.0, 0.0, 0.0, 1e8]);
+        assert!((k[5] / k[0] + 0.1381).abs() < 1e-12, "{k:?}");
+    }
+
+    #[test]
+    fn ferroelectric_loop() {
+        let f = Ferroelectric { saturation: 0.3, remanent: 0.2, coercive: 1e6, axis: [0.0, 0.0, 2.0], strain: None };
+        // the falling branch leaves the remanent polarization at zero field, and crosses zero at the coercive field
+        assert!((f.falling(0.0).0 - 0.2).abs() < 1e-15 && f.falling(-1e6).0.abs() < 1e-15 && (f.rising(0.0).0 + 0.2).abs() < 1e-15);
+        // from the remanent state a field with the polarization changes nothing; one against it runs down the
+        // falling branch, through zero at the coercive field
+        assert_eq!(f.polarization(0.2, 0.5e6), (0.2, 0.0));
+        assert!(f.polarization(0.2, -1e6).0.abs() < 1e-15 && f.polarization(0.2, -3e6).0 < -0.15 && f.polarization(0.2, -0.5e6).1 > 0.0);
+        assert!((f.polarization(0.0, 1e9).0 - 0.3).abs() < 1e-12 && f.direction() == [0.0, 0.0, 1.0]);
     }
 
     #[test]

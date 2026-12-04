@@ -223,3 +223,130 @@ def test_ray_acoustics():
     assert abs(z.max() - ((1 + 0.02 * 5) / math.cos(0.3) - 1) / 0.02) < 0.01 and bent.arrays["ray_end"][0, 2] < 1e-9
     straight = am.ray_acoustics(sky, [am.RaySource([0, 0.5, 5], directions=up)], max_time=0.4, device="cpu")
     assert abs(straight.arrays["ray_end"][0, 2] - 20) < 1e-9
+
+
+def plate_on_a_spring(cell_z=0.25 * um):
+    """A stiff plate under a soft layer fixed on top, over a fixed electrode."""
+    a, tp, gap, ls, es = 10 * um, 1 * um, 2 * um, 2 * um, 1e6
+    metal = am.Material("metal0", density=2700.0, young=1e12, poisson=0.0, conductor=True)
+    soft = am.Material("soft0", density=1000.0, young=es, poisson=0.0)
+    m = am.Model(cell=[a / 2, a / 2, cell_z])
+    m.add(am.Box([0, 0, 0], [a, a, tp]), metal)
+    m.add(am.Box([0, 0, tp + gap], [a, a, 2 * tp + gap]), metal)
+    m.add(am.Box([0, 0, 2 * tp + gap], [a, a, 2 * tp + gap + ls]), soft)
+    bottom, top = am.Region([-1, -1, 0], [1, 1, tp]), am.Region([-1, -1, tp + gap], [1, 1, 2 * tp + gap])
+    fixed = [am.Fixed(bottom), am.Fixed(am.where(z=2 * tp + gap + ls))]
+    terminals = [am.Terminal("bottom", bottom, 0.0), am.Terminal("top", top, 1.0)]
+    return m, fixed, terminals, am.Region([-1, -1, tp], [1, 1, tp + gap]), (a, gap, es * a * a / ls)
+
+
+def test_small_signal_response_at_a_bias():
+    model, fixed, terminals, domain, (a, gap, k) = plate_on_a_spring()
+    ea = am.materials.EPS0 * a * a
+    v = 0.6 * math.sqrt(8 * k * gap**3 / (27 * ea))
+    r = am.bias_response(model, fixed, terminals, [10.0], "top", scale=v, domain=domain, probes={"plate": terminals[1]["region"]}, device="cpu")
+    g = gap
+    for _ in range(60):
+        g -= (k * (gap - g) - ea * v * v / (2 * g * g)) / (-k + ea * v * v / g**3)
+    slow = ea / g + (ea * v / g**2) ** 2 / (k - ea * v * v / g**3)
+    y = r.admittance[0]
+    assert np.iscomplexobj(r.admittance) and abs(y.imag / (2 * math.pi * 10.0) - slow) < 3e-3 * slow
+    # per volt the plate moves by dx/dV of the equilibrium curve (six modes hold 99 % of the static motion)
+    dx = (ea * v / g**2) / (k - ea * v * v / g**3)
+    assert abs(abs(r.arrays["probe_plate"][0, 2]) - dx) < 2e-2 * dx
+    assert min(r.frequencies) < min(r.frequencies_unbiased)
+
+
+def test_slide_film_and_perforated_plate():
+    a, tp, ls, gap = 100 * um, 2 * um, 2 * um, 2 * um
+    plate = am.Material("plate0", density=2700.0, young=1e12, poisson=0.0)
+    soft = am.Material("soft0", density=1000.0, young=1e4, poisson=0.0)
+    m = am.Model(cell=[a / 20, a / 20, 1 * um])
+    m.add(am.Box([0, 0, 0], [a, a, tp]), plate)
+    m.add(am.Box([0, 0, tp], [a, a, tp + ls]), soft)
+    top, under = am.where(z=tp + ls), am.where(z=0.0)
+    # the plate slides along x on the gas under it: Couette flow, mu A / g
+    slide = am.SlideFilm(under, "z-", gap, mean_free_path=0.0)
+    r = am.modal(m, [am.Fixed(None, dofs="yz"), am.Fixed(top)], n_modes=1, slide=[slide], device="cpu")
+    w = 2 * math.pi * r.frequencies[0]
+    phi = r.arrays["modes"][0, 0, 0, 0, 0]
+    assert abs(r.q_slide[0] - w / (1.81e-5 * a * a / gap * phi**2)) < 5e-3 * r.q_slide[0]
+    # the plate bounces: holes take most of the squeeze-film damping away
+    solid = am.modal(m, [am.Fixed(None, dofs="xy"), am.Fixed(top)], n_modes=1, film=am.SqueezeFilm(under, "z-", gap), device="cpu")
+    holes = am.SqueezeFilm(under, "z-", gap, perforation=am.Perforation(pitch=10 * um, radius=2 * um, thickness=tp))
+    holed = am.modal(m, [am.Fixed(None, dofs="xy"), am.Fixed(top)], n_modes=1, film=holes, device="cpu")
+    assert holed.q_film[0] > 5 * solid.q_film[0]
+
+
+def slab(material, a=10 * um, t=2 * um, volts=1.0):
+    m = am.Model(cell=[a / 2, a / 2, t / 2])
+    m.add(am.Box([0, 0, 0], [a, a, t]), material)
+    terminals = [am.Terminal("bottom", am.where(z=0.0), 0.0), am.Terminal("top", am.where(z=t), volts)]
+    fixed = [am.Fixed(am.where(z=0.0), dofs="z"), am.Fixed(am.where(x=0.0), dofs="x"), am.Fixed(am.where(y=0.0), dofs="y")]
+    return m, terminals, fixed
+
+
+def test_electrostriction():
+    m11, m12, t, volts = 2e-18, -0.6e-18, 2 * um, 100.0
+    relaxor = am.Material("relaxor", density=7800.0, young=9e10, poisson=0.3, permittivity=2000.0, electrostriction=[m11, m12])
+    model, terminals, fixed = slab(relaxor, t=t, volts=volts)
+    r = am.electrostriction(model, fixed, terminals, device="cpu")
+    u = r.arrays["displacement"]
+    assert abs(u[-1, -1, -1, 2] - m11 * (volts / t) ** 2 * t) < 1e-9 * abs(u[-1, -1, -1, 2])
+    assert abs(u[-1, -1, -1, 0] - m12 * (volts / t) ** 2 * 10 * um) < 1e-9 * abs(u[-1, -1, -1, 0])
+    assert r.max_von_mises < 1e-3
+
+
+def test_ferroelectric_loop():
+    ps, pr, ec, t, a = 0.3, 0.2, 1e7, 1 * um, 10 * um
+    pzt = am.Material("pzt0", density=7500.0, young=9e10, poisson=0.3, permittivity=500.0,
+                      ferroelectric={"saturation": ps, "remanent": pr, "coercive": ec, "strain": [0.09, -0.04]})
+    model, terminals, fixed = slab(pzt, a=a, t=t, volts=5 * ec * t)
+    per = 100
+    scales = np.concatenate([np.linspace(0, 1, per + 1)[1:], np.linspace(1, -1, 2 * per + 1)[1:], np.linspace(-1, 1, 2 * per + 1)[1:]])
+    r = am.ferroelectric(model, terminals, scales, fixed=fixed, probes={"top": am.where(z=t)}, device="cpu")
+    p = r.mean_polarization
+    assert abs(abs(p[2 * per - 1]) - pr) < 1e-6 * pr                       # back at zero volts: the remanent polarization
+    assert abs(abs(r.charges[2 * per - 1, 0]) - pr * a * a) < 1e-6 * pr * a * a
+    assert abs(abs(p[per - 1]) - ps * math.tanh(4 * ec / (2 * ec / math.log(5)))) < 1e-9
+    # the butterfly: the slab is as thick at both ends of the loop, and thinnest where the polarization turns over
+    lift = r.arrays["probe_top"][:, 2]
+    assert abs(lift[per - 1] - lift[3 * per - 1]) < 1e-9 * lift[per - 1] and lift[per:3 * per].min() < 1e-3 * lift[per - 1]
+    # the area of the loop is the energy lost: 4 Ps Ec per volume, less the tails beyond five coercive fields
+    volts = scales * 5 * ec * t
+    q = r.charges[:, 0]
+    loss = abs(np.sum(0.5 * (volts[per:] + volts[per - 1:-1]) * np.diff(q[per - 1:])))
+    assert 0.9 * 4 * ps * ec * a * a * t < loss < 4 * ps * ec * a * a * t
+
+
+def test_piezoresistor():
+    length, side = 40 * um, 4 * um
+    m = am.Model(cell=[length / 10, side, side])
+    m.add(am.Box([0, 0, 0], [length, side, side]), "p_si_110")
+    fixed = [am.Fixed(am.where(x=0.0), dofs="x"), am.Fixed(am.where(y=0.0), dofs="y"), am.Fixed(am.where(z=0.0), dofs="z")]
+    terminals = [am.Terminal("a", am.where(x=0.0), 1.0), am.Terminal("b", am.where(x=length), 0.0)]
+    pull = am.piezoresistive(m, fixed, [am.Pressure(am.Region(), "x+", -1e8)], terminals, probes={"mid": am.where(x=length / 2)}, device="cpu")
+    assert abs(pull.resistance_change - 71.8e-11 * 1e8) < 1e-6 * 0.0718
+    side_load = am.piezoresistive(m, fixed, [am.Pressure(am.Region(), "y+", 1e8)], terminals, device="cpu")
+    assert abs(side_load.resistance_change - 66.3e-11 * 1e8) < 1e-6 * 0.0663
+    assert abs(pull.resistance_unloaded - 7.8e-2 * length / side**2) < 1e-9 * pull.resistance_unloaded
+    assert abs(pull.arrays["probe_mid"][0] - 0.5) < 1e-9
+
+
+def test_elastic_waves_leave_through_absorbing_layers():
+    # a ball that swells in an elastic space: at low frequency the static field of an inclusion,
+    # (1 + nu) / (3 (1 - nu)) strain a^3 / r^2, whatever the size of the block around it
+    h, cells, alpha, nu = 1 * um, 14, 1e-5, 0.22
+    side = cells * h
+    medium = am.Material("medium", density=2320.0, young=160e9, poisson=nu)
+    core = am.Material("core", density=2320.0, young=160e9, poisson=nu, expansion=alpha)
+    m = am.Model(cell=h, min=[0, 0, 0], max=[side] * 3, snap=False)
+    m.add(am.Box([0, 0, 0], [side] * 3), medium)
+    m.add(am.Sphere([0, 0, 0], 5 * h), core)
+    fixed = [am.Fixed(am.where(x=0.0), dofs="x"), am.Fixed(am.where(y=0.0), dofs="y"), am.Fixed(am.where(z=0.0), dofs="z")]
+    speed = math.sqrt(160e9 * (1 - nu) / ((1 + nu) * (1 - 2 * nu)) / 2320.0)
+    f = 0.02 * speed / (2 * math.pi * 5 * h)
+    r = am.harmonic(m, fixed, [am.Thermal(1.0)], [f], probes={"out": am.Region([8 * h, 0, 0], [8 * h, 0, 0])}, pml=am.Pml(x=(0, 5 * h), y=(0, 5 * h), z=(0, 5 * h), strength=60.0), device="cpu")
+    volume = (r.arrays["material"] == 2).sum() * h**3
+    want = (1 + nu) / (3 * (1 - nu)) * alpha * (6 * volume / math.pi) / (8 * h) ** 2
+    assert abs(r.arrays["probe_out"][0, 0].real - want) < 0.08 * want

@@ -3,7 +3,7 @@
 //! [`run`]; `docs/reference/json-spec.md` describes the format.
 
 use crate::acoustic::{Acoustic, AcousticBc};
-use crate::damping::{Pml, SqueezeFilm, anchor_loss, squeeze_film, thermoelastic_q};
+use crate::damping::{Pml, SlideFilm, SqueezeFilm, anchor_loss, slide_film, squeeze_film, thermoelastic_q};
 use crate::device::{Device, Source, signal};
 use crate::element::von_mises;
 use crate::emech::Emech;
@@ -144,6 +144,9 @@ pub enum Study {
         /// Squeeze-film damping.
         #[serde(default)]
         film: Option<SqueezeFilm>,
+        /// Slide-film damping: the gas sheared by faces that move along themselves.
+        #[serde(default)]
+        slide: Vec<SlideFilm>,
         /// Anchor loss into absorbing layers.
         #[serde(default)]
         pml: Option<Pml>,
@@ -175,6 +178,10 @@ pub enum Study {
         fields: Vec<usize>,
         #[serde(default = "yes")]
         incompatible: bool,
+        /// Absorbing layers at the outer faces of the grid: waves that
+        /// reach them leave (the direct solution only).
+        #[serde(default)]
+        pml: Option<Pml>,
     },
     /// Explicit time-domain response (elastic waves, impact, ring-down).
     Transient {
@@ -399,6 +406,71 @@ pub enum Study {
         #[serde(default)]
         snapshots: Vec<usize>,
     },
+    /// The response of a biased electrostatic device to a small voltage on
+    /// one terminal: its admittance and motion against frequency.
+    BiasResponse {
+        fixed: Vec<Fixed>,
+        terminals: Vec<Terminal>,
+        #[serde(default)]
+        domain: Region,
+        /// Factor on the terminal voltages: the bias.
+        #[serde(default = "one_volt")]
+        scale: f64,
+        /// Index of the terminal that carries the small voltage.
+        terminal: usize,
+        freqs: Vec<f64>,
+        /// Modes of the structure taken as the basis.
+        #[serde(default = "six")]
+        n_modes: usize,
+        /// Quality factor of each mode.
+        #[serde(default)]
+        q: Option<f64>,
+        #[serde(default)]
+        loads: Vec<Load>,
+        #[serde(default)]
+        probes: Vec<Probe>,
+        #[serde(default = "yes")]
+        incompatible: bool,
+    },
+    /// The strain a dielectric takes in its own field (electrostriction):
+    /// the field of the terminals, then the static deformation.
+    Electrostriction {
+        fixed: Vec<Fixed>,
+        terminals: Vec<Terminal>,
+        #[serde(default)]
+        domain: Region,
+        #[serde(default)]
+        loads: Vec<Load>,
+        #[serde(default = "yes")]
+        incompatible: bool,
+    },
+    /// A ferroelectric through a voltage history: at each step the
+    /// terminals are at their voltages times `scales[step]`.
+    Ferroelectric {
+        terminals: Vec<Terminal>,
+        #[serde(default)]
+        domain: Region,
+        scales: Vec<f64>,
+        /// With constraints, the motion made by the strain of the
+        /// polarization is solved at each step.
+        #[serde(default)]
+        fixed: Vec<Fixed>,
+        #[serde(default)]
+        probes: Vec<Probe>,
+        #[serde(default = "yes")]
+        incompatible: bool,
+    },
+    /// Piezoresistors: the structure under its loads, then the current
+    /// between the terminals with the resistivity that the stress leaves.
+    Piezoresistive {
+        fixed: Vec<Fixed>,
+        loads: Vec<Load>,
+        terminals: Vec<Terminal>,
+        #[serde(default)]
+        probes: Vec<Probe>,
+        #[serde(default = "yes")]
+        incompatible: bool,
+    },
     /// Ray acoustics: sound as rays through the fluids of the model.
     Rays {
         sources: Vec<crate::rays::RaySource>,
@@ -579,7 +651,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.nodal("displacement", &r.u, 3);
             out.nodal("reactions", &r.reactions, 3);
         }
-        Study::Modal { fixed, n_modes, shift_hz, prestress, method, tol, max_iter, thermoelastic, temperature, film, pml, incompatible, rotation } => {
+        Study::Modal { fixed, n_modes, shift_hz, prestress, method, tol, max_iter, thermoelastic, temperature, film, slide, pml, incompatible, rotation } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let stress = if prestress.is_empty() {
                 None
@@ -632,6 +704,22 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.set("q_film", json!(qs));
                 out.set("film_stiffness", json!(ks));
             }
+            if !slide.is_empty() {
+                let mut qs = vec![];
+                for i in 0..modes.freqs.len() {
+                    if modes.lambda[i] > 0.0 {
+                        let mut c = 0.0;
+                        for sl in slide {
+                            c += slide_film(&mech, sl, &modes.shapes[i], modes.lambda[i].sqrt())?.c;
+                        }
+                        qinv[i] += c / modes.lambda[i].sqrt();
+                        qs.push(if c > 0.0 { Some(modes.lambda[i].sqrt() / c) } else { None });
+                    } else {
+                        qs.push(None);
+                    }
+                }
+                out.set("q_slide", json!(qs));
+            }
             if let Some(p) = pml {
                 let mut qs = vec![];
                 let mut fs = vec![];
@@ -651,11 +739,11 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.set("q_anchor", json!(qs));
                 out.set("frequencies_anchor", json!(fs));
             }
-            if *thermoelastic || film.is_some() || pml.is_some() {
+            if *thermoelastic || film.is_some() || pml.is_some() || !slide.is_empty() {
                 out.set("q", json!(qinv.iter().map(|v| if *v > 0.0 { Some(1.0 / v) } else { None }).collect::<Vec<_>>()));
             }
         }
-        Study::Harmonic { fixed, loads, freqs, damping, n_modes, q, probes, fields, incompatible } => {
+        Study::Harmonic { fixed, loads, freqs, damping, n_modes, q, probes, fields, incompatible, pml } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;
             let pn = probe_nodes(&model, probes, Some(&mech.active))?;
@@ -671,6 +759,9 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                     kept.push((i, u.to_vec()));
                 }
             };
+            if pml.is_some() && n_modes.is_some() {
+                bail!("absorbing layers go with the direct frequency response: leave n_modes out");
+            }
             match n_modes {
                 Some(nm) => {
                     let modes = mech.modal(*nm, None, None)?;
@@ -678,7 +769,10 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                     modal_response(&modes, &f, freqs, &qs, &mut visit);
                     out.set("frequencies", json!(modes.freqs));
                 }
-                None => mech.harmonic(&f, freqs, *damping, &mut visit)?,
+                None => match pml {
+                    Some(p) => crate::damping::harmonic_with_layers(&mech, p, &f, freqs, *damping, &mut visit)?,
+                    None => mech.harmonic(&f, freqs, *damping, &mut visit)?,
+                },
             }
             out.set("freqs", json!(freqs));
             for (p, s) in probes.iter().zip(&series) {
@@ -1161,6 +1255,166 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 }
                 other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
             }
+        }
+        Study::BiasResponse { fixed, terminals, domain, scale, terminal, freqs, n_modes, q, loads, probes, incompatible } => {
+            let mech = Mech::new(&model, fixed, *incompatible)?;
+            let es = Estat::new(&model, terminals, domain)?;
+            let em = Emech::new(&mech, &es)?;
+            let fm = if loads.is_empty() { None } else { Some(mech.load_vector(loads, None)?) };
+            let b = em.solve_bias(*scale, fm.as_deref(), 1e-9, 300)?;
+            let modes = mech.modal(*n_modes, None, None)?;
+            let ss = em.small_signal(&b.u, *scale, &modes, *terminal, freqs, q.unwrap_or(1000.0))?;
+            out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
+            out.set("freqs", json!(freqs));
+            out.set("capacitance", json!(ss.c0));
+            out.set("transduction", json!(ss.eta));
+            out.set("frequencies", json!(ss.freqs));
+            out.set("frequencies_unbiased", json!(modes.freqs));
+            out.set("max_displacement", json!(b.u.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+            out.arrays.insert("admittance".into(), complex_array(&[freqs.len()], &ss.admittance));
+            // motion of each probe per volt
+            let pn = probe_nodes(&model, probes, Some(&mech.active))?;
+            for (p, nodes) in probes.iter().zip(&pn) {
+                let mut series = vec![];
+                for amps in &ss.amplitudes {
+                    for c in 0..3 {
+                        series.push(amps.iter().zip(&modes.shapes).map(|(a, sh)| a * (nodes.iter().map(|n| sh[3 * n + c]).sum::<f64>() / nodes.len() as f64)).sum::<Complex64>());
+                    }
+                }
+                out.arrays.insert(format!("probe_{}", p.name), complex_array(&[freqs.len(), 3], &series));
+            }
+            out.nodal("displacement", &b.u, 3);
+            out.nodal("potential", &b.field.phi, 1);
+        }
+        Study::Electrostriction { fixed, terminals, domain, loads, incompatible } => {
+            let mech = Mech::new(&model, fixed, *incompatible)?;
+            let es = Estat::new(&model, terminals, domain)?;
+            let sol = es.solve(1.0, None)?;
+            let field = es.field(&sol.phi);
+            let mut strain = vec![[0.0; 6]; model.grid.n_elems()];
+            let mut any = false;
+            for e in 0..strain.len() {
+                if let Some([m11, m12]) = model.material(e).filter(|_| mech.k.eidx[e] != 0).and_then(|m| m.electrostriction) {
+                    let f = field[e];
+                    let f2 = f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
+                    let d = m11 - m12;
+                    // M12 E^2 in every direction and M11 - M12 more along the field (engineering shears)
+                    strain[e] = [m12 * f2 + d * f[0] * f[0], m12 * f2 + d * f[1] * f[1], m12 * f2 + d * f[2] * f[2], 2.0 * d * f[1] * f[2], 2.0 * d * f[0] * f[2], 2.0 * d * f[0] * f[1]];
+                    any = true;
+                }
+            }
+            if !any {
+                bail!("no solid of the electrostatic domain has electrostriction coefficients");
+            }
+            let mut f = mech.eigenstrain_load(&strain);
+            if !loads.is_empty() {
+                for (a, b) in f.iter_mut().zip(mech.load_vector(loads, None)?) {
+                    *a += b;
+                }
+            }
+            let u = mech.factorised()?.solve(&f);
+            out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
+            out.set("charges", json!(sol.charges));
+            out.set("volts", json!(sol.volts));
+            out.set("max_displacement", json!(u.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+            let stress = mech.stress_less(&u, &strain);
+            let vm: Vec<f64> = stress.iter().map(von_mises).collect();
+            out.set("max_von_mises", json!(vm.iter().fold(0.0f64, |m, v| m.max(*v))));
+            out.elemental("stress", &stress);
+            out.elemental("strain", &mech.strain(&u));
+            out.elemental("field", &field);
+            out.nodal("potential", &sol.phi, 1);
+            out.nodal("displacement", &u, 3);
+        }
+        Study::Ferroelectric { terminals, domain, scales, fixed, probes, incompatible } => {
+            let es = Estat::new(&model, terminals, domain)?;
+            let nt = terminals.len();
+            let ne = model.grid.n_elems();
+            // the motion, if asked for: the strain of the polarization as a load on the structure
+            let moving = if fixed.is_empty() { None } else { Some(Mech::new(&model, fixed, *incompatible)?) };
+            let solver = match &moving {
+                Some(mech) => Some(mech.factorised()?),
+                None => None,
+            };
+            let pn = match &moving {
+                Some(mech) => probe_nodes(&model, probes, Some(&mech.active))?,
+                None => vec![],
+            };
+            let (mut charges, mut mean, mut series) = (vec![], vec![], vec![vec![]; pn.len()]);
+            let (mut last_p, mut last_phi, mut last_u) = (vec![], vec![], vec![]);
+            let volume: f64 = (0..ne).filter(|e| model.material(*e).is_some_and(|m| m.ferroelectric.is_some())).map(|e| model.grid.elem_volume(e) * model.fill[e] as f64).sum();
+            es.ferroelectric(scales, None, &mut |_, phi, q, pol| {
+                charges.extend_from_slice(q);
+                mean.push((0..ne).map(|e| pol[e] * model.grid.elem_volume(e) * model.fill[e] as f64).sum::<f64>() / volume);
+                if let (Some(mech), Some(solver)) = (&moving, &solver) {
+                    let mut strain = vec![[0.0; 6]; ne];
+                    for e in 0..ne {
+                        if let Some((f, [q11, q12])) = model.material(e).filter(|_| mech.k.eidx[e] != 0).and_then(|m| m.ferroelectric.as_ref()).and_then(|f| f.strain.map(|s| (f, s))) {
+                            let (a, p2, d) = (f.direction(), pol[e] * pol[e], q11 - q12);
+                            strain[e] = [p2 * (q12 + d * a[0] * a[0]), p2 * (q12 + d * a[1] * a[1]), p2 * (q12 + d * a[2] * a[2]), 2.0 * p2 * d * a[1] * a[2], 2.0 * p2 * d * a[0] * a[2], 2.0 * p2 * d * a[0] * a[1]];
+                        }
+                    }
+                    let u = solver.solve(&mech.eigenstrain_load(&strain));
+                    for (p, nodes) in pn.iter().enumerate() {
+                        for c in 0..3 {
+                            series[p].push(nodes.iter().map(|n| u[3 * n + c]).sum::<f64>() / nodes.len() as f64);
+                        }
+                    }
+                    last_u = u;
+                }
+                last_p = pol.to_vec();
+                last_phi = phi.to_vec();
+            })?;
+            out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
+            out.arrays.insert("scales".into(), Array { shape: vec![scales.len()], data: scales.clone() });
+            out.arrays.insert("charges".into(), Array { shape: vec![scales.len(), nt], data: charges });
+            out.arrays.insert("mean_polarization".into(), Array { shape: vec![scales.len()], data: mean });
+            for (p, sv) in probes.iter().zip(series) {
+                out.arrays.insert(format!("probe_{}", p.name), Array { shape: vec![scales.len(), 3], data: sv });
+            }
+            out.elem_scalar("polarization", &last_p);
+            out.nodal("potential", &last_phi, 1);
+            if !last_u.is_empty() {
+                out.nodal("displacement", &last_u, 3);
+            }
+        }
+        Study::Piezoresistive { fixed, loads, terminals, probes, incompatible } => {
+            let mech = Mech::new(&model, fixed, *incompatible)?;
+            let f = mech.load_vector(loads, None)?;
+            let r = mech.solve_static(&f, Solver::Direct)?;
+            let has_thermal: f64 = loads.iter().map(|l| if let Load::Thermal { delta_t } = l { *delta_t } else { 0.0 }).sum();
+            let residual = loads.iter().any(|l| matches!(l, Load::ResidualStress));
+            let dts = vec![has_thermal; model.grid.n_elems()];
+            let stress = mech.stress(&r.u, if has_thermal != 0.0 { Some(&dts) } else { None }, residual);
+            let cond = Conduction::new(&model, terminals)?;
+            if !model.materials.iter().any(|m| m.conductivity > 0.0 && m.piezoresistive.is_some()) {
+                bail!("no conductor of the model has piezoresistive coefficients");
+            }
+            let at_rest = cond.solve()?;
+            let sigma: Vec<[f64; 6]> = (0..model.grid.n_elems()).map(|e| model.material(e).filter(|m| m.conductivity > 0.0).map_or([0.0; 6], |m| m.conductivity_under(&stress[e]))).collect();
+            let loaded = cond.solve_tensor(&sigma)?;
+            let dv = terminals.iter().map(|t| t.voltage).fold(f64::NEG_INFINITY, f64::max) - terminals.iter().map(|t| t.voltage).fold(f64::INFINITY, f64::min);
+            let resistance = |cs: &crate::thermal::CurrentSolution| dv / cs.currents.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let (r0, r1) = (resistance(&at_rest), resistance(&loaded));
+            out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
+            out.set("resistance", json!(r1));
+            out.set("resistance_unloaded", json!(r0));
+            out.set("resistance_change", json!(r1 / r0 - 1.0));
+            out.set("currents", json!(loaded.currents));
+            out.set("currents_unloaded", json!(at_rest.currents));
+            out.set("max_displacement", json!(r.u.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+            // the potential of each probe, loaded and unloaded: the output of a bridge is a difference of these
+            let pn = probe_nodes(&model, probes, Some(&cond.active))?;
+            for (p, nodes) in probes.iter().zip(&pn) {
+                let mean = |v: &[f64]| nodes.iter().map(|n| v[*n]).sum::<f64>() / nodes.len() as f64;
+                out.arrays.insert(format!("probe_{}", p.name), Array { shape: vec![2], data: vec![mean(&loaded.v), mean(&at_rest.v)] });
+            }
+            let vm: Vec<f64> = stress.iter().map(von_mises).collect();
+            out.set("max_von_mises", json!(vm.iter().fold(0.0f64, |m, v| m.max(*v))));
+            out.elemental("stress", &stress);
+            out.nodal("potential", &loaded.v, 1);
+            out.nodal("potential_unloaded", &at_rest.v, 1);
+            out.nodal("displacement", &r.u, 3);
         }
         Study::Rays { sources, receivers, max_time, absorption, speed_gradient, min_power, paths } => {
             use crate::rays::{RayOptions, directions, trace};

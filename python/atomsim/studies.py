@@ -57,10 +57,29 @@ def Terminal(name, region, voltage=0.0, floating=False):
     return {"name": name, "region": region, "voltage": float(voltage), "floating": bool(floating)}
 
 
-def SqueezeFilm(region, face, gap, pressure=101325.0, viscosity=1.81e-5, mean_free_path=68e-9):
+def SqueezeFilm(region, face, gap, pressure=101325.0, viscosity=1.81e-5, mean_free_path=68e-9, perforation=None):
     """The gas film between the faces of the structure facing `face` (in
-    the region) and a fixed wall at distance `gap`."""
-    return {"region": region, "face": face, "gap": float(gap), "pressure": float(pressure), "viscosity": float(viscosity), "mean_free_path": float(mean_free_path)}
+    the region) and a fixed wall at distance `gap`. `perforation` (a
+    `Perforation`) lets the film leak through holes that are not in the
+    mesh."""
+    return {"region": region, "face": face, "gap": float(gap), "pressure": float(pressure), "viscosity": float(viscosity), "mean_free_path": float(mean_free_path),
+            "perforation": perforation}
+
+
+def Perforation(pitch, radius, thickness):
+    """Round holes of `radius` on a square lattice of `pitch` through a
+    plate of `thickness`, as a property of the film under the plate: each
+    hole drains the cell around it."""
+    return {"pitch": float(pitch), "radius": float(radius), "thickness": float(thickness)}
+
+
+def SlideFilm(region, face, gap=None, pressure=101325.0, viscosity=1.81e-5, density=1.204, mean_free_path=68e-9):
+    """The gas sheared by the faces of the structure facing `face` (in the
+    region) as they slide along themselves: over a fixed wall at distance
+    `gap`, or in the open (`gap=None`). `density` and `mean_free_path` are
+    those of the gas at one atmosphere."""
+    return {"region": region, "face": face, "gap": None if gap is None else float(gap), "pressure": float(pressure), "viscosity": float(viscosity), "density": float(density),
+            "mean_free_path": float(mean_free_path)}
 
 
 def _probes(probes):
@@ -108,32 +127,34 @@ def static(model, fixed, loads, method="auto", tol=1e-8, max_iter=100000, device
 
 
 def modal(model, fixed=(), n_modes=6, shift_hz=None, prestress=(), method="auto", tol=1e-8, max_iter=100000,
-          thermoelastic=False, temperature=293.15, film=None, pml=None, rotation=None, device="auto"):
+          thermoelastic=False, temperature=293.15, film=None, slide=(), pml=None, rotation=None, device="auto"):
     """Eigenfrequencies and mode shapes (unit modal mass).
 
     `prestress` is a list of static loads (residual stress, temperature,
     forces) whose stress stiffens or softens the modes. `thermoelastic`,
-    `film` (a `SqueezeFilm`) and `pml` (absorbing layers: `{"thickness":
-    [[lo, hi]] * 3, "strength": 6}`) add the quality factors of those losses.
+    `film` (a `SqueezeFilm`), `slide` (a list of `SlideFilm`) and `pml`
+    (absorbing layers, a `Pml`) add the quality factors of those losses.
 
     `rotation` (rad/s, three components) gives in `rotating_frequencies` the
     frequencies seen in a frame turning at that rate: the Coriolis force
     splits degenerate pairs and the centrifugal force softens the modes.
     """
     study = {"type": "modal", "fixed": list(fixed), "n_modes": n_modes, "shift_hz": shift_hz, "prestress": list(prestress), "method": method,
-             "tol": tol, "max_iter": max_iter, "thermoelastic": thermoelastic, "temperature": temperature, "film": film, "pml": pml,
+             "tol": tol, "max_iter": max_iter, "thermoelastic": thermoelastic, "temperature": temperature, "film": film, "slide": list(slide), "pml": pml,
              "rotation": None if rotation is None else [float(v) for v in rotation]}
     return run(model, study, device)
 
 
-def harmonic(model, fixed, loads, freqs, alpha=0.0, beta=0.0, n_modes=None, q=None, probes=None, fields=(), device="auto"):
+def harmonic(model, fixed, loads, freqs, alpha=0.0, beta=0.0, n_modes=None, q=None, probes=None, fields=(), pml=None, device="auto"):
     """Frequency response to harmonic loads at `freqs` (Hz): the complex
     displacement at each probe (`probes`: name -> region; arrays `probe_<name>`
     of shape (frequencies, 3)). Solved directly with the material loss factors
     and Rayleigh damping (`alpha`, `beta`), or by superposition of `n_modes`
-    modes with quality factor `q`."""
+    modes with quality factor `q`. With `pml` (a `Pml`) the grid ends in
+    absorbing layers: elastic waves that reach them leave, as into a support
+    without end (direct solution)."""
     study = {"type": "harmonic", "fixed": fixed, "loads": loads, "freqs": [float(f) for f in freqs], "damping": {"alpha": alpha, "beta": beta},
-             "n_modes": n_modes, "q": q, "probes": _probes(probes), "fields": list(fields)}
+             "n_modes": n_modes, "q": q, "probes": _probes(probes), "fields": list(fields), "pml": pml}
     return run(model, study, device)
 
 
@@ -182,6 +203,63 @@ def bias(model, fixed, terminals, scales, domain=None, n_modes=0, motional=None,
     study = {"type": "bias", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "scales": [float(s) for s in scales], "n_modes": n_modes,
              "motional": list(motional) if motional else None, "q": q, "loads": list(loads)}
     return run(model, study, device)
+
+
+def bias_response(model, fixed, terminals, freqs, terminal, scale=1.0, n_modes=6, q=1000.0, domain=None, loads=(), probes=None, device="auto"):
+    """The response of a biased electrostatic device to a small voltage on
+    one terminal (its name or index), at `freqs` (Hz).
+
+    The terminals are held at their voltages times `scale` (the bias); the
+    structure takes its equilibrium; then the equations are linearised about
+    it in the basis of `n_modes` modes, each with the quality factor `q`.
+    The field softens and couples the modes and couples each to the
+    terminal. Returns the `admittance` (complex), the motion of each probe
+    per volt (`probe_<name>`, complex, one row per frequency), the
+    `capacitance` at the bias, the `transduction` factor of each mode and
+    the `frequencies` with the field in place."""
+    names = [t["name"] for t in terminals]
+    index = names.index(terminal) if isinstance(terminal, str) else int(terminal)
+    study = {"type": "bias_response", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "scale": scale, "terminal": index, "freqs": [float(f) for f in freqs],
+             "n_modes": n_modes, "q": q, "loads": list(loads), "probes": _probes(probes)}
+    return run(model, study, device)
+
+
+def electrostriction(model, fixed, terminals, domain=None, loads=(), device="auto"):
+    """The strain a dielectric takes in its own field: the field of the
+    terminals, then the static deformation. A material with
+    `electrostriction=[M11, M12]` (m^2/V^2) strains by `M11 E^2` along the
+    field and `M12 E^2` across it. The strain goes with the square of the
+    voltage: a tone at `f` drives the structure at `2 f`."""
+    return run(model, {"type": "electrostriction", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "loads": list(loads)}, device)
+
+
+def ferroelectric(model, terminals, scales, domain=None, fixed=(), probes=None, device="auto"):
+    """A ferroelectric through a voltage history: at each step the terminals
+    are at their voltages times `scales[step]`, and the polarization of a
+    material with `ferroelectric={"saturation", "remanent", "coercive"}`
+    follows its hysteresis loop from where the step before left it.
+
+    Returns `charges` (one row per step, one column per terminal: the loop
+    of charge against voltage), the `mean_polarization` and the last
+    `polarization` field. With `fixed`, and `strain=[Q11, Q12]` in the
+    material, the motion made by the strain `Q P^2` of the polarization is
+    solved at each step: `probe_<name>` (the butterfly loop) and the last
+    `displacement`."""
+    study = {"type": "ferroelectric", "terminals": terminals, "domain": domain or Region(), "scales": [float(v) for v in scales], "fixed": list(fixed), "probes": _probes(probes)}
+    return run(model, study, device)
+
+
+def piezoresistive(model, fixed, loads, terminals, probes=None, device="auto"):
+    """Piezoresistors: the structure under its loads, then the current
+    between the terminals with the resistivity that the stress leaves in
+    the conductors that have `piezoresistive` coefficients (`"p_silicon"`,
+    `"n_silicon"`, and both along <110>, in the library).
+
+    Returns `resistance`, `resistance_unloaded`, their relative difference
+    `resistance_change`, the currents, and for each probe the potential
+    with and without the load (`probe_<name>`: the output of a bridge is a
+    difference of two probes)."""
+    return run(model, {"type": "piezoresistive", "fixed": fixed, "loads": list(loads), "terminals": terminals, "probes": _probes(probes)}, device)
 
 
 def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto"):

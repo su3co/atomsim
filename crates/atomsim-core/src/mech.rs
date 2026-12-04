@@ -103,6 +103,26 @@ pub struct Mech<'m> {
     pub(crate) classes: SizeClasses<f64>,
 }
 
+/// The factorised stiffness of a structure ([`Mech::factorised`]).
+pub struct Factorised<'a, 'm> {
+    mech: &'a Mech<'m>,
+    fact: Direct<f64>,
+}
+
+impl Factorised<'_, '_> {
+    /// Displacements (lattice vector) under the load `f` (lattice vector),
+    /// with the prescribed displacements of the constraints.
+    pub fn solve(&self, f: &[f64]) -> Vec<f64> {
+        let m = self.mech;
+        let kp = m.k.apply_vec(&m.prescribed);
+        let rhs: Vec<f64> = (0..f.len()).map(|d| f[d] - kp[d]).collect();
+        let x = self.fact.solve(&m.gather(&rhs));
+        let mut u = m.prescribed.clone();
+        m.scatter(&x, &mut u);
+        u
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct StaticResult {
     /// Displacements (lattice vector, 3 per node).
@@ -293,6 +313,62 @@ impl<'m> Mech<'m> {
     }
 
     /// Assemble an operator on the unknowns.
+    /// The load of a strain that each element takes on without stress
+    /// (`strain[e]`, Voigt with engineering shears): electrostriction, the
+    /// strain of a polarization, creep, plastic flow.
+    pub fn eigenstrain_load(&self, strain: &[[f64; 6]]) -> Vec<f64> {
+        let model = self.model;
+        let g = &model.grid;
+        let mut f = vec![0.0; self.n_lattice()];
+        for e in 0..g.n_elems() {
+            if self.k.eidx[e] == 0 || strain[e].iter().all(|v| *v == 0.0) {
+                continue;
+            }
+            let c = model.material(e).unwrap().stiffness.as_ref().unwrap();
+            let mut s = [0.0; 6];
+            for i in 0..6 {
+                for j in 0..6 {
+                    s[i] += c[i][j] * strain[e][j];
+                }
+            }
+            let t = voigt_to_tensor(&s);
+            let h = g.elem_size(e);
+            let fill = model.fill[e] as f64;
+            for (a, n) in g.elem_nodes(e).into_iter().enumerate() {
+                let ga = area_vector(h, a);
+                for i in 0..3 {
+                    f[3 * n + i] += fill * (t[i][0] * ga[0] + t[i][1] * ga[1] + t[i][2] * ga[2]);
+                }
+            }
+        }
+        f
+    }
+
+    /// Stress at the element centres with the strain `strain` taken on
+    /// without stress: `C (eps - strain)`.
+    pub fn stress_less(&self, u: &[f64], strain: &[[f64; 6]]) -> Vec<[f64; 6]> {
+        let mut s = self.stress(u, None, false);
+        for e in 0..s.len() {
+            if self.k.eidx[e] != 0 {
+                let c = self.model.material(e).unwrap().stiffness.as_ref().unwrap();
+                for i in 0..6 {
+                    for j in 0..6 {
+                        s[e][i] -= c[i][j] * strain[e][j];
+                    }
+                }
+            }
+        }
+        s
+    }
+
+    /// The stiffness factorised once, for many loads.
+    pub fn factorised(&self) -> Result<Factorised<'_, 'm>> {
+        if !self.is_constrained() {
+            bail!("the structure can move freely: fix it somewhere");
+        }
+        Ok(Factorised { mech: self, fact: Direct::spd_or_lu(&self.assemble(&self.k))? })
+    }
+
     pub fn assemble(&self, op: &BlockOp<f64>) -> Csr<f64> {
         op.assemble(&self.map, &self.map, self.nfree, self.nfree)
     }

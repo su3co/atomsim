@@ -43,21 +43,21 @@ map of the gaps as much as of the coverage.
 | Electromechanics with a moving mesh | yes |
 | Pull-in voltage | yes |
 | Biased eigenfrequencies (spring softening) | yes, by perturbation of each mode |
-| Small-signal frequency response at a bias | partly: through the equivalent circuit |
+| Small-signal frequency response at a bias | yes: linearised about the bias in the basis of the modes, with the field's stiffness between them; also as an equivalent circuit |
 | Piezoelectricity: static, eigenfrequency, frequency domain | yes |
 | Piezoelectricity: time domain, driven by a voltage | yes: Newmark, direct solver on the CPU; linear |
 | Piezoelectric losses (dielectric and coupling loss) | yes: loss tangents of the permittivity, the coupling and the stiffness in the frequency domain |
-| Piezoresistivity | no |
+| Piezoresistivity | yes: the resistivity tensor under stress, bridge outputs; doped silicon in the library |
 | Thermoelastic damping | yes, as a perturbation of each mode |
 | Squeeze-film damping | yes: linearised Reynolds equation, rarefaction |
-| Slide-film damping, perforation models | no (holes are resolved in the film instead) |
-| Anchor loss with perfectly matched layers | partly: implemented, checked in one dimension only |
+| Slide-film damping, perforation models | yes: Couette and Stokes flow with slip; perforated plates as a leaking film, or holes resolved in the film |
+| Anchor loss with perfectly matched layers | yes: in the modal study and in the frequency response; checked in one and in three dimensions |
 | Joule heating and thermal expansion | yes |
 | Temperature-dependent material properties | yes: temperature coefficients of stiffness, resistivity and thermal conductivity; a model at a temperature; conduction and Joule heating solved with the temperature |
 | Lumped ports and circuits | equivalent circuits and reduced-order models exported to SPICE |
 | Optics of a structure that moves | through lightsim: its shapes are read as bodies, and a deformed structure is written as an index grid |
 | Rotating frame: Coriolis coupling of modes (gyroscopes) | yes: in the reduced-order model, and as frequencies in the turning frame with centrifugal softening in the modal study |
-| Electrostriction, ferroelectric hysteresis | no |
+| Electrostriction, ferroelectric hysteresis | yes: strain quadratic in the field; polarization loops with their charge, energy loss and butterfly strain |
 | Fluid-structure interaction with flow | no |
 
 ## Acoustics

@@ -48,7 +48,17 @@ Three loss mechanisms add quality factors to the result (`q_thermoelastic`,
 - `film=am.SqueezeFilm(region, "z-", gap)`: the gas film between the faces of
   the structure and a wall, from the compressible Reynolds equation, with the
   effective viscosity of a rarefied gas. The film is open along its whole
-  boundary, holes included. Its stiffness is `film_stiffness`.
+  boundary, holes included. Its stiffness is `film_stiffness`. Holes too
+  small or too many for the mesh go in as a property of the film,
+  `perforation=am.Perforation(pitch, radius, thickness)`: each hole drains
+  the cell around it, through the film and through the hole (Bao and others,
+  2003), and the film leaks everywhere at that rate.
+- `slide=[am.SlideFilm(region, "z-", gap)]`: the gas sheared by faces that
+  move along themselves, a comb finger or a plate that slides over the
+  substrate (`q_slide`). Between the face and a wall the flow is Couette's
+  at low frequency, `mu A / g`, and Stokes's when the gas no longer follows
+  through the whole gap; a rarefied gas slips on both walls by its mean free
+  path. Without `gap` the face moves in open gas.
 - `pml={"thickness": [[lo, hi], [lo, hi], [lo, hi]], "strength": 6}`:
   absorbing layers at the outer faces of the grid; the complex frequency of
   the mode with the layers in place gives the anchor loss.
@@ -71,6 +81,13 @@ The complex response at each frequency. Solved directly with the loss
 factors of the materials and Rayleigh damping (`alpha`, `beta`), or, with
 `n_modes` and `q`, by modal superposition. `fields=[i, ...]` returns the whole
 displacement field at the chosen frequency indices.
+
+`pml=am.Pml(x=(0, t), ...)` ends the grid in absorbing layers, as in the
+modal study: elastic waves that reach a layer leave, so the response is that
+of a structure on a support without end. The layers are checked in one
+dimension (the quality factor of a rod that radiates into a softer one) and
+in three (the spherical wave of an inclusion that swells in an elastic
+space, within 1 % of its closed form).
 
 ### Transient
 
@@ -125,6 +142,26 @@ equilibrium curve through its maximum; the air mesh moves with the structure.
 the capacitance matrix, the modes softened by the field and, with
 `motional=(mode, terminal)`, the equivalent circuit of a mode
 ([circuits](circuits.md)).
+
+### Small-signal response at a bias
+
+```python
+r = am.bias_response(model, fixed, terminals, freqs, "plate", scale=12.0, n_modes=6, q=500,
+                     probes={"tip": region})
+```
+
+The terminals are held at their voltages times `scale`, the structure takes
+its equilibrium, and the equations are linearised about it in the basis of
+the modes. The field is a stiffness between the modes (a full matrix: it
+softens and couples them) and a force on each per volt of the terminal;
+both come from central differences of the field solution on the moving
+mesh. The result is the `admittance` of the terminal against frequency,
+the motion of each probe per volt (`probe_<name>`, complex), the
+`capacitance` at the bias, the `transduction` factor of each mode and the
+`frequencies` with the field in place. Far below the first resonance the
+admittance is that of the slope `dQ/dV` of the charge-voltage curve
+(validation: within 0.13 % for a plate on a spring at 60 % of pull-in). The
+modes must hold the motion: take more of them if the response changes.
 
 ### Reduced-order model
 
@@ -197,6 +234,55 @@ excited too, and the rule leaves them ringing otherwise. The
 [loudspeaker example](examples.md#mems-loudspeaker) uses both studies.
 
 ![Admittance of a thin-film resonator and of its equivalent circuit](../img/fbar_admittance.svg)
+
+## Electrostriction and ferroelectrics
+
+```python
+relaxor = am.Material("relaxor", density=7800, young=90e9, poisson=0.3, permittivity=2000,
+                      electrostriction=[2e-18, -0.6e-18])
+r = am.electrostriction(model, fixed, terminals)
+
+pzt = am.Material("pzt", density=7500, young=90e9, poisson=0.3, permittivity=500,
+                  ferroelectric={"saturation": 0.3, "remanent": 0.2, "coercive": 1e7, "strain": [0.09, -0.04]})
+loop = am.ferroelectric(model, terminals, scales, fixed=fixed, probes={"top": region})
+```
+
+`electrostriction` solves the field of the terminals and then the static
+deformation under the strain that the field leaves in the dielectric:
+`M11 E^2` along the field and `M12 E^2` across it. The strain goes with the
+square of the voltage.
+
+`ferroelectric` takes the terminals through a voltage history, `scales[step]`
+times their voltages. The polarization of a ferroelectric lies along its
+`axis` (z unless given) and follows a hysteresis loop: the two branches
+`Ps tanh((E -/+ Ec) / 2d)`, with `d` set by the remanent polarization, and
+between them the polarization stays where it is while the linear
+permittivity carries the reversible part. The field equation is nonlinear in
+the potential and is solved at each step by Newton's method. The result has
+the charge on each terminal at each step (the loop of charge against
+voltage, whose area is the energy lost per cycle), the mean polarization
+and the last polarization field. With `fixed` and the coefficients
+`strain=[Q11, Q12]`, the strain `Q P^2` of the polarization loads the
+structure at each step: the displacement of the probes is the butterfly
+loop of an actuator.
+
+## Piezoresistors
+
+```python
+r = am.piezoresistive(model, fixed, loads, terminals, probes={"sense": region})
+print(r.resistance_change)
+```
+
+The structure is solved under its loads; then the current between the
+terminals, with the resistivity tensor that the stress leaves in each cell
+of a piezoresistive conductor, `rho (1 + Pi : stress)`, inverted exactly.
+The library has lightly doped silicon after Smith (1954): `"p_silicon"` and
+`"n_silicon"` with the crystal axes along the grid, `"p_si_110"` and
+`"n_si_110"` turned by 45 degrees, the usual orientation of resistors on a
+(100) wafer. A probe returns the potential with and without the load: the
+output of a bridge is the difference of two probes. The resistance changes
+through the resistivity alone; the change of shape of the resistor, some
+percent of it in silicon, is left out.
 
 ## Heat and currents
 

@@ -545,23 +545,54 @@ impl<'m> Conduction<'m> {
     /// temperature of the element.
     pub fn solve_at(&self, rise: Option<&[f64]>) -> Result<CurrentSolution> {
         let g = &self.model.grid;
-        let n = g.n_nodes();
-        // conductance of each element relative to that at the reference
-        let factor: Vec<f64> = (0..g.n_elems())
-            .map(|e| match (rise, self.k.eidx[e]) {
-                (Some(t), id) if id != 0 => {
+        let mut op = self.k.clone();
+        if let Some(t) = rise {
+            for e in 0..g.n_elems() {
+                if op.eidx[e] != 0 {
                     let te = g.elem_nodes(e).iter().map(|i| t[*i]).sum::<f64>() / 8.0;
-                    1.0 / (1.0 + self.model.material(e).unwrap().tc_resistivity * te).max(1e-6)
+                    op.escale[e] /= (1.0 + self.model.material(e).unwrap().tc_resistivity * te).max(1e-6);
                 }
-                _ => 1.0,
+            }
+        }
+        self.solve_ops(&[op])
+    }
+
+    /// Current flow with a conductivity tensor per element (`xx, yy, zz,
+    /// yz, xz, xy`, S/m) in place of the conductivities of the materials:
+    /// piezoresistors under stress.
+    pub fn solve_tensor(&self, sigma: &[[f64; 6]]) -> Result<CurrentSolution> {
+        let g = &self.model.grid;
+        let classes = SizeClasses::new(&real_sizes(g));
+        let key = |e: usize| if self.k.eidx[e] != 0 { Some(0) } else { None };
+        let pairs = [(0, 0), (1, 1), (2, 2), (1, 2), (0, 2), (0, 1)];
+        let ops: Vec<BlockOp<f64>> = pairs
+            .iter()
+            .enumerate()
+            .filter(|(c, _)| sigma.iter().any(|t| t[*c] != 0.0))
+            .map(|(c, &(i, j))| {
+                let mut unit = [[0.0; 3]; 3];
+                unit[i][j] = 1.0;
+                unit[j][i] = 1.0;
+                let (eidx, table) = build_table(g, &classes, key, |h, _| scalar_brick::<f64>(h, &unit));
+                BlockOp { nn: g.nn(), dr: 1, dc: 1, kron: false, eidx, escale: (0..g.n_elems()).map(|e| self.model.fill[e] as f64 * sigma[e][c]).collect(), table }
             })
             .collect();
-        let op = {
-            let mut k = self.k.clone();
-            for e in 0..factor.len() {
-                k.escale[e] *= factor[e];
+        self.solve_ops(&ops)
+    }
+
+    /// Solve with the conduction operator given as a sum of lattice
+    /// operators.
+    fn solve_ops(&self, ops: &[BlockOp<f64>]) -> Result<CurrentSolution> {
+        let g = &self.model.grid;
+        let n = g.n_nodes();
+        let apply = |x: &[f64]| -> Vec<f64> {
+            let mut y = vec![0.0; n];
+            for op in ops {
+                for (a, b) in y.iter_mut().zip(op.apply_vec(x)) {
+                    *a += b;
+                }
             }
-            k
+            y
         };
         let free: Vec<bool> = (0..n).map(|i| self.active[i] && self.term[i] < 0).collect();
         let (map, nfree) = number_free(&free);
@@ -572,9 +603,13 @@ impl<'m> Conduction<'m> {
             }
         }
         if nfree > 0 {
-            let kp = op.apply_vec(&v);
+            let kp = apply(&v);
             let rhs: Vec<f64> = (0..n).filter(|i| free[*i]).map(|i| -kp[i]).collect();
-            let x = Direct::cholesky(&op.assemble(&map, &map, nfree, nfree))?.solve(&rhs);
+            let mut a = ops[0].assemble(&map, &map, nfree, nfree);
+            for op in &ops[1..] {
+                a = a.add_scaled(1.0, &op.assemble(&map, &map, nfree, nfree), 1.0);
+            }
+            let x = Direct::cholesky(&a)?.solve(&rhs);
             let mut q = 0;
             for i in 0..n {
                 if free[i] {
@@ -583,7 +618,7 @@ impl<'m> Conduction<'m> {
                 }
             }
         }
-        let kv = op.apply_vec(&v);
+        let kv = apply(&v);
         let mut currents = vec![0.0; self.terminals.len()];
         for i in 0..n {
             if self.term[i] >= 0 {
@@ -591,27 +626,32 @@ impl<'m> Conduction<'m> {
             }
         }
         // heat of each element: v_e^T K_e v_e / volume
-        let ms = self.k.msize();
         let mut heat = vec![0.0; g.n_elems()];
         let mut power = 0.0;
         for e in 0..g.n_elems() {
-            let id = self.k.eidx[e];
-            if id == 0 {
+            if self.k.eidx[e] == 0 {
                 continue;
             }
-            let ke = &self.k.table[(id as usize - 1) * ms..id as usize * ms];
             let nodes = g.elem_nodes(e);
             let mut p = 0.0;
-            for a in 0..8 {
-                for b in 0..8 {
-                    p += v[nodes[a]] * ke[a * 8 + b] * v[nodes[b]];
+            for op in ops {
+                let id = op.eidx[e];
+                if id == 0 {
+                    continue;
                 }
+                let ke = &op.table[(id as usize - 1) * 64..id as usize * 64];
+                let mut pe = 0.0;
+                for a in 0..8 {
+                    for b in 0..8 {
+                        pe += v[nodes[a]] * ke[a * 8 + b] * v[nodes[b]];
+                    }
+                }
+                p += pe * if op.escale.is_empty() { 1.0 } else { op.escale[e] };
             }
-            let fill = self.model.fill[e] as f64;
-            p *= factor[e];
-            power += p * fill;
+            power += p;
             // per unit volume of material
-            heat[e] = p / g.elem_volume(e);
+            let fill = self.model.fill[e] as f64;
+            heat[e] = p / (g.elem_volume(e) * fill.max(1e-300));
         }
         Ok(CurrentSolution { v, currents, heat, power })
     }
