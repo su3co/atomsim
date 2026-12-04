@@ -666,6 +666,21 @@ impl Device for Wgpu {
     fn upload(&self, x: &[f64]) -> Result<WVec> {
         Ok(WVec { buf: self.reals(x)?, n: x.len() })
     }
+    fn write(&self, x: &[f64], v: &mut WVec) -> Result<()> {
+        if x.len() != v.n {
+            bail!("writing {} values into a vector of {}", x.len(), v.n);
+        }
+        if x.is_empty() {
+            return Ok(());
+        }
+        // wgpu writes a buffer ahead of the commands of the next submission: what is queued and uses the vector goes first
+        let mut q = self.q.lock().unwrap_or_else(|e| e.into_inner());
+        self.submit(&mut q)?;
+        let mut bytes: Vec<u8> = if self.info.double { bytes_of(x).to_vec() } else { bytes_of(&x.iter().map(|v| *v as f32).collect::<Vec<f32>>()).to_vec() };
+        bytes.resize(bytes.len().next_multiple_of(4), 0);
+        self.queue.write_buffer(&v.buf.buf, 0, &bytes);
+        self.check()
+    }
     fn download(&self, v: &WVec) -> Result<Vec<f64>> {
         if v.n == 0 {
             return Ok(vec![]);

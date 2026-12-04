@@ -197,6 +197,16 @@ impl Device for Cuda {
         }
         Ok(CuVec { buf: DeviceBuffer::from_host(&self.stream, x)?, n: x.len() })
     }
+    fn write(&self, x: &[f64], v: &mut CuVec) -> Result<()> {
+        if x.len() != v.n {
+            return Err(anyhow!("writing {} values into a vector of {}", x.len(), v.n));
+        }
+        if x.is_empty() {
+            return Ok(());
+        }
+        // (in stream order: after the kernels queued so far, before those to come)
+        Ok(v.buf.copy_from_host(&self.stream, x)?)
+    }
     fn download(&self, v: &CuVec) -> Result<Vec<f64>> {
         let mut out = v.buf.to_host_vec(&self.stream)?;
         out.truncate(v.n);

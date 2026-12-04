@@ -31,13 +31,16 @@ pub mod material;
 pub mod mech;
 pub mod model;
 pub mod multibody;
+pub mod multigrid;
 pub mod nonlinear;
 pub mod piezo;
 pub mod plate;
 pub mod rays;
+pub mod remote;
 pub mod run;
 pub mod scalar;
 pub mod sparse;
+pub mod split;
 pub mod thermal;
 pub mod validation;
 

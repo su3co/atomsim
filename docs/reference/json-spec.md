@@ -70,8 +70,8 @@ optional.
 
 | `type` | Fields (defaults in parentheses) |
 |---|---|
-| `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `tol` (1e-8), `max_iter`, `connectors`, `joints` |
-| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s), `connectors`, `joints` |
+| `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `preconditioner` of the iterative method (`multigrid`, `jacobi`), `tol` (1e-8), `max_iter`, `connectors`, `joints` |
+| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `preconditioner`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s), `connectors`, `joints` |
 | `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml`, `connectors`, `joints` |
 | `transient` | `fixed`, `loads`, `signal`, `steps` or `duration`, `method` (`explicit`, `implicit`), `cfl` (0.9), `dt`, `absorbing`, `damping` (`{"alpha", "beta"}`, implicit), `probes`, `snapshots` |
 | `nonlinear` | `fixed`, `loads`, `large` (false), `steps` (1) or `factors`, `dt`, `stops` (`{"region", "face", "gap"}`), `contacts` (`{"axis", "region", "offset"}`), `probes`, `n_modes` (0), `tol` (1e-8) |

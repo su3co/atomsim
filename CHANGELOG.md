@@ -70,6 +70,22 @@
   lightsim's FDTD, the light against the voltage), and the gyroscope run in
   time (drive start-up, then the chip turns). Three of them write an
   animated image of the motion (`--animate`).
+- The matrix-free solvers are preconditioned with multigrid: aggregates of
+  nodes that move as rigid bodies make a coarse model of the structure,
+  which is factorised, and a cycle smooths on the device around its
+  solution. Conjugate gradients then take tens of iterations whatever the
+  size and the slenderness of the structure (a plate 150 times wider than
+  thick: 35 against 14 815 with the diagonal), and the block eigen-solver
+  finds the modes of thin and of free structures, which it did not with
+  the diagonal. `preconditioner="jacobi"` gives the diagonal back. The
+  block eigen-solver makes its search directions orthonormal on the device
+  and ends at the tolerance or where rounding leaves nothing of a residual.
+- Several devices as one: `device="cuda:0+cuda:1"` cuts the grid into
+  slabs, one per device, and every solver of the device (conjugate
+  gradients, the block eigen-solver, explicit time stepping) runs on all of
+  them; `2*cuda:0+cuda:1` gives the first twice the share. A device may be
+  on another machine: `device="cuda:0+HOST:cuda:0"` starts `atomsim worker`
+  on `HOST` through ssh.
 - A device string (`vulkan:0`, `metal:0`) names the same GPU for as long as
   the program runs: the driver is asked for its devices once. 0.1.0 asked at
   every call. On an NVIDIA GB10 (arm64 Linux, driver 580) the Vulkan driver

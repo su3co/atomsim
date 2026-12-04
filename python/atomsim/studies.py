@@ -138,19 +138,27 @@ def Joint(a, b, at, free=""):
     return {"a": int(a), "b": int(b), "at": [float(v) for v in at], "free": free}
 
 
-def static(model, fixed, loads=(), method="auto", tol=1e-8, max_iter=100000, connectors=(), joints=(), device="auto"):
+def static(model, fixed, loads=(), method="auto", tol=1e-8, max_iter=100000, connectors=(), joints=(), preconditioner="multigrid", device="auto"):
     """Static equilibrium. Returns displacement, stress, von Mises stress,
     reactions and strain energy. `method`: "direct" (sparse factorisation on
     the CPU), "iterative" (matrix-free conjugate gradients on the device) or
-    "auto" (direct on a CPU, iterative on a GPU). With `connectors` (and
-    `joints` between them) regions move as rigid bodies; the study is then
-    solved directly."""
-    return run(model, {"type": "static", "fixed": fixed, "loads": list(loads), "method": method, "tol": tol, "max_iter": max_iter, "connectors": list(connectors), "joints": list(joints)}, device)
+    "auto" (direct on a CPU, iterative on a GPU). The iterative method is
+    preconditioned with a multigrid cycle (`preconditioner="multigrid"`: tens
+    of iterations whatever the size and the slenderness of the structure) or
+    with the diagonal (`"jacobi"`). With `connectors` (and `joints` between
+    them) regions move as rigid bodies; the study is then solved directly."""
+    return run(model, {"type": "static", "fixed": fixed, "loads": list(loads), "method": method, "preconditioner": preconditioner, "tol": tol, "max_iter": max_iter,
+                       "connectors": list(connectors), "joints": list(joints)}, device)
 
 
 def modal(model, fixed=(), n_modes=6, shift_hz=None, prestress=(), method="auto", tol=1e-8, max_iter=100000,
-          thermoelastic=False, temperature=293.15, film=None, slide=(), pml=None, rotation=None, connectors=(), joints=(), device="auto"):
+          thermoelastic=False, temperature=293.15, film=None, slide=(), pml=None, rotation=None, connectors=(), joints=(), preconditioner="multigrid", device="auto"):
     """Eigenfrequencies and mode shapes (unit modal mass).
+
+    `method`: "direct" (shift-invert Lanczos on a sparse factorisation, on
+    the CPU), "iterative" (the block eigen-solver on the device, without a
+    factorisation of the stiffness; `preconditioner` "multigrid" or
+    "jacobi") or "auto" (direct on a CPU, iterative on a GPU).
 
     `prestress` is a list of static loads (residual stress, temperature,
     forces) whose stress stiffens or softens the modes. `thermoelastic`,
@@ -161,7 +169,7 @@ def modal(model, fixed=(), n_modes=6, shift_hz=None, prestress=(), method="auto"
     frequencies seen in a frame turning at that rate: the Coriolis force
     splits degenerate pairs and the centrifugal force softens the modes.
     """
-    study = {"type": "modal", "fixed": list(fixed), "n_modes": n_modes, "shift_hz": shift_hz, "prestress": list(prestress), "method": method,
+    study = {"type": "modal", "fixed": list(fixed), "n_modes": n_modes, "shift_hz": shift_hz, "prestress": list(prestress), "method": method, "preconditioner": preconditioner,
              "tol": tol, "max_iter": max_iter, "thermoelastic": thermoelastic, "temperature": temperature, "film": film, "slide": list(slide), "pml": pml,
              "rotation": None if rotation is None else [float(v) for v in rotation], "connectors": list(connectors), "joints": list(joints)}
     return run(model, study, device)

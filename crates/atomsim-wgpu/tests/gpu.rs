@@ -9,7 +9,22 @@
 use atomsim_core::device::{Cpu, Device, Source, explicit, signal};
 use atomsim_core::mech::{Fixed, Load, Mech, Solver};
 use atomsim_core::model::{Model, ModelSpec, Region};
+use atomsim_core::split::Split;
 use atomsim_wgpu::{Api, Wgpu};
+
+/// The device opened twice, or with the device `ATOMSIM_WGPU_DEVICE2` names
+/// as the second (another GPU of the machine).
+fn pair() -> Option<(Wgpu, Wgpu)> {
+    let a = gpu()?;
+    let b = match std::env::var("ATOMSIM_WGPU_DEVICE2") {
+        Ok(named) => {
+            let (api, index) = Api::parse(&named).unwrap_or_else(|| panic!("ATOMSIM_WGPU_DEVICE2={named}: expected vulkan:N or metal:N"));
+            Wgpu::new(api, index).expect("opening the second device")
+        }
+        Err(_) => Wgpu::new(a.info().api, a.info().index).expect("opening the device a second time"),
+    };
+    Some((a, b))
+}
 
 fn gpu() -> Option<Wgpu> {
     let named = match std::env::var("ATOMSIM_WGPU_DEVICE") {
@@ -174,6 +189,11 @@ fn static_and_modal_match_the_direct_solvers() {
     }
 }
 
+/// Checks of the validation suite on a device with double precision, and on one
+/// without (the block eigen-solver and the thin plate need doubles).
+const CHECKS: usize = 98;
+const CHECKS_SINGLE: usize = 93;
+
 #[test]
 fn the_validation_cases_pass_on_the_device() {
     // every closed-form case of `atomsim validate`, as the command runs it on a GPU
@@ -187,7 +207,7 @@ fn the_validation_cases_pass_on_the_device() {
     }
     eprintln!("validation: {checks} checks passed");
     // (the two of the block eigen-solver do not apply in single precision)
-    assert_eq!(checks, if dev.double() { 20 } else { 18 });
+    assert_eq!(checks, if dev.double() { CHECKS } else { CHECKS_SINGLE });
 }
 
 #[test]
@@ -212,4 +232,61 @@ fn explicit_runs_match_the_cpu() {
         eprintln!("explicit run ({name}): the field after 200 steps differs from the CPU by {:.1e} of the largest probe value; {:.0} million entries per second", err / scale, r.rate / 1e6);
         assert!(err < tol(&dev, 1e-9, 2e-2) * scale, "{name}: snapshot differs by {err}");
     }
+}
+
+/// Several devices as one: the grid cut into slabs, one per device.
+#[test]
+fn two_devices_share_a_grid() {
+    let Some((a, b)) = pair() else { return };
+    let dev = Split::with_weights(vec![a, b], vec![2.0, 1.0]).unwrap();
+    eprintln!("device: {}", dev.name());
+    let model = model(1e-6);
+    let mech = Mech::new(&model, &clamp(), true).unwrap();
+    let n = mech.n_lattice();
+    // the operator, with the planes between the slabs exchanged
+    let x: Vec<f64> = (0..n).map(|d| (((d * 2654435761) % 1000) as f64 / 500.0 - 1.0) * 1e-9).collect();
+    for op in [&mech.k, &mech.m] {
+        let exact = op.apply_vec(&x);
+        let ad = dev.operator(op).unwrap();
+        let xd = dev.upload(&x).unwrap();
+        let mut yd = dev.zeros(n).unwrap();
+        dev.apply(&ad, &xd, &mut yd).unwrap();
+        let y = dev.download(&yd).unwrap();
+        let scale = exact.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let err = y.iter().zip(&exact).fold(0.0f64, |m, (p, q)| m.max((p - q).abs()));
+        assert!(err < (if dev.double() { 1e-12 } else { 2e-5 }) * scale, "operator on two devices differs by {err} of {scale}");
+        let (here, there) = (Cpu.dot(&x, &exact).unwrap(), dev.dot(&xd, &yd).unwrap());
+        assert!((here - there).abs() < 100.0 * (if dev.double() { 1e-12 } else { 2e-5 }) * here.abs(), "dot product: {there} against {here}");
+    }
+    assert_eq!(dev.slabs().unwrap(), vec![0, 27, 41]);
+    // the static solution with the multigrid cycle, and the modes
+    let f = mech.load_vector(&[Load::Force { region: Region::boxed([40e-6, -1.0, -1.0], [40e-6, 1.0, 1.0]), force: [0.0, 2e-7, -1e-6] }], None).unwrap();
+    let direct = mech.solve_static(&f, Solver::Direct).unwrap();
+    let cut = mech.solve_static_on(&dev, &f, 1e-10, 50_000).unwrap();
+    let scale = direct.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let err = direct.u.iter().zip(&cut.u).fold(0.0f64, |m, (p, q)| m.max((p - q).abs()));
+    eprintln!("two devices, static solution: differs from the direct solver by {:.1e} ({:?})", err / scale, cut.info);
+    assert!(err < 1e-6 * scale, "static solution on two devices differs by {err} of {scale} ({:?})", cut.info);
+    if dev.double() {
+        let modes = mech.modal(4, None, None).unwrap();
+        let block = mech.modal_on(&dev, 4, 1e-6, 5000).unwrap();
+        for i in 0..4 {
+            assert!((modes.freqs[i] - block.freqs[i]).abs() < 1e-5 * modes.freqs[i], "mode {i}: {} vs {}", block.freqs[i], modes.freqs[i]);
+        }
+    }
+    // explicit time stepping with probes on both sides of the cut
+    let mut run = mech.explicit(0.9, None, 400, None);
+    run.sources = vec![Source { pattern: f, signal: signal::tone_burst(20e6, 3.0, run.dt, 400) }];
+    let g = &model.grid;
+    run.probes = vec![3 * g.node(g.nn()[0] - 1, 2, 2) + 2, 3 * g.node(g.nn()[0] / 2, 1, 1), 3 * g.node(3, 4, 2) + 1];
+    run.snapshots = vec![200];
+    let cpu = explicit(&Cpu, &run).unwrap();
+    let r = explicit(&dev, &run).unwrap();
+    let scale = cpu.probes[0].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    for p in 0..3 {
+        let err = cpu.probes[p].iter().zip(&r.probes[p]).fold(0.0f64, |m, (p, q)| m.max((p - q).abs()));
+        assert!(err < (if dev.double() { 1e-9 } else { 2e-2 }) * scale, "two devices: probe {p} differs by {err} of {scale}");
+    }
+    let err = cpu.snapshots[0].iter().zip(&r.snapshots[0]).fold(0.0f64, |m, (p, q)| m.max((p - q).abs()));
+    assert!(err < (if dev.double() { 1e-9 } else { 2e-2 }) * scale, "two devices: snapshot differs by {err}");
 }

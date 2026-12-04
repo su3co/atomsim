@@ -8,7 +8,7 @@ use crate::device::{Device, Source, signal};
 use crate::element::von_mises;
 use crate::emech::Emech;
 use crate::estat::{Estat, Terminal};
-use crate::mech::{Damping, Fixed, Load, Mech, ModalResult, Solver, absorbing_rates, modal_response};
+use crate::mech::{Damping, Fixed, Load, Mech, ModalResult, Preconditioner, Solver, absorbing_rates, modal_response};
 use crate::model::{Model, ModelSpec, Region};
 use crate::piezo::{Piezo, coupling_k2};
 use crate::thermal::{Conduction, Thermal, ThermalBc};
@@ -120,6 +120,9 @@ pub enum Study {
         joints: Vec<crate::connect::Joint>,
         #[serde(default)]
         method: Method,
+        /// The preconditioner of the iterative method.
+        #[serde(default)]
+        preconditioner: Preconditioner,
         #[serde(default = "default_tol")]
         tol: f64,
         #[serde(default = "default_iters")]
@@ -145,6 +148,9 @@ pub enum Study {
         prestress: Vec<Load>,
         #[serde(default)]
         method: Method,
+        /// The preconditioner of the iterative method.
+        #[serde(default)]
+        preconditioner: Preconditioner,
         #[serde(default = "default_tol")]
         tol: f64,
         #[serde(default = "default_iters")]
@@ -819,7 +825,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
     out.materials_map();
     let iterative = |m: Method| m == Method::Iterative || (m == Method::Auto && is_gpu);
     match &spec.study {
-        Study::Static { fixed, loads, connectors, joints, method, tol, max_iter, incompatible } => {
+        Study::Static { fixed, loads, connectors, joints, method, preconditioner, tol, max_iter, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;
             // (a GPU in single precision leaves the solution to the direct method unless the study asks for the iterative one)
@@ -832,7 +838,9 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.arrays.insert("connector_motion".into(), Array { shape: vec![motion.len(), 6], data: motion.iter().flatten().copied().collect() });
                 r
             } else if on_device {
-                mech.solve_static_on(dev, &f, *tol, *max_iter)?
+                let (r, what) = mech.solve_static_pre(dev, &f, *tol, *max_iter, *preconditioner)?;
+                out.set("preconditioner", json!(what));
+                r
             } else {
                 mech.solve_static(&f, Solver::Direct)?
             };
@@ -855,7 +863,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.nodal("displacement", &r.u, 3);
             out.nodal("reactions", &r.reactions, 3);
         }
-        Study::Modal { fixed, connectors, joints, n_modes, shift_hz, prestress, method, tol, max_iter, thermoelastic, temperature, film, slide, pml, incompatible, rotation } => {
+        Study::Modal { fixed, connectors, joints, n_modes, shift_hz, prestress, method, preconditioner, tol, max_iter, thermoelastic, temperature, film, slide, pml, incompatible, rotation } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let stress = if prestress.is_empty() {
                 None
@@ -879,7 +887,9 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.arrays.insert("connector_motion".into(), Array { shape: vec![motion.len(), connectors.len(), 6], data: motion.iter().flatten().flatten().copied().collect() });
                 modes
             } else if on_device && stress.is_none() && shift_hz.is_none() {
-                mech.modal_on(dev, *n_modes, tol.max(1e-9), *max_iter)?
+                let (modes, what) = mech.modal_pre(dev, *n_modes, tol.max(1e-9), *max_iter, *preconditioner)?;
+                out.set("preconditioner", json!(what));
+                modes
             } else {
                 mech.modal(*n_modes, *shift_hz, stress.as_deref())?
             };

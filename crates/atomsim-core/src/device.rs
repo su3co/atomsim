@@ -18,6 +18,7 @@
 use crate::blockop::BlockOp;
 use crate::eigen::sym_eig;
 use crate::linsolve::IterInfo;
+use crate::multigrid::{Cycle, Multigrid};
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 
@@ -30,8 +31,19 @@ pub trait Device {
     type Idx;
 
     fn name(&self) -> String;
+    /// The lattice (nodes per axis) the coming operators and vectors live
+    /// on. The solvers say it before anything else; a device made of several
+    /// ([`crate::split::Split`]) cuts the lattice between them.
+    fn lattice(&self, _nn: [usize; 3]) -> Result<()> {
+        Ok(())
+    }
     fn zeros(&self, n: usize) -> Result<Self::V>;
     fn upload(&self, x: &[f64]) -> Result<Self::V>;
+    /// Host values into a vector of the same length that exists already.
+    fn write(&self, x: &[f64], v: &mut Self::V) -> Result<()> {
+        *v = self.upload(x)?;
+        Ok(())
+    }
     fn download(&self, v: &Self::V) -> Result<Vec<f64>>;
     fn upload_indices(&self, idx: &[usize]) -> Result<Self::Idx>;
     fn operator(&self, op: &BlockOp<f64>) -> Result<Self::Op>;
@@ -86,6 +98,10 @@ impl Device for Cpu {
     }
     fn upload(&self, x: &[f64]) -> Result<Vec<f64>> {
         Ok(x.to_vec())
+    }
+    fn write(&self, x: &[f64], v: &mut Vec<f64>) -> Result<()> {
+        v.copy_from_slice(x);
+        Ok(())
     }
     fn download(&self, v: &Vec<f64>) -> Result<Vec<f64>> {
         Ok(v.clone())
@@ -162,10 +178,17 @@ impl Device for Cpu {
 /// device in single precision the solution is refined in double precision
 /// on the CPU, to the same tolerance.
 pub fn pcg<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
+    pcg_with(dev, op, b, mask, dinv, None, tol, maxit)
+}
+
+/// [`pcg`] with the multigrid cycle of `pre` as preconditioner (none: the
+/// diagonal). `pre` must have been built for `op` on the unknowns of `mask`.
+#[allow(clippy::too_many_arguments)]
+pub fn pcg_with<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], pre: Option<&Multigrid>, tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
     if !dev.double() {
-        return pcg_refined(dev, op, b, mask, dinv, tol, maxit);
+        return pcg_refined(dev, op, b, mask, dinv, pre, tol, maxit);
     }
-    pcg_on(dev, op, b, mask, dinv, tol, maxit)
+    pcg_on(dev, op, b, mask, dinv, pre, tol, maxit)
 }
 
 /// What a solve in single precision is asked for: the digits it can give.
@@ -196,7 +219,8 @@ const ROUNDING_SLACK: f64 = 16.0;
 /// and the rounding with it, while the residual left over drives them
 /// little. So one poor cycle is no verdict: two in a row are, or one whose
 /// own iteration stalled.
-fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
+#[allow(clippy::too_many_arguments)]
+fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], pre: Option<&Multigrid>, tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
     let n = b.len();
     let norm = |v: &[f64]| crate::sparse::dot(v, v).sqrt();
     let bm: Vec<f64> = b.iter().zip(mask).map(|(v, m)| v * m).collect();
@@ -212,7 +236,7 @@ fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], d
         // the residual the device counts is smaller than the true one: it is asked for a hundredth of what is left
         let size = norm(&r).max(1e-300);
         let unit: Vec<f64> = r.iter().map(|v| v / size).collect();
-        let (d, info) = pcg_on(dev, op, &unit, mask, dinv, SINGLE_TOL.max(0.01 * tol / res), maxit - iterations)?;
+        let (d, info) = pcg_on(dev, op, &unit, mask, dinv, pre, SINGLE_TOL.max(0.01 * tol / res), maxit - iterations)?;
         iterations += info.iterations.max(1);
         let mut next = x.clone();
         for i in 0..n {
@@ -235,17 +259,30 @@ fn pcg_refined<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], d
     Ok((x, IterInfo { iterations, residual: res, converged }))
 }
 
-fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
+#[allow(clippy::too_many_arguments)]
+fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], pre: Option<&Multigrid>, tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
     let n = b.len();
+    dev.lattice(op.nn)?;
     let a = dev.operator(op)?;
     let mask_d = dev.upload(mask)?;
-    let pre: Vec<f64> = dinv.iter().zip(mask).map(|(d, m)| d * m).collect();
-    let pre_d = dev.upload(&pre)?;
+    let jacobi: Vec<f64> = dinv.iter().zip(mask).map(|(d, m)| d * m).collect();
+    let pre_d = dev.upload(&jacobi)?;
+    let mut cycle = match pre {
+        Some(mg) => Some(Cycle::new(mg, dev, vec![(&a, 1.0)])?),
+        None => None,
+    };
+    // z = M^-1 r
+    let mut precondition = |r: &D::V, z: &mut D::V| -> Result<()> {
+        match cycle.as_mut() {
+            Some(c) => c.apply(r, z),
+            None => dev.mul(&pre_d, r, z),
+        }
+    };
     let b_masked: Vec<f64> = b.iter().zip(mask).map(|(v, m)| v * m).collect();
     let mut r = dev.upload(&b_masked)?;
     let mut x = dev.zeros(n)?;
     let mut z = dev.zeros(n)?;
-    dev.mul(&pre_d, &r, &mut z)?;
+    precondition(&r, &mut z)?;
     let mut p = dev.zeros(n)?;
     dev.copy(&z, &mut p)?;
     let mut ap = dev.zeros(n)?;
@@ -273,7 +310,7 @@ fn pcg_on<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: 
         let alpha = rz / dev.dot(&p, &ap)?;
         dev.axpy(alpha, &p, &mut x)?;
         dev.axpy(-alpha, &ap, &mut r)?;
-        dev.mul(&pre_d, &r, &mut z)?;
+        precondition(&r, &mut z)?;
         let rz_new = dev.dot(&r, &z)?;
         dev.xpby(&z, rz_new / rz, &mut p)?;
         rz = rz_new;
@@ -292,11 +329,25 @@ pub struct LobpcgResult {
     /// Largest relative residual `||K x - lambda M x|| / (lambda ||M x||)`
     /// of the wanted pairs.
     pub residual: f64,
+    /// Every wanted pair met the tolerance, or the level below which
+    /// rounding leaves nothing of its residual.
     pub converged: bool,
 }
 
-/// Iterations without progress of the residual after which [`lobpcg`] stops.
+/// Iterations without progress of the residual after which [`lobpcg`] stops
+/// with the diagonal as preconditioner, where a residual stays level for
+/// hundreds of iterations before it falls.
 const STALLED: usize = 400;
+/// The same with the multigrid cycle, which converges in tens of iterations.
+const STALLED_MULTIGRID: usize = 40;
+/// A search direction of which less than this is left (as a share of its
+/// squared length) once the others are taken out of it lay in their span.
+const DEPENDENT: f64 = 1e-20;
+/// How far above its estimate the rounding level of an eigen-residual may
+/// lie. Measured on a stub, a thin plate and a slender beam with a pair of
+/// equal frequencies: the residuals come to rest at 4 to 20 times the
+/// estimate.
+const EIGEN_SLACK: f64 = 64.0;
 
 /// Locally optimal block preconditioned conjugate gradients on a device:
 /// the lowest `nev` eigenpairs of `K x = lambda M x` on the entries selected
@@ -305,6 +356,15 @@ const STALLED: usize = 400;
 /// start vectors (a few more speed up the convergence).
 #[allow(clippy::too_many_arguments)]
 pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f64], dinv: &[f64], guess: &[Vec<f64>], nev: usize, tol: f64, maxit: usize) -> Result<LobpcgResult> {
+    lobpcg_with(dev, k, m, mask, dinv, None, guess, nev, tol, maxit)
+}
+
+/// [`lobpcg`] with a multigrid cycle as preconditioner: `pre` is the coarse
+/// model of `K + shift M` on the unknowns of `mask` and that shift (zero
+/// for a structure that is held; a small positive one makes the coarse
+/// problem of a free structure definite).
+#[allow(clippy::too_many_arguments)]
+pub fn lobpcg_with<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f64], dinv: &[f64], pre: Option<(&Multigrid, f64)>, guess: &[Vec<f64>], nev: usize, tol: f64, maxit: usize) -> Result<LobpcgResult> {
     let n = mask.len();
     let nb = guess.len();
     if nb < nev || nb == 0 {
@@ -313,9 +373,14 @@ pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f6
     if !dev.double() {
         bail!("{} computes in single precision, which leaves the block eigen-solver three digits of a frequency: use the direct method (on the CPU), or a GPU with double precision", dev.name());
     }
+    dev.lattice(k.nn)?;
     let (kd, md) = (dev.operator(k)?, dev.operator(m)?);
     let mask_d = dev.upload(mask)?;
     let pre_d = dev.upload(&dinv.iter().zip(mask).map(|(d, q)| d * q).collect::<Vec<_>>())?;
+    let mut cycle = match pre {
+        Some((mg, shift)) => Some(Cycle::new(mg, dev, if shift != 0.0 { vec![(&kd, 1.0), (&md, shift)] } else { vec![(&kd, 1.0)] })?),
+        None => None,
+    };
     let mul = |op: &D::Op, x: &D::V| -> Result<D::V> {
         let mut y = dev.zeros(n)?;
         dev.apply(op, x, &mut y)?;
@@ -395,26 +460,61 @@ pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f6
     let mut resid: f64;
     let mut it = 0;
     let (mut best, mut since) = (f64::INFINITY, 0usize);
+    // the size of K (its largest diagonal entry): what rounding leaves of a residual is measured with it
+    let kmax = dinv.iter().zip(mask).filter(|(d, q)| **q != 0.0 && **d > 0.0).map(|(d, _)| 1.0 / d).fold(0.0f64, f64::max);
+    let converged;
     loop {
-        let mut w: Vec<D::V> = vec![];
-        resid = 0.0;
+        // the residuals r = K x - lambda M x, with what measures them
+        let mut res: Vec<(D::V, f64, f64, f64, bool)> = vec![];
         for i in 0..x.len() {
-            // r = K x - lambda M x
             let mut r = dev.zeros(n)?;
             dev.copy(&kx[i], &mut r)?;
             dev.axpy(-lam[i], &mx[i], &mut r)?;
-            let rel = dev.dot(&r, &r)?.sqrt() / (lam[i].abs().max(1e-300) * dev.dot(&mx[i], &mx[i])?.sqrt().max(1e-300));
+            let (rn, mn, xn) = (dev.dot(&r, &r)?.sqrt(), dev.dot(&mx[i], &mx[i])?.sqrt().max(1e-300), dev.dot(&x[i], &x[i])?.sqrt());
+            // A free structure moves as a rigid body without force: an
+            // eigenvalue at zero, which comes out as whatever rounding
+            // leaves of x^T K x.
+            let rigid = lam[i].abs() * dev.dot(&x[i], &mx[i])? <= EIGEN_SLACK * f64::EPSILON * kmax * xn * xn;
+            res.push((r, rn, mn, xn, rigid));
+        }
+        // (the residual of a rigid motion is measured against the lowest eigenvalue that is not one)
+        let lowest = (0..x.len()).filter(|i| !res[*i].4).map(|i| lam[i].abs()).fold(f64::INFINITY, f64::min);
+        let lowest = if lowest.is_finite() { lowest } else { lam.iter().fold(0.0f64, |m, v| m.max(v.abs())) };
+        // the preconditioned residuals
+        let mut raw: Vec<D::V> = vec![];
+        resid = 0.0;
+        let mut all = true;
+        for (i, (mut r, rn, mn, xn, rigid)) in res.into_iter().enumerate() {
+            let scale = (if rigid { lowest } else { lam[i].abs() }).max(1e-300) * mn;
+            let rel = rn / scale;
+            // What rounding leaves of this residual: K x and lambda M x agree
+            // to the digits of K x, which is as large as |K| |x|. On a thin
+            // structure that is a million times the residual of a well
+            // converged pair, and no iteration brings the residual below it.
+            let rounding = EIGEN_SLACK * f64::EPSILON * kmax * xn / scale;
             if i < nev {
                 resid = resid.max(rel);
+                if rel > tol.max(rounding) {
+                    all = false;
+                }
             }
             // Every vector stays in the search until the wanted ones have all
             // converged: taking one out as it converges leaves the others to
             // an iteration that no longer contracts (their residuals then
             // wander above the tolerance for good). Only a residual at the
             // level of rounding is left out: it has no direction.
-            if rel > 1e-14 {
-                dev.mul_assign(&pre_d, &mut r)?;
-                w.push(r);
+            if rel > rounding.max(1e-14) {
+                match cycle.as_mut() {
+                    Some(c) => {
+                        let mut z = dev.zeros(n)?;
+                        c.apply(&r, &mut z)?;
+                        raw.push(z);
+                    }
+                    None => {
+                        dev.mul_assign(&pre_d, &mut r)?;
+                        raw.push(r);
+                    }
+                }
             }
         }
         // A tolerance below what rounding leaves of the residual is never
@@ -426,23 +526,87 @@ pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f6
         } else {
             since += 1;
         }
-        if resid <= tol || it >= maxit || w.is_empty() || since >= STALLED {
+        if all || it >= maxit || raw.is_empty() || since >= if cycle.is_some() { STALLED_MULTIGRID } else { STALLED } {
+            converged = all;
             break;
         }
         it += 1;
-        let kw: Vec<D::V> = w.iter().map(|v| mul(&kd, v)).collect::<Result<_>>()?;
-        let mw: Vec<D::V> = w.iter().map(|v| mul(&md, v)).collect::<Result<_>>()?;
+        // The search space is spanned by the vectors, the new directions and
+        // the directions of the step before, made orthonormal in the mass
+        // one vector after the other, as vectors on the device. (Left to the
+        // Gram matrices of the Rayleigh-Ritz step, the part of a direction
+        // that is new would be the difference of large numbers: a good
+        // preconditioner returns mostly the vectors themselves once the
+        // pairs are close, the residuals then stopped falling a factor of a
+        // hundred above their rounding and drifted up from there.)
+        let (mut w, mut kw, mut mw): (Vec<D::V>, Vec<D::V>, Vec<D::V>) = (vec![], vec![], vec![]);
+        for mut z in raw {
+            let before = dev.dot(&z, &z)?;
+            for j in 0..x.len() {
+                let c = dev.dot(&mx[j], &z)?;
+                dev.axpy(-c, &x[j], &mut z)?;
+            }
+            for j in 0..w.len() {
+                let c = dev.dot(&mw[j], &z)?;
+                dev.axpy(-c, &w[j], &mut z)?;
+            }
+            // (nothing is left of a direction that lay in the span of the others)
+            if !(dev.dot(&z, &z)? > DEPENDENT * before) {
+                continue;
+            }
+            let mut mz = mul(&md, &z)?;
+            let norm = dev.dot(&z, &mz)?;
+            if !(norm > 0.0) {
+                continue;
+            }
+            dev.scale(1.0 / norm.sqrt(), &mut z)?;
+            dev.scale(1.0 / norm.sqrt(), &mut mz)?;
+            kw.push(mul(&kd, &z)?);
+            w.push(z);
+            mw.push(mz);
+        }
+        let (mut q, mut kq, mut mq): (Vec<D::V>, Vec<D::V>, Vec<D::V>) = (vec![], vec![], vec![]);
+        for ((mut v, mut kv), mut mv) in p.into_iter().zip(kp).zip(mp) {
+            let before = dev.dot(&v, &mv)?;
+            for (set, kset, mset) in [(&x, &kx, &mx), (&w, &kw, &mw), (&q, &kq, &mq)] {
+                for j in 0..set.len() {
+                    let c = dev.dot(&mset[j], &v)?;
+                    dev.axpy(-c, &set[j], &mut v)?;
+                    dev.axpy(-c, &kset[j], &mut kv)?;
+                    dev.axpy(-c, &mset[j], &mut mv)?;
+                }
+            }
+            let mut norm = dev.dot(&v, &mv)?;
+            if !(norm > DEPENDENT * before) {
+                continue;
+            }
+            if norm < 1e-4 * before {
+                // most of it went: its products, carried through the subtractions, have lost their digits
+                kv = mul(&kd, &v)?;
+                mv = mul(&md, &v)?;
+                norm = dev.dot(&v, &mv)?;
+                if !(norm > 0.0) {
+                    continue;
+                }
+            }
+            for t in [&mut v, &mut kv, &mut mv] {
+                dev.scale(1.0 / norm.sqrt(), t)?;
+            }
+            q.push(v);
+            kq.push(kv);
+            mq.push(mv);
+        }
         let (nx, nkx, nmx, np, nkp, nmp, l2);
         {
             let mut s = refs(&x);
             s.extend(refs(&w));
-            s.extend(refs(&p));
+            s.extend(refs(&q));
             let mut ks = refs(&kx);
             ks.extend(refs(&kw));
-            ks.extend(refs(&kp));
+            ks.extend(refs(&kq));
             let mut ms = refs(&mx);
             ms.extend(refs(&mw));
-            ms.extend(refs(&mp));
+            ms.extend(refs(&mq));
             let (l, coef) = rr(&s, &ks, &ms, x.len())?;
             let nxb = x.len();
             let cp: Vec<Vec<f64>> = coef.iter().map(|c| c.iter().enumerate().map(|(i, v)| if i < nxb { 0.0 } else { *v }).collect()).collect();
@@ -476,7 +640,7 @@ pub fn lobpcg<D: Device>(dev: &D, k: &BlockOp<f64>, m: &BlockOp<f64>, mask: &[f6
         v.iter_mut().for_each(|c| *c /= nrm);
         vectors.push(v);
     }
-    Ok(LobpcgResult { values, vectors, iterations: it, residual: resid, converged: resid <= tol })
+    Ok(LobpcgResult { values, vectors, iterations: it, residual: resid, converged })
 }
 
 /// A load pattern with its time history.
@@ -526,6 +690,7 @@ pub struct ExplicitResult {
 pub fn explicit<D: Device>(dev: &D, run: &Explicit) -> Result<ExplicitResult> {
     let n = run.minv.len();
     let dt = run.dt;
+    dev.lattice(run.k.nn)?;
     let a: Vec<f64> = run.damp.iter().map(|d| 0.5 * d * dt).collect();
     let ca = dev.upload(&(0..n).map(|i| dt * dt * run.minv[i] / (1.0 + a[i])).collect::<Vec<_>>())?;
     let cb = dev.upload(&(0..n).map(|i| if run.minv[i] != 0.0 { (1.0 - a[i]) / (1.0 + a[i]) } else { 0.0 }).collect::<Vec<_>>())?;

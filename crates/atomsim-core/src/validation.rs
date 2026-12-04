@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid"]
 }
 
 /// Run one case (see [`names`]).
@@ -1297,6 +1297,28 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                     ]
                 }
             }
+        }
+        // (a structure this thin is beyond single precision: a device without doubles has no such case)
+        "thin-plate-multigrid" if !dev.double() => vec![],
+        "thin-plate-multigrid" => {
+            // a cantilever plate 150 times longer than thick on the device: the conjugate gradients and the
+            // block eigen-solver with the multigrid preconditioner, against the direct solvers
+            let plate = format!(
+                r#"{{"grid": {{"min": [0,0,0], "max": [3e-4, 1e-4, 2e-6], "cell": [5e-6, 5e-6, 1e-6]}},
+                    "materials": {{"poly0": {{"density": {rho}, "stiffness": [[{e},0,0,0,0,0],[0,{e},0,0,0,0],[0,0,{e},0,0,0],[0,0,0,{g},0,0],[0,0,0,0,{g},0],[0,0,0,0,0,{g}]]}}}},
+                    "bodies": [{{"type": "box", "min": [0,0,0], "max": [3e-4, 1e-4, 2e-6], "material": "poly0"}}]}}"#,
+                g = e / 2.0
+            );
+            let load = r#"[{"type": "force", "region": {"min": [3e-4,-1,-1], "max": [3e-4,1,1]}, "force": [0,0,1e-7]}]"#;
+            let a = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "static", "method": "direct", "fixed": {clamp}, "loads": {load}}}}}"#), dev, is_gpu)?;
+            let b = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "static", "method": "iterative", "tol": 1e-11, "max_iter": 200, "fixed": {clamp}, "loads": {load}}}}}"#), dev, is_gpu)?;
+            let c = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "modal", "method": "direct", "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+            let d = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "modal", "method": "iterative", "tol": 1e-7, "max_iter": 200, "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+            vec![
+                chk("thin plate: conjugate gradients with multigrid", f(&b, "max_displacement"), f(&a, "max_displacement"), 1e-6, "m"),
+                chk("thin plate: block eigen-solver with multigrid, mode 1", fi(&d, "frequencies", 0), fi(&c, "frequencies", 0), 1e-6, "Hz"),
+                chk("thin plate: block eigen-solver with multigrid, mode 3", fi(&d, "frequencies", 2), fi(&c, "frequencies", 2), 1e-6, "Hz"),
+            ]
         }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })

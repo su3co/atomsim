@@ -123,6 +123,18 @@ impl Factorised<'_, '_> {
     }
 }
 
+/// The preconditioner of the matrix-free solvers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preconditioner {
+    /// The multigrid cycle of [`crate::multigrid`]: a coarse model of the
+    /// structure takes the smooth part of the error.
+    #[default]
+    Multigrid,
+    /// The diagonal of the stiffness.
+    Jacobi,
+}
+
 #[derive(Clone, Debug)]
 pub struct StaticResult {
     /// Displacements (lattice vector, 3 per node).
@@ -792,13 +804,33 @@ impl<'m> Mech<'m> {
         self.free.iter().map(|f| if *f { 1.0 } else { 0.0 }).collect()
     }
 
-    /// Solve `K u = f` on a device by matrix-free conjugate gradients.
+    /// The multigrid preconditioner of `K + shift M` on the unknowns.
+    pub fn multigrid(&self, shift: f64, options: crate::multigrid::Options) -> Result<crate::multigrid::Multigrid> {
+        use crate::multigrid::Term;
+        let mut terms = vec![Term { op: &self.k, coef: 1.0, stiffness: true }];
+        if shift != 0.0 {
+            terms.push(Term { op: &self.m, coef: shift, stiffness: false });
+        }
+        crate::multigrid::Multigrid::new(&self.model.grid, &terms, &self.free, options)
+    }
+
+    /// Solve `K u = f` on a device by matrix-free conjugate gradients with
+    /// the multigrid preconditioner.
     pub fn solve_static_on<D: Device>(&self, dev: &D, f: &[f64], tol: f64, max_iter: usize) -> Result<StaticResult> {
+        Ok(self.solve_static_pre(dev, f, tol, max_iter, Preconditioner::default())?.0)
+    }
+
+    /// [`Mech::solve_static_on`] with the preconditioner named; also returns
+    /// what the preconditioner was. A structure that is held nowhere has no
+    /// coarse problem to factorise: it is solved with the diagonal.
+    pub fn solve_static_pre<D: Device>(&self, dev: &D, f: &[f64], tol: f64, max_iter: usize, pre: Preconditioner) -> Result<(StaticResult, String)> {
         let n = self.n_lattice();
         let kp = self.k.apply_vec(&self.prescribed);
         let rhs: Vec<f64> = (0..n).map(|d| f[d] - kp[d]).collect();
         let dinv: Vec<f64> = self.k.diagonal().iter().map(|d| if *d > 0.0 { 1.0 / d } else { 0.0 }).collect();
-        let (x, info) = crate::device::pcg(dev, &self.k, &rhs, &self.mask(), &dinv, tol, max_iter)?;
+        let mg = if pre == Preconditioner::Multigrid && self.is_constrained() { Some(self.multigrid(0.0, Default::default())?) } else { None };
+        let what = mg.as_ref().map_or("the diagonal".to_string(), |m| m.describe());
+        let (x, info) = crate::device::pcg_with(dev, &self.k, &rhs, &self.mask(), &dinv, mg.as_ref(), tol, max_iter)?;
         if !info.converged && !dev.double() {
             bail!("conjugate gradients on {} stopped at a relative residual of {:.2e} after {} iterations: single precision does not reach the tolerance on a system this ill-conditioned (a thin structure): use the direct solver on the CPU (method \"direct\"), or a GPU with double precision", dev.name(), info.residual, info.iterations);
         }
@@ -809,12 +841,19 @@ impl<'m> Mech<'m> {
         let ku = self.k.apply_vec(&u);
         let strain_energy = 0.5 * crate::sparse::dot(&u, &ku);
         let reactions = (0..n).map(|d| if self.active[d / 3] && !self.free[d] { ku[d] - f[d] } else { 0.0 }).collect();
-        Ok(StaticResult { u, reactions, strain_energy, info: Some(info) })
+        Ok((StaticResult { u, reactions, strain_energy, info: Some(info) }, what))
     }
 
-    /// The lowest `nev` modes on a device, without a factorisation (block
-    /// preconditioned conjugate gradients).
+    /// The lowest `nev` modes on a device, without a factorisation of the
+    /// stiffness (block preconditioned conjugate gradients with the
+    /// multigrid preconditioner).
     pub fn modal_on<D: Device>(&self, dev: &D, nev: usize, tol: f64, max_iter: usize) -> Result<ModalResult> {
+        Ok(self.modal_pre(dev, nev, tol, max_iter, Preconditioner::default())?.0)
+    }
+
+    /// [`Mech::modal_on`] with the preconditioner named; also returns what
+    /// the preconditioner was.
+    pub fn modal_pre<D: Device>(&self, dev: &D, nev: usize, tol: f64, max_iter: usize, pre: Preconditioner) -> Result<(ModalResult, String)> {
         let n = self.n_lattice();
         let g = &self.model.grid;
         let dinv: Vec<f64> = self.k.diagonal().iter().map(|d| if *d > 0.0 { 1.0 / d } else { 0.0 }).collect();
@@ -834,7 +873,29 @@ impl<'m> Mech<'m> {
                     .collect()
             })
             .collect();
-        let r = crate::device::lobpcg(dev, &self.k, &self.m, &self.mask(), &dinv, &guess, nev, tol, max_iter)?;
+        // A structure that is held has a definite stiffness. A free one has
+        // not: its coarse model is built for the stiffness and a little mass,
+        // a millionth of what the start vectors weigh the two at.
+        let mg = if pre == Preconditioner::Multigrid && dev.double() {
+            let shift = if self.is_constrained() {
+                0.0
+            } else {
+                let mask = self.mask();
+                let lowest = guess
+                    .iter()
+                    .map(|v| {
+                        let x: Vec<f64> = v.iter().zip(&mask).map(|(a, b)| a * b).collect();
+                        crate::sparse::dot(&x, &self.k.apply_vec(&x)) / crate::sparse::dot(&x, &self.m.apply_vec(&x)).max(1e-300)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                1e-6 * lowest
+            };
+            Some((self.multigrid(shift, Default::default())?, shift))
+        } else {
+            None
+        };
+        let what = mg.as_ref().map_or("the diagonal".to_string(), |m| m.0.describe());
+        let r = crate::device::lobpcg_with(dev, &self.k, &self.m, &self.mask(), &dinv, mg.as_ref().map(|m| (&m.0, m.1)), &guess, nev, tol, max_iter)?;
         if !r.converged {
             log::warn!("the block eigen-solver on {} stopped at a relative residual of {:.2e} after {} iterations", dev.name(), r.residual, r.iterations);
         }
@@ -851,7 +912,7 @@ impl<'m> Mech<'m> {
             out.effective_mass.push([eff[0] * eff[0], eff[1] * eff[1], eff[2] * eff[2]]);
             out.shapes.push(shape);
         }
-        Ok(out)
+        Ok((out, what))
     }
 
     /// The largest stable time step of the explicit scheme: `2 / omega_max`,
@@ -958,7 +1019,7 @@ pub fn modal_response(modes: &ModalResult, f: &[f64], freqs: &[f64], q: &[f64], 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::geometry::Shape;
     use crate::material::Material;
@@ -978,7 +1039,7 @@ mod tests {
         .unwrap()
     }
 
-    fn face(axis: usize, v: f64) -> Region {
+    pub(crate) fn face(axis: usize, v: f64) -> Region {
         let mut min = [f64::NEG_INFINITY; 3];
         let mut max = [f64::INFINITY; 3];
         min[axis] = v;
@@ -1106,19 +1167,52 @@ mod tests {
         let model = beam_model(l, w, t, [20, 2, 2], Material::isotropic("m", e, 0.0, rho));
         let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
         let direct = mech.modal(3, None, None).unwrap();
-        for tol in [1e-5, 1e-6, 1e-7] {
-            let r = mech.modal_on(&crate::device::Cpu, 3, tol, 50_000).unwrap();
-            let info = r.info.clone().unwrap();
-            assert!(info.converged && info.iterations < 3000, "tolerance {tol}: {info:?}");
-            for i in 0..3 {
-                assert!((r.freqs[i] - direct.freqs[i]).abs() < 1e-6 * direct.freqs[i], "tolerance {tol}, mode {i}");
+        for (pre, most) in [(Preconditioner::Jacobi, 3000), (Preconditioner::Multigrid, 100)] {
+            for tol in [1e-5, 1e-6, 1e-7] {
+                let (r, _) = mech.modal_pre(&crate::device::Cpu, 3, tol, 50_000, pre).unwrap();
+                let info = r.info.clone().unwrap();
+                assert!(info.converged && info.residual <= tol && info.iterations < most, "{pre:?}, tolerance {tol}: {info:?}");
+                for i in 0..3 {
+                    assert!((r.freqs[i] - direct.freqs[i]).abs() < 1e-6 * direct.freqs[i], "{pre:?}, tolerance {tol}, mode {i}");
+                }
             }
+            // a tolerance that rounding does not allow: the iteration ends where rounding takes over, with the modes
+            let (r, _) = mech.modal_pre(&crate::device::Cpu, 3, 1e-13, 50_000, pre).unwrap();
+            let info = r.info.clone().unwrap();
+            assert!(info.converged && info.iterations < 2 * most && info.residual < 1e-6, "{pre:?}: {info:?}");
+            assert!((r.freqs[0] - direct.freqs[0]).abs() < 1e-8 * direct.freqs[0]);
         }
-        // a tolerance that rounding does not allow: the iteration stops when it no longer gains, with the modes
-        let r = mech.modal_on(&crate::device::Cpu, 3, 1e-13, 50_000).unwrap();
+    }
+
+    #[test]
+    fn the_block_eigen_solver_finds_the_modes_of_thin_and_free_structures() {
+        use crate::device::Cpu;
+        // a plate 75 times wider than thick: the diagonal as preconditioner
+        // does not bring the block eigen-solver anywhere near its modes, the
+        // multigrid cycle does in tens of iterations
+        let model = beam_model(300e-6, 300e-6, 4e-6, [30, 30, 2], Material::isotropic("m", 160e9, 0.22, 2320.0));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let direct = mech.modal(4, None, None).unwrap();
+        let (r, what) = mech.modal_pre(&Cpu, 4, 1e-6, 2000, Preconditioner::Multigrid).unwrap();
         let info = r.info.clone().unwrap();
-        assert!(!info.converged && info.iterations < 5000 && info.residual < 1e-5, "{info:?}");
-        assert!((r.freqs[0] - direct.freqs[0]).abs() < 1e-8 * direct.freqs[0]);
+        assert!(what.starts_with("multigrid") && info.converged && info.iterations < 60, "{what}: {info:?}");
+        for i in 0..4 {
+            assert!((r.freqs[i] - direct.freqs[i]).abs() < 1e-7 * direct.freqs[i], "mode {i}: {} vs {}", r.freqs[i], direct.freqs[i]);
+        }
+        let (plain, _) = mech.modal_pre(&Cpu, 4, 1e-6, 300, Preconditioner::Jacobi).unwrap();
+        assert!(!plain.info.unwrap().converged);
+        // the same plate held nowhere: six motions without stiffness, then the modes
+        let free = Mech::new(&model, &[], true).unwrap();
+        let direct = free.modal(9, Some(1.0), None).unwrap();
+        let (r, _) = free.modal_pre(&Cpu, 9, 1e-6, 2000, Preconditioner::Multigrid).unwrap();
+        let info = r.info.clone().unwrap();
+        assert!(info.converged && info.iterations < 100, "{info:?}");
+        for i in 0..6 {
+            assert!(r.freqs[i] < 1e-3 * direct.freqs[6], "rigid motion {i} at {} Hz", r.freqs[i]);
+        }
+        for i in 6..9 {
+            assert!((r.freqs[i] - direct.freqs[i]).abs() < 1e-6 * direct.freqs[i], "mode {i}: {} vs {}", r.freqs[i], direct.freqs[i]);
+        }
     }
 
     #[test]
@@ -1221,10 +1315,12 @@ mod tests {
         let model = beam_model(200e-6, w, t, [40, 2, 4], Material::isotropic("m", e, 0.0, rho));
         let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
         let f = mech.load_vector(&[Load::Force { region: face(0, 200e-6), force: [0.0, 0.0, 1e-9] }], None).unwrap();
-        let err = mech.solve_static_on(&Single, &f, 1e-9, 200_000).err().expect("a thin beam in single precision").to_string();
-        assert!(err.contains("single precision does not reach the tolerance"), "{err}");
-        let spent: usize = err.split(" after ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).expect("iterations in the message");
-        assert!(spent < 20_000, "{err}");
+        for pre in [Preconditioner::Jacobi, Preconditioner::Multigrid] {
+            let err = mech.solve_static_pre(&Single, &f, 1e-9, 200_000, pre).err().expect("a thin beam in single precision").to_string();
+            assert!(err.contains("single precision does not reach the tolerance"), "{err}");
+            let spent: usize = err.split(" after ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).expect("iterations in the message");
+            assert!(spent < 20_000, "{pre:?}: {err}");
+        }
     }
 
     #[test]
@@ -1235,10 +1331,13 @@ mod tests {
         let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
         let f = mech.load_vector(&[Load::Force { region: face(0, l), force: [0.0, 1e-7, -1e-6] }], None).unwrap();
         let direct = mech.solve_static(&f, Solver::Direct).unwrap();
-        let cg = mech.solve_static_on(&Cpu, &f, 1e-11, 20000).unwrap();
         let scale = direct.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        for d in 0..f.len() {
-            assert!((direct.u[d] - cg.u[d]).abs() < 1e-7 * scale);
+        for pre in [Preconditioner::Jacobi, Preconditioner::Multigrid] {
+            let (cg, what) = mech.solve_static_pre(&Cpu, &f, 1e-11, 20000, pre).unwrap();
+            assert_eq!(what.starts_with("multigrid"), pre == Preconditioner::Multigrid, "{what}");
+            for d in 0..f.len() {
+                assert!((direct.u[d] - cg.u[d]).abs() < 1e-7 * scale, "{pre:?}");
+            }
         }
         let modes = mech.modal(4, None, None).unwrap();
         let block = mech.modal_on(&Cpu, 4, 1e-7, 4000).unwrap();

@@ -689,3 +689,23 @@ def test_sound_with_viscosity_and_heat_conduction():
     # the pressure at the closed end: 1 / cos(kc L)
     assert abs(r.arrays["probe_end"][0] - 1 / np.cos(w * np.sqrt(rho / bulk) * length)) < 2e-2
     assert np.iscomplexobj(r.arrays["temperature_0"]) and abs(r.arrays["temperature_0"][20, 0, 0]) < 1e-12
+
+
+def test_multigrid_solves_a_thin_plate_in_tens_of_iterations():
+    # a cantilever plate 150 times longer than thick, without a factorisation of its stiffness
+    length, width, t = 300 * um, 100 * um, 2 * um
+    m = am.Model(cell=[5 * um, 5 * um, 1 * um])
+    m.add(am.Box([0, 0, 0], [length, width, t]), am.Material("m0", density=2320.0, young=160e9, poisson=0.22))
+    fixed, loads = [am.Fixed(am.where(x=0.0))], [am.Force(am.where(x=length), [0, 0, 1e-7])]
+    direct = am.static(m, fixed, loads, method="direct", device="cpu")
+    mg = am.static(m, fixed, loads, method="iterative", tol=1e-11, device="cpu")
+    assert mg.solver == "conjugate gradients" and mg.preconditioner.startswith("multigrid") and mg.iterations < 60
+    assert abs(mg.max_displacement - direct.max_displacement) < 1e-6 * direct.max_displacement
+    plain = am.static(m, fixed, loads, method="iterative", preconditioner="jacobi", tol=1e-11, device="cpu")
+    assert plain.preconditioner == "the diagonal" and plain.iterations > 50 * mg.iterations
+    assert abs(plain.max_displacement - direct.max_displacement) < 1e-6 * direct.max_displacement
+    # its modes, with the block eigen-solver
+    modes = am.modal(m, fixed, n_modes=3, method="direct", device="cpu")
+    block = am.modal(m, fixed, n_modes=3, method="iterative", tol=1e-7, device="cpu")
+    assert block.converged and block.iterations < 60 and block.preconditioner.startswith("multigrid")
+    assert np.allclose(block.frequencies, modes.frequencies, rtol=1e-6)

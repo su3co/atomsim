@@ -33,6 +33,8 @@ pub struct Work {
     pub front: usize,
     /// Tasks the factorisation and the solves are split into.
     pub tasks: usize,
+    /// Entries of the factor (what one solve reads twice).
+    pub entries: usize,
 }
 
 /// Tasks of a factorisation with large dense blocks: fixed, so that the
@@ -107,7 +109,7 @@ impl<T: Scalar> Direct<T> {
         let mut numeric = faer_lu::NumericLu::new();
         let mut mem = MemBuffer::try_new(symbolic.factorize_numeric_lu_scratch::<T>(par, Default::default())).map_err(|e| fail(&e))?;
         symbolic.factorize_numeric_lu(&mut numeric, m.as_ref(), par, MemStack::new(&mut mem), Default::default()).map_err(|e| fail(&e))?;
-        Ok(Direct { fact: Fact::Lu { symbolic, numeric }, n, scale: vec![], work: Work { flops: 2.0 * flops, front, tasks } })
+        Ok(Direct { fact: Fact::Lu { symbolic, numeric }, n, scale: vec![], work: Work { flops: 2.0 * flops, front, tasks, entries: 0 } })
     }
 
     /// LU of the symmetrically equilibrated matrix `D a D`, `D = 1 / sqrt|a_ii|`:
@@ -147,7 +149,8 @@ impl<T: Scalar> Direct<T> {
         let mut values = vec![T::default(); symbolic.len_val()];
         let mut mem = MemBuffer::try_new(symbolic.factorize_numeric_llt_scratch::<T>(par, Default::default())).map_err(|e| fail(&e))?;
         symbolic.factorize_numeric_llt::<T>(&mut values, m.as_ref(), Side::Lower, Default::default(), par, MemStack::new(&mut mem), Default::default()).map_err(|e| fail(&e))?;
-        Ok(Direct { fact: Fact::Llt { symbolic, values }, n, scale: vec![], work: Work { flops, front, tasks } })
+        let entries = symbolic.len_val();
+        Ok(Direct { fact: Fact::Llt { symbolic, values }, n, scale: vec![], work: Work { flops, front, tasks, entries } })
     }
 
     /// Cholesky when it succeeds, else LU.
