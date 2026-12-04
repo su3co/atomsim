@@ -1,6 +1,7 @@
 """Physics added after 0.1.0, each against a closed form, through the Python interface."""
 
 import math
+import sys
 
 import numpy as np
 import pytest
@@ -805,6 +806,8 @@ def test_studies_are_shared_out_among_machines(tmp_path, monkeypatch):
     # a cantilever's first frequency grows with its thickness
     f = [r.frequencies[0] for r in both]
     assert np.allclose(np.array(f) / f[0], [1, 2, 3, 4], rtol=0.02)
+    if sys.platform == "win32":
+        return                                                   # (the stand-in below is a shell script)
     # and on "another machine": a stand-in for ssh that runs the command here
     fake = tmp_path / "ssh"
     fake.write_text("#!/bin/sh\nshift\nexec sh -c \"$*\"\n")
