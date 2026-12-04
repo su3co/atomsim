@@ -7,6 +7,7 @@
 //! properties depend on the process: measure or fit them for a real device.
 
 use anyhow::{Result, bail};
+use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 
 /// Vacuum permittivity (F/m).
@@ -87,14 +88,75 @@ pub struct Material {
     /// Emissivity of its surfaces (thermal radiation).
     #[serde(default)]
     pub emissivity: f64,
-    /// Melting: the temperature (K, on the scale of the thermal study), the
-    /// latent heat (J/kg) and the half width of the range over which it is
-    /// taken up (K).
+    /// Melting: the temperature (K, absolute), the latent heat (J/kg) and
+    /// the half width of the range over which it is taken up (K).
     #[serde(default)]
     pub phase_change: Option<[f64; 3]>,
+    /// Ratio of the specific heats of a gas (1.4 for air). At 1, or without
+    /// a thermal conductivity, sound in a confined fluid has no thermal loss.
+    #[serde(default = "one")]
+    pub heat_ratio: f64,
+    /// A fluid confined in a narrow gap or duct: the viscous and thermal
+    /// boundary layers at the walls fill a good part of the section.
+    #[serde(default)]
+    pub narrow: Option<Narrow>,
+    /// A porous absorber with a rigid frame, saturated by this fluid.
+    #[serde(default)]
+    pub porous: Option<Porous>,
     /// Scale of the permittivity entries (kept at 1; reserved).
     #[serde(default = "one", skip_serializing)]
     pub(crate) _unit: f64,
+}
+
+/// The section of a narrow gap or duct filled with a fluid. Sound in it is
+/// that of a fluid with a complex density and compressibility (the
+/// low-reduced-frequency solution): exact for a uniform section narrower
+/// than the wavelength, at any ratio of boundary layer to width.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "shape", rename_all = "snake_case")]
+pub enum Narrow {
+    /// Between two parallel walls `height` apart.
+    Slit { height: f64 },
+    /// A duct of circular section.
+    Circular { radius: f64 },
+}
+
+/// A porous material with a rigid frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Porous {
+    /// Open porosity (0 to 1).
+    #[serde(default = "one")]
+    pub porosity: f64,
+    /// Static air-flow resistivity (Pa s/m^2).
+    pub resistivity: f64,
+    /// Tortuosity (1 or more).
+    #[serde(default = "one")]
+    pub tortuosity: f64,
+    /// Viscous characteristic length (m). With it the model is that of
+    /// Johnson, Champoux and Allard; without it the empirical one of Delany
+    /// and Bazley in Miki's form, which takes the resistivity alone.
+    #[serde(default)]
+    pub viscous_length: Option<f64>,
+    /// Thermal characteristic length (m); the viscous one when absent.
+    #[serde(default)]
+    pub thermal_length: Option<f64>,
+}
+
+/// `I1(z) / I0(z)` of the modified Bessel functions, for a complex argument
+/// in the right half plane.
+fn bessel_ratio(z: Complex64) -> Complex64 {
+    let size = z.norm();
+    if size > 400.0 {
+        let u = 1.0 / z;
+        return 1.0 - u * 0.5 - u * u * 0.125 - u * u * u * 0.125;
+    }
+    // continued fraction 1 / (2/z + 1 / (4/z + 1 / (6/z + ...)))
+    let terms = 40 + (2.0 * size) as usize;
+    let mut r = Complex64::new(0.0, 0.0);
+    for n in (1..=terms).rev() {
+        r = 1.0 / (2.0 * n as f64 / z + r);
+    }
+    r
 }
 
 impl Default for Material {
@@ -121,6 +183,9 @@ impl Default for Material {
             tc_thermal_conductivity: 0.0,
             emissivity: 0.0,
             phase_change: None,
+            heat_ratio: 1.0,
+            narrow: None,
+            porous: None,
             _unit: 1.0,
         }
     }
@@ -132,6 +197,72 @@ impl Material {
     }
     pub fn is_fluid(&self) -> bool {
         self.stiffness.is_none() && self.sound_speed.is_some()
+    }
+
+    /// Whether sound in this fluid has a complex density or compressibility
+    /// that depends on the frequency (a narrow gap, a porous absorber).
+    pub fn is_lossy_fluid(&self) -> bool {
+        self.narrow.is_some() || self.porous.is_some()
+    }
+
+    /// Density and bulk modulus of the fluid for sound at the angular
+    /// frequency `w` (time dependence `exp(i w t)`): `rho` and `rho c^2` of
+    /// the free fluid, or the complex pair of the equivalent fluid of a
+    /// narrow gap or a porous absorber.
+    pub fn acoustic_constants(&self, w: f64) -> (Complex64, Complex64) {
+        let rho0 = self.density;
+        let c0 = self.sound_speed.unwrap_or(0.0);
+        let bulk0 = rho0 * c0 * c0;
+        let free = (Complex64::new(rho0, 0.0), Complex64::new(bulk0, 0.0));
+        if !(w > 0.0) {
+            return free;
+        }
+        let i = Complex64::new(0.0, 1.0);
+        let (mu, gamma) = (self.viscosity, self.heat_ratio.max(1.0));
+        // rho cp / kappa: the inverse thermal diffusivity
+        let thermal = if gamma > 1.0 && self.thermal_conductivity > 0.0 && self.heat_capacity > 0.0 { Some(rho0 * self.heat_capacity / self.thermal_conductivity) } else { None };
+        if let Some(narrow) = &self.narrow {
+            // the share of the section outside the boundary layer of a diffusing quantity with k^2 = i w / diffusivity
+            let share = |k2: Complex64| -> Complex64 {
+                let k = k2.sqrt();
+                match narrow {
+                    Narrow::Slit { height } => {
+                        let z = k * (0.5 * height);
+                        let e = (-2.0 * z).exp();
+                        1.0 - (1.0 - e) / (1.0 + e) / z
+                    }
+                    Narrow::Circular { radius } => {
+                        let z = k * *radius;
+                        1.0 - 2.0 * bessel_ratio(z) / z
+                    }
+                }
+            };
+            let rho = if mu > 0.0 { free.0 / share(i * w * rho0 / mu) } else { free.0 };
+            let bulk = match thermal {
+                Some(t) => bulk0 / (gamma - (gamma - 1.0) * share(i * w * t)),
+                None => free.1,
+            };
+            return (rho, bulk);
+        }
+        if let Some(p) = &self.porous {
+            let (phi, sigma, tort) = (p.porosity, p.resistivity, p.tortuosity);
+            let Some(lv) = p.viscous_length else {
+                // Delany and Bazley in Miki's form
+                let x = 1e3 * w / (2.0 * std::f64::consts::PI) / sigma;
+                let (a, b) = (x.powf(-0.632), x.powf(-0.618));
+                let zc = rho0 * c0 * Complex64::new(1.0 + 5.50 * a, -8.43 * a);
+                let kc = w / c0 * Complex64::new(1.0 + 7.81 * b, -11.41 * b);
+                return (zc * kc / w, zc * w / kc);
+            };
+            let lt = p.thermal_length.unwrap_or(lv);
+            let rho = tort * rho0 / phi * (1.0 + sigma * phi / (rho0 * tort) / (i * w) * (1.0 + i * (4.0 * tort * tort * mu * rho0 * w / (sigma * sigma * lv * lv * phi * phi))).sqrt());
+            let bulk = match thermal {
+                Some(t) => bulk0 / phi / (gamma - (gamma - 1.0) / (1.0 + 8.0 / (i * w * lt * lt * t) * (1.0 + i * (w * t * lt * lt / 16.0)).sqrt())),
+                None => Complex64::new(bulk0 / phi, 0.0),
+            };
+            return (rho, bulk);
+        }
+        free
     }
     /// Absolute permittivity tensor (F/m).
     pub fn eps_abs(&self) -> [[f64; 3]; 3] {
@@ -240,6 +371,21 @@ impl Material {
         if let Some(c) = self.sound_speed {
             if !(c > 0.0) || !(self.density > 0.0) {
                 bail!("material {}: a fluid needs a positive density and speed of sound", self.name);
+            }
+        }
+        if self.is_lossy_fluid() && !self.is_fluid() {
+            bail!("material {}: a narrow gap or a porous absorber is a fluid (a speed of sound, no stiffness)", self.name);
+        }
+        if self.narrow.is_some() && self.porous.is_some() {
+            bail!("material {}: either a narrow gap or a porous absorber", self.name);
+        }
+        match &self.narrow {
+            Some(Narrow::Slit { height: v }) | Some(Narrow::Circular { radius: v }) if !(*v > 0.0) => bail!("material {}: the narrow section needs a positive size", self.name),
+            _ => {}
+        }
+        if let Some(p) = &self.porous {
+            if !(p.resistivity > 0.0) || !(p.porosity > 0.0 && p.porosity <= 1.0) || !(p.tortuosity >= 1.0) {
+                bail!("material {}: a porous absorber needs a positive flow resistivity, a porosity in (0, 1] and a tortuosity of 1 or more", self.name);
             }
         }
         Ok(())
@@ -473,7 +619,7 @@ pub fn library(name: &str) -> Option<Material> {
             ..Default::default()
         }
         .with_thermal(50.0, 500.0, 4.0e-6),
-        "air" => Material { thermal_conductivity: 0.0257, heat_capacity: 1005.0, ..Material::fluid("air", 1.204, 343.2, 1.81e-5) },
+        "air" => Material { thermal_conductivity: 0.0257, heat_capacity: 1005.0, heat_ratio: 1.4, ..Material::fluid("air", 1.204, 343.2, 1.81e-5) },
         "water" => Material { thermal_conductivity: 0.6, heat_capacity: 4182.0, permittivity: [[80.0, 0.0, 0.0], [0.0, 80.0, 0.0], [0.0, 0.0, 80.0]], ..Material::fluid("water", 998.0, 1481.0, 1.0e-3) },
         "vacuum" => Material { name: "vacuum".into(), ..Default::default() },
         _ => return None,
@@ -538,6 +684,50 @@ mod tests {
         // flipping the c axis flips the sign of e
         let f = aln.rotated(&rot_x(180.0)).piezo.unwrap();
         assert!((f[2][2] + e[2][2]).abs() < 1e-12 && (f[2][0] + e[2][0]).abs() < 1e-12);
+    }
+
+    #[test]
+    fn confined_fluids_between_their_limits() {
+        let air = library("air").unwrap();
+        let (rho0, c0, mu) = (air.density, air.sound_speed.unwrap(), air.viscosity);
+        let p0 = rho0 * c0 * c0 / 1.4;
+        // a slit far narrower than its boundary layers: Poiseuille flow, 12 mu / h^2 of resistance and 6/5 of the mass; isothermal
+        let h = 1e-6;
+        let slit = Material { narrow: Some(Narrow::Slit { height: h }), ..air.clone() };
+        let w = 2.0 * std::f64::consts::PI * 1e3;
+        let (rho, bulk) = slit.acoustic_constants(w);
+        assert!((rho.re - 1.2 * rho0).abs() < 1e-3 * rho0 && (-rho.im * w - 12.0 * mu / (h * h)).abs() < 1e-6 * 12.0 * mu / (h * h), "{rho}");
+        assert!((bulk - p0).norm() < 1e-4 * p0, "{bulk}");
+        // a duct: 8 mu / a^2 and 4/3
+        let duct = Material { narrow: Some(Narrow::Circular { radius: h }), ..air.clone() };
+        let (rho, bulk) = duct.acoustic_constants(w);
+        assert!((rho.re - 4.0 / 3.0 * rho0).abs() < 1e-3 * rho0 && (-rho.im * w - 8.0 * mu / (h * h)).abs() < 1e-6 * 8.0 * mu / (h * h), "{rho}");
+        assert!((bulk - p0).norm() < 1e-4 * p0);
+        // far wider than the boundary layers: the free fluid, with the losses of two walls (slit) or of the perimeter (duct)
+        for (m, perimeter_over_area) in [(Material { narrow: Some(Narrow::Slit { height: 1e-2 }), ..air.clone() }, 2.0 / 1e-2), (Material { narrow: Some(Narrow::Circular { radius: 1e-2 }), ..air.clone() }, 2.0 / 1e-2)] {
+            let w = 2.0 * std::f64::consts::PI * 2e4;
+            let (rho, bulk) = m.acoustic_constants(w);
+            let dv = (2.0 * mu / (rho0 * w)).sqrt();
+            let dt = (2.0 * air.thermal_conductivity / (rho0 * air.heat_capacity * w)).sqrt();
+            // rho = rho0 (1 + (1 - i) dv P / (2 A)), 1/K = (1 + (gamma - 1)(1 - i) dt P / (2 A)) / (gamma p0)
+            let want = rho0 * (1.0 + Complex64::new(1.0, -1.0) * dv * perimeter_over_area / 2.0);
+            assert!((rho - want).norm() < 2e-4 * rho0, "{rho} against {want}");
+            let want = (1.0 + 0.4 * Complex64::new(1.0, -1.0) * dt * perimeter_over_area / 2.0) / (rho0 * c0 * c0);
+            assert!((1.0 / bulk - want).norm() < 2e-4 * want.norm(), "{} against {want}", 1.0 / bulk);
+        }
+        // a porous absorber: Darcy's law and isothermal at low frequency, the tortuous fluid at high frequency
+        let foam = Material { porous: Some(Porous { porosity: 0.95, resistivity: 2e4, tortuosity: 1.3, viscous_length: Some(100e-6), thermal_length: Some(200e-6) }), ..air.clone() };
+        let (rho, bulk) = foam.acoustic_constants(2.0 * std::f64::consts::PI * 0.1);
+        assert!((-rho.im * 2.0 * std::f64::consts::PI * 0.1 - 2e4).abs() < 1e-3 * 2e4 && (bulk.re - p0 / 0.95).abs() < 1e-3 * p0, "{rho} {bulk}");
+        let (rho, bulk) = foam.acoustic_constants(2.0 * std::f64::consts::PI * 1e9);
+        assert!((rho.re - 1.3 * rho0 / 0.95).abs() < 2e-2 * rho0 && (bulk.re - 1.4 * p0 / 0.95).abs() < 2e-2 * p0, "{rho} {bulk}");
+        // Miki's fit: the characteristic impedance at f / sigma = 0.1 m^3/kg, from his table of coefficients
+        let wool = Material { porous: Some(Porous { porosity: 1.0, resistivity: 1e4, tortuosity: 1.0, viscous_length: None, thermal_length: None }), ..air.clone() };
+        let w = 2.0 * std::f64::consts::PI * 1e3;
+        let (rho, bulk) = wool.acoustic_constants(w);
+        let zc = (rho * bulk).sqrt() / (rho0 * c0);
+        assert!((zc.re - (1.0 + 0.070 * 0.1f64.powf(-0.632))).abs() < 2e-3 && (zc.im + 0.107 * 0.1f64.powf(-0.632)).abs() < 2e-3, "{zc}");
+        assert!((bessel_ratio(Complex64::new(1e-3, 0.0)).re - 5e-4).abs() < 1e-9 && (bessel_ratio(Complex64::new(500.0, 0.0)).re - (1.0 - 1.0 / 1000.0)).abs() < 1e-5);
     }
 
     #[test]

@@ -252,8 +252,100 @@ res = am.acoustic_harmonic(model, freqs, bcs, structure=True, fixed=fixed, loads
 ```
 
 The fluid is the part of the model made of fluids (`"air"`, `"water"`).
-Conditions: `radiation` (a plane-wave absorbing wall), `impedance`,
-`pressure` (0 for an open end) and `acceleration` (a vibrating wall). With
-`structure=True` the solid of the model and the fluid are solved together:
-the structure accelerates the fluid at their interface and the pressure loads
-the structure.
+Conditions: `am.SoundRadiation(region, face)` (a wall that plane waves leave
+through), `am.Impedance(region, face, z)`, `am.FixedPressure(region, 0.0)`
+(0 for an open end) and `am.WallAcceleration(region, face, accel)` (a
+vibrating wall). With `structure=True` the solid of the model and the fluid
+are solved together: the structure accelerates the fluid at their interface
+and the pressure loads the structure.
+
+### Open space
+
+```python
+res = am.acoustic_harmonic(model, freqs, bcs, pml=am.Pml(x=(t, t), y=(t, t), z=(0, t)),
+                           far_field=am.FarField(box, points, baffle=("z", 0.0)))
+```
+
+`pml` closes the grid with absorbing layers: within the given thickness of
+a face the coordinate is stretched into the complex plane, and a wave that
+enters decays without reflection. A layer of half a wavelength and eight
+cells leaves a standing-wave ratio of 1.0000 in a tube (validation). The
+layers also serve the coupled study: a transducer radiating into a half
+space.
+
+`far_field` gives the pressure at points outside the grid, `far_pressure`
+(complex, one row per frequency): the Helmholtz-Kirchhoff integral of the
+solution over the faces of a box, which must lie in the fluid around every
+source and body. With `baffle=("z", 0.0)` the box rests on a rigid plane
+there and the plane is taken as an infinite baffle. A directivity pattern
+is the far pressure on a circle of points.
+
+### Sound in time
+
+```python
+res = am.acoustic_transient(model, {"type": "sine", "freq": f, "ramp": 2}, dt, steps=1200,
+                            bcs=bcs, probes={"mic": region}, snapshots=[400, 800])
+```
+
+The pressure in time from rest: the accelerating walls follow the signal
+(any signal of the transient study), radiating and impedance walls take
+sound out. Newmark's rule, as in the implicit transient study: any time
+step, no damping of its own. Bring a tone in over a few periods (`ramp`):
+an abrupt start leaves the shortest waves of the grid ringing.
+
+### Narrow gaps and absorbers
+
+Sound in a gap comparable to its boundary layers, the back volume of a
+microphone, a vent, the slit under a plate, loses to viscosity and to the
+heat conducted into the walls. A fluid with a `narrow` section has the
+complex density and compressibility of that section (the
+low-reduced-frequency solution, exact for a uniform section narrower than
+the wavelength):
+
+```python
+gap = am.materials.library("air").copy(name="gap", narrow={"shape": "slit", "height": 2e-6})
+duct = am.materials.library("air").copy(name="duct", narrow={"shape": "circular", "radius": 5e-6})
+```
+
+Between the limits it reproduces: at low frequency Poiseuille flow (a
+resistance of `12 mu / h^2` per length in a slit, `8 mu / a^2` in a duct)
+with the gas compressed at constant temperature; at high frequency the free
+fluid with the boundary-layer losses of the walls. The gas needs its
+`viscosity`, `thermal_conductivity`, `heat_capacity` and `heat_ratio` (1.4
+for air, in the library).
+
+A porous absorber with a rigid frame is a fluid with `porous`:
+
+```python
+foam = am.materials.library("air").copy(name="foam", porous={"porosity": 0.95, "resistivity": 5e4, "tortuosity": 1.2,
+                                                              "viscous_length": 20e-6, "thermal_length": 40e-6})
+wool = am.materials.library("air").copy(name="wool", porous={"resistivity": 1e4})
+```
+
+With the characteristic lengths it is the model of Johnson, Champoux and
+Allard; with the flow resistivity alone, the empirical one of Delany and
+Bazley in Miki's form. Both studies of such fluids are frequency-domain.
+
+### Sound in a flow
+
+`flow=[ux, uy, uz]` is a uniform mean flow of the fluid, slower than sound:
+the convected wave equation. Waves travel at `c + u` downstream and `c - u`
+upstream, and a radiating face lets them out at that speed.
+
+### Rays
+
+```python
+res = am.ray_acoustics(room, [am.RaySource([15, 20, 4], count=100_000)], max_time=0.2,
+                       receivers=[am.Receiver([25, 20, 6], 0.5)], absorption=0.3)
+```
+
+For spaces many wavelengths across, sound is followed as rays through the
+fluids of the model. A ray is refracted at a face between two fluids
+(Snell's law, with the transmitted share of the power), reflected by
+everything that is not a fluid and beyond the critical angle (each
+reflection takes the fraction `absorption`), and bent by `speed_gradient`,
+the fraction per metre by which the speed of sound rises along x, y and z
+(the ray equations, fourth-order Runge-Kutta). The result has each ray's
+end, time, power and number of reflections, the arrivals at the receivers
+(`arrival_time`, `arrival_power`: an echogram) and the `intensity` there
+per watt of the source; `paths=True` returns the paths.

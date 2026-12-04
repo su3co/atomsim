@@ -129,7 +129,8 @@ def _complex_keys(study):
     if t == "harmonic":
         return ("probe_", "displacement_")
     if t == "acoustic":
-        return ("probe_", "pressure_", "displacement_")
+        # (the time-domain study returns real probes and fields)
+        return ("probe_", "pressure_", "displacement_", "far_pressure") if (study or {}).get("analysis") == "harmonic" else ()
     if t == "piezo":
         # (the probes and fields of the frequency response are complex, those of a transient run real)
         return ("admittance", "probe_", "displacement_") if (study or {}).get("analysis") == "admittance" else ("admittance",)

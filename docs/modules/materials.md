@@ -80,6 +80,9 @@ Piezoelectric matrices (C/m^2, poled along z):
 | `phase_change` | K, J/kg, K | melting temperature, latent heat and half width of the melting range |
 | `residual_stress` | Pa, six Voigt values | prestress |
 | `sound_speed`, `viscosity` | m/s, Pa s | acoustics |
+| `heat_ratio` | | ratio of the specific heats of a gas (1.4 for air): thermal loss of sound in narrow gaps and pores |
+| `narrow` | `{"shape": "slit", "height"}` or `{"shape": "circular", "radius"}` | a fluid confined in a gap or duct: sound with its viscous and thermal boundary layers |
+| `porous` | `{"porosity", "resistivity", "tortuosity", "viscous_length", "thermal_length"}` | a porous absorber with a rigid frame, saturated by this fluid |
 
 `dT` is the temperature above 293.15 K. The library gives no temperature
 coefficients: they depend on doping, orientation and film, so they are set

@@ -54,7 +54,7 @@ e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,
 (six values), `sound_speed`, `viscosity`, `dielectric_loss`, `piezo_loss`,
 `tc_stiffness` (two values), `tc_resistivity`, `tc_thermal_conductivity`,
 `emissivity`, `phase_change` (melting temperature, latent heat, half width
-of the melting range). The [materials page](../modules/materials.md) has
+of the melting range), `heat_ratio`, `narrow`, `porous`. The [materials page](../modules/materials.md) has
 units and meaning.
 
 A model may have a `temperature` (K): the materials are then taken at that
@@ -78,7 +78,8 @@ optional.
 | `piezo` | `analysis` (`static`, `modal`, `admittance`, `transient`), `fixed`, `terminals`, `loads`, `n_modes`, `port`, `shift_hz`, `freqs`, `damping`, `probes`, `fields`; for `transient`: `signal`, `volts`, `dt`, `steps` or `duration`, `snapshots` |
 | `thermal` | `bcs`, `dt`, `steps`, `probes`, `initial` (0), `reference` (293.15: the absolute temperature of the study's zero) |
 | `joule` | `terminals`, `bcs`, `fixed`, `reference` |
-| `acoustic` | `analysis` (`modal`, `harmonic`), `bcs`, `n_modes`, `freqs`, `structure`, `fixed`, `loads`, `damping`, `probes`, `fields` |
+| `acoustic` | `analysis` (`modal`, `harmonic`, `transient`), `bcs`, `n_modes`, `freqs`, `structure`, `fixed`, `loads`, `damping`, `probes`, `fields`; for `harmonic`: `pml` (`{"thickness": [[lo, hi]] * 3, "strength": 6}`), `flow` (three components), `far_field` (`{"surface": region, "points": [...], "baffle": ["z", 0]}`); for `transient`: `signal`, `dt`, `steps` or `duration`, `snapshots` |
+| `rays` | `sources` (`{"origin", "count", "directions", "axis", "half_angle"}`), `receivers` (`{"center", "radius"}`), `max_time`, `absorption` (0), `speed_gradient`, `min_power` (1e-6), `paths` (false) |
 
 Constraints: `{"region": {...}, "dofs": "xyz", "value": [0, 0, 0]}`.
 

@@ -42,8 +42,22 @@ Output of `atomsim validate` on the CPU:
 | Position of a melting front (Stefan) | 40.080 um | 40.000 um | 0.201 % |
 | Peak temperature of a resistor that heats itself | 159.0218 K | 159.0218 K | 0.000 % |
 | Its current | 5.684262 mA | 5.683290 mA | 0.017 % |
+| A piston into a tube closed by an absorbing layer: pressure | 0.4132904 Pa | 0.4132128 Pa | 0.019 % |
+| Standing-wave ratio left by the layer | 1.000027 | 1.000000 | 0.003 % |
+| Phase of a tone carried by a flow at Mach 0.3 | 5.632982 rad | 5.633123 rad | 0.002 % |
+| Its amplitude at the outlet | 0.9999462 | 1.0000000 | 0.005 % |
+| A slit with its boundary layers: pressure in phase with the piston | 4.194351 Pa | 4.194584 Pa | 0.006 % |
+| And a quarter period behind it | -4.173949 Pa | -4.173713 Pa | 0.006 % |
+| A porous layer on a wall: pressure in phase with the piston | 35.66089 mPa | 35.66229 mPa | 0.004 % |
+| And a quarter period behind it | 140.5662 mPa | 140.5701 mPa | 0.003 % |
+| A tone in time, travelling down a tube | 0.4132909 Pa | 0.4132128 Pa | 0.019 % |
+| Far field of a small source, outside the grid | 284.61 nPa | 279.27 nPa | 1.91 % |
+| Range of a ray bent by a speed gradient | 34.02963 m | 34.03008 m | 0.001 % |
+| Its travel time | 88.75303 ms | 88.75407 ms | 0.001 % |
+| Sound intensity of a source and its echo from a floor | 1.108992 mW/m^2 | 1.104828 mW/m^2 | 0.377 % |
+| Arrival time of the echo | 37.31388 ms | 37.31424 ms | 0.001 % |
 
-28 of 28 checks pass their tolerance.
+42 of 42 checks pass their tolerance.
 
 ## What each case shows
 
@@ -92,6 +106,33 @@ Output of `atomsim validate` on the CPU:
   resistivity `rho0 (1 + a T)`: the temperature is
   `(cos(m (x - L/2)) / cos(m L / 2) - 1) / a` with
   `m = (2 / L) atan(V / (2 sqrt(rho0 k / a)))`.
+- **Absorbing layer**: a piston drives a tube that ends in a layer one
+  wavelength thick. The pressure at the piston is `rho c v`, that of a wave
+  that never comes back.
+- **Sound in a flow**: a tone held at the inlet of a tube with a flow at
+  Mach 0.3 has the wavenumber `k / (1 + M)`.
+- **Narrow slit**: a slit 1 um high and 200 um long, closed at its end, seen
+  from a piston: `-i Zc cot(kc L)` with the complex density
+  `rho / (1 - tanh(z) / z)`, `z = (h / 2) sqrt(i w rho / mu)`, and the
+  matching compressibility. At 100 kHz the pressure in phase with the
+  piston (loss) equals the part a quarter period behind (spring).
+- **Porous layer**: 300 um of air and 200 um of an absorber
+  (Johnson-Champoux-Allard) on a rigid wall: the impedance of the layer,
+  `-i Zc cot(kc d)`, carried through the air to the piston.
+- **Sound in time**: a piston starts a tone into a tube with a radiating
+  end; after the start has left, the swing is `rho c v`.
+- **Far field**: one cell of a box of air breathes; the box ends in absorbing
+  layers. The Helmholtz-Kirchhoff integral over a surface five cells wide
+  gives the pressure 40 cells away, outside the grid: that of a pulsating
+  sphere of the same volume, `rho Q / (4 pi r sqrt(1 + (k a)^2))`. In front
+  of a baffle the same source radiates twice the pressure (unit test).
+- **Ray in a gradient**: where the speed of sound rises by 2 % per metre, a
+  ray started 0.3 rad above the horizontal is a circle: it returns to its
+  height after `2 c tan(a) / (c0 g)` and
+  `ln((1 + sin a) / (1 - sin a)) / (c0 g)`.
+- **Room echo**: 200 000 rays from a source; a receiver hears the direct
+  sound and the echo from a floor that takes 30 % of the power:
+  `(1 / r1^2 + 0.7 / r2^2) / 4 pi` per watt, and the echo at `r2 / c`.
 
 ## Further checks in the unit tests
 
@@ -107,7 +148,9 @@ Output of `atomsim validate` on the CPU:
 | Frequency response | amplification `1 / eta` at resonance; modal superposition agrees with the direct solution |
 | Electrostatics | parallel-plate capacitance and force; a dielectric slab in series; a floating plate at the divider potential; the moving mesh of a closing gap |
 | Heat | flux and convection in series; decay of a temperature profile with the thermal time constant; a body cooling by radiation alone, `T0 (1 + 3 eps sigma A T0^3 t / (rho c V))^(-1/3)`; Kirchhoff's transform for a conductivity that follows the temperature |
-| Acoustics | a piston into a matched tube radiates `rho c v`; a plate on a spring loaded by a fluid column, displacement and pressure within 0.2 % of the analytic values |
+| Acoustics | a piston into a matched tube radiates `rho c v`; a plate on a spring loaded by a fluid column, displacement and pressure within 0.2 % of the analytic values; a closed tube started in its first mode swings with the period `2 L / c`; the far-field integral returns the solution at a node inside the grid; a baffled source |
+| Confined fluids | slit and duct between Poiseuille flow with isothermal gas and the free fluid with wall losses; the absorber between Darcy's law and the tortuous fluid; Miki's fit in its two published forms |
+| Rays | Snell's law and the transmitted power between air and water; total reflection beyond 13.4 degrees |
 | Anchor loss | a rod radiating into a softer rod that ends in an absorbing layer: `Q = pi / ln(1/R)` within 3 % |
 
 ## Sources

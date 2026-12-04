@@ -27,6 +27,7 @@ pub mod material;
 pub mod mech;
 pub mod model;
 pub mod piezo;
+pub mod rays;
 pub mod run;
 pub mod scalar;
 pub mod sparse;

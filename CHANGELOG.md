@@ -15,6 +15,15 @@
   permittivity (`dielectric_loss`) and of the coupling (`piezo_loss`).
 - `am.modal(..., rotation=[wx, wy, wz])`: the frequencies in a turning
   frame, with Coriolis coupling and centrifugal softening.
+- Acoustics: absorbing layers (`pml=am.Pml(...)`), also around a radiating
+  structure; the pressure outside the grid (`far_field=am.FarField(...)`,
+  in open space or in front of a baffle); sound in time
+  (`am.acoustic_transient`); fluids in narrow gaps and ducts with their
+  viscous and thermal boundary layers (`narrow`) and porous absorbers
+  (`porous`); a uniform mean flow (`flow`); and rays through large spaces
+  (`am.ray_acoustics`). Acoustic conditions have constructors
+  (`am.SoundRadiation`, `am.Impedance`, `am.FixedPressure`,
+  `am.WallAcceleration`).
 - Piezoelectric devices in time: `piezo_transient` steps the coupled
   equations under a voltage waveform on a terminal (Newmark, any time step)
   and returns the motion, the fields and the charge. `piezo_harmonic` returns

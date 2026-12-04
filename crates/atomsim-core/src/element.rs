@@ -308,6 +308,24 @@ pub fn mass_brick<T: Scalar>(h: [T; 3]) -> Vec<T> {
     m
 }
 
+/// Advection matrix (8 x 8) of a scalar field carried by the uniform
+/// velocity `u`: `G_ab = int N_a u . grad N_b`. Sound in a moving fluid, heat
+/// carried by a flow.
+pub fn advect_brick<T: Scalar>(h: [T; 3], u: [f64; 3]) -> Vec<T> {
+    let detj = h[0] * h[1] * h[2] * T::fr(0.125);
+    let mut m = vec![T::zero(); 64];
+    for xi in gauss_points() {
+        let (n, g) = shape(h, xi);
+        for a in 0..8 {
+            for b in 0..8 {
+                let along = g[b][0].scale(u[0]) + g[b][1].scale(u[1]) + g[b][2].scale(u[2]);
+                m[a * 8 + b] += (along * detj).scale(n[a]);
+            }
+        }
+    }
+    m
+}
+
 /// Gradient of local shape function `a` at the element centre.
 #[inline]
 pub fn center_grad(h: [f64; 3], a: usize) -> [f64; 3] {
@@ -571,6 +589,18 @@ mod tests {
         let kh = scalar_hex(&x, 1.0);
         for i in 0..64 {
             assert!((kh[i] - k[i]).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn advection_of_a_linear_field() {
+        // int N_a u . grad(x) = u_x V / 8 at every node; a constant field is not carried
+        let h = [2.0, 3.0, 5.0];
+        let g = advect_brick::<f64>(h, [0.7, -0.2, 0.4]);
+        for a in 0..8 {
+            let linear: f64 = (0..8).map(|b| g[a * 8 + b] * if b & 1 == 1 { h[0] } else { 0.0 }).sum();
+            assert!((linear - 0.7 * 30.0 / 8.0).abs() < 1e-12, "{linear}");
+            assert!((0..8).map(|b| g[a * 8 + b]).sum::<f64>().abs() < 1e-12);
         }
     }
 

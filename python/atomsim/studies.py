@@ -309,13 +309,106 @@ def acoustic_modal(model, n_modes=6, bcs=(), device="auto"):
     return run(model, {"type": "acoustic", "analysis": "modal", "n_modes": n_modes, "bcs": list(bcs)}, device)
 
 
-def acoustic_harmonic(model, freqs, bcs=(), structure=False, fixed=(), loads=(), alpha=0.0, beta=0.0, probes=None, fields=(), device="auto"):
+def SoundRadiation(region, face):
+    """Acoustic condition: plane waves leave through the free faces of the
+    fluid facing `face` (the impedance `rho c`)."""
+    return {"type": "radiation", "region": region, "face": face}
+
+
+def Impedance(region, face, z):
+    """Acoustic condition: a wall of specific impedance `z` (Pa s/m)."""
+    return {"type": "impedance", "region": region, "face": face, "z": z}
+
+
+def FixedPressure(region, value=0.0):
+    """Acoustic condition: the pressure on the nodes of a region (0: a
+    pressure release)."""
+    return {"type": "pressure", "region": region, "value": value}
+
+
+def WallAcceleration(region, face, accel):
+    """Acoustic condition: a wall that accelerates into the fluid with the
+    amplitude `accel` (m/s^2); for a velocity `v` at the angular frequency
+    `w` that is `w v`, a quarter period ahead."""
+    return {"type": "acceleration", "region": region, "face": face, "accel": accel}
+
+
+def Pml(x=(0.0, 0.0), y=(0.0, 0.0), z=(0.0, 0.0), strength=6.0):
+    """Absorbing layers at the outer faces of the grid: the thickness (m) at
+    the low and the high face of each axis. Waves that enter a layer decay
+    without reflection, as into open space. Give a layer half a wavelength
+    and eight cells or more."""
+    return {"thickness": [[float(v) for v in x], [float(v) for v in y], [float(v) for v in z]], "strength": strength}
+
+
+def FarField(surface, points, baffle=None):
+    """The pressure at `points` outside the grid, by the Helmholtz-Kirchhoff
+    integral over the faces of the box `surface` (a region inside the fluid
+    around every source and body). `baffle=("z", 0.0)`: the box rests on a
+    rigid plane there, which is taken as an infinite baffle."""
+    return {"surface": surface, "points": [[float(v) for v in p] for p in points], "baffle": None if baffle is None else [baffle[0], float(baffle[1])]}
+
+
+def acoustic_harmonic(model, freqs, bcs=(), structure=False, fixed=(), loads=(), alpha=0.0, beta=0.0, probes=None, fields=(), pml=None, flow=None, far_field=None, device="auto"):
     """Pressure response of the fluid at `freqs` (Hz), alone or coupled to
-    the structure (`structure=True` with its constraints and loads). `bcs`:
-    dicts with `type` one of `radiation`, `impedance`, `pressure`,
-    `acceleration`."""
+    the structure (`structure=True` with its constraints and loads).
+
+    `bcs`: `SoundRadiation`, `Impedance`, `FixedPressure`,
+    `WallAcceleration` (dicts with `type` one of `radiation`, `impedance`,
+    `pressure`, `acceleration`). `pml` (a `Pml`) closes the grid with
+    absorbing layers; `flow` is a uniform mean flow of the fluid (m/s);
+    `far_field` (a `FarField`) adds `far_pressure`, the pressure at points
+    outside the grid (one row per frequency).
+
+    Fluids with a `narrow` section or a `porous` frame take the complex
+    density and compressibility of their boundary layers or pores."""
     study = {"type": "acoustic", "analysis": "harmonic", "freqs": [float(f) for f in freqs], "bcs": list(bcs), "structure": structure, "fixed": list(fixed), "loads": list(loads),
-             "damping": {"alpha": alpha, "beta": beta}, "probes": _probes(probes), "fields": list(fields)}
+             "damping": {"alpha": alpha, "beta": beta}, "probes": _probes(probes), "fields": list(fields), "pml": pml, "flow": None if flow is None else [float(v) for v in flow],
+             "far_field": far_field}
+    return run(model, study, device)
+
+
+def acoustic_transient(model, signal, dt, steps=0, duration=None, bcs=(), probes=None, snapshots=(), device="auto"):
+    """The pressure in time from rest: the accelerating walls of `bcs`
+    follow `signal` (a signal of the transient study), radiating and
+    impedance walls take sound out. Newmark's rule, any time step; bring a
+    tone in over a few periods (`{"type": "sine", "freq": f, "ramp": 2}`),
+    since an abrupt start leaves the shortest waves of the grid ringing.
+    Returns `time`, the pressure of each probe, the fields after the steps
+    in `snapshots` (`pressure_<step>`) and the last field."""
+    study = {"type": "acoustic", "analysis": "transient", "signal": dict(signal), "dt": dt, "steps": steps, "duration": duration, "bcs": list(bcs), "probes": _probes(probes),
+             "snapshots": list(snapshots)}
+    return run(model, study, device)
+
+
+def RaySource(origin, count=0, directions=(), axis=None, half_angle=None):
+    """Where rays start: `count` rays spread evenly over all directions, or
+    over the cone around `axis` with `half_angle` (degrees); or explicit
+    `directions`. The rays of a source share one watt."""
+    return {"origin": [float(v) for v in origin], "count": int(count), "directions": [[float(v) for v in d] for d in directions],
+            "axis": None if axis is None else [float(v) for v in axis], "half_angle": half_angle}
+
+
+def Receiver(center, radius):
+    """A sphere that records the rays passing through it."""
+    return {"center": [float(v) for v in center], "radius": float(radius)}
+
+
+def ray_acoustics(model, sources, max_time, receivers=(), absorption=0.0, speed_gradient=None, min_power=1e-6, paths=False, device="auto"):
+    """Sound as rays through the fluids of the model, for spaces many
+    wavelengths across. A ray is refracted between two fluids, reflected by
+    everything else (each reflection takes the fraction `absorption` of its
+    power) and bent by `speed_gradient`: the fraction per metre by which the
+    speed of sound rises along x, y and z.
+
+    Returns for each ray its end, time, remaining power and reflections;
+    for each passage through a receiver the `arrival_time`, `arrival_power`,
+    `arrival_ray` and `arrival_receiver`; and `intensity`, the sound
+    intensity (W/m^2) at each receiver for sources of one watt. With
+    `paths=True` also `path_points`, `path_times` and `path_start` (ray `i`
+    owns the points `path_start[i]` to `path_start[i + 1]`)."""
+    study = {"type": "rays", "sources": list(sources), "receivers": list(receivers), "max_time": max_time, "absorption": absorption,
+             "speed_gradient": None if speed_gradient is None else [float(v) for v in speed_gradient], "min_power": min_power, "paths": paths}
     return run(model, study, device)
 
 

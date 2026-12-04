@@ -235,6 +235,35 @@ pub struct Pml {
     pub strength: f64,
 }
 
+/// The edge lengths of the grid with the layers `pml` in place: complex
+/// within a layer, the stretch `1 - i strength (d / thickness)^2` at depth
+/// `d`. Also says whether any interval lies in a layer.
+pub fn stretched_sizes(g: &crate::grid::Grid, pml: Option<&Pml>) -> ([Vec<Complex64>; 3], bool) {
+    let mut sizes: [Vec<Complex64>; 3] = Default::default();
+    let (lo, hi) = (g.min(), g.max());
+    let mut any = false;
+    for a in 0..3 {
+        let lines = g.axis(a);
+        for w in lines.windows(2) {
+            let c = 0.5 * (w[0] + w[1]);
+            let mut s = Complex64::new(1.0, 0.0);
+            if let Some(pml) = pml {
+                let t = pml.thickness[a];
+                if t[0] > 0.0 && c < lo[a] + t[0] {
+                    s = Complex64::new(1.0, -pml.strength * ((lo[a] + t[0] - c) / t[0]).powi(2));
+                    any = true;
+                }
+                if t[1] > 0.0 && c > hi[a] - t[1] {
+                    s = Complex64::new(1.0, -pml.strength * ((c - (hi[a] - t[1])) / t[1]).powi(2));
+                    any = true;
+                }
+            }
+            sizes[a].push(s * (w[1] - w[0]));
+        }
+    }
+    (sizes, any)
+}
+
 #[derive(Clone, Debug)]
 pub struct LeakyMode {
     /// Complex angular frequency (time dependence `exp(i omega t)`).
@@ -252,27 +281,7 @@ pub struct LeakyMode {
 pub fn anchor_loss(mech: &Mech, pml: &Pml, shape: &[f64], lambda: f64) -> Result<LeakyMode> {
     let model = mech.model;
     let g = &model.grid;
-    // complex edge lengths per axis
-    let mut sizes: [Vec<Complex64>; 3] = Default::default();
-    let (lo, hi) = (g.min(), g.max());
-    let mut any = false;
-    for a in 0..3 {
-        let lines = g.axis(a);
-        for w in lines.windows(2) {
-            let c = 0.5 * (w[0] + w[1]);
-            let mut s = Complex64::new(1.0, 0.0);
-            let t = pml.thickness[a];
-            if t[0] > 0.0 && c < lo[a] + t[0] {
-                s = Complex64::new(1.0, -pml.strength * ((lo[a] + t[0] - c) / t[0]).powi(2));
-                any = true;
-            }
-            if t[1] > 0.0 && c > hi[a] - t[1] {
-                s = Complex64::new(1.0, -pml.strength * ((c - (hi[a] - t[1])) / t[1]).powi(2));
-                any = true;
-            }
-            sizes[a].push(s * (w[1] - w[0]));
-        }
-    }
+    let (sizes, any) = stretched_sizes(g, Some(pml));
     if !any {
         bail!("anchor loss needs an absorbing layer on at least one face");
     }

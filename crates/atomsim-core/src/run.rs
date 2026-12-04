@@ -376,7 +376,67 @@ pub enum Study {
         fields: Vec<usize>,
         #[serde(default = "yes")]
         incompatible: bool,
+        /// Frequency domain: absorbing layers at the outer faces of the grid.
+        #[serde(default)]
+        pml: Option<crate::damping::Pml>,
+        /// Frequency domain: uniform mean flow of the fluid (m/s).
+        #[serde(default)]
+        flow: Option<[f64; 3]>,
+        /// Frequency domain: the pressure at points outside the grid.
+        #[serde(default)]
+        far_field: Option<FarField>,
+        /// Time domain: the waveform of the accelerating walls, the time
+        /// step, the number of steps (or the duration), and the steps after
+        /// which the pressure field is returned.
+        #[serde(default)]
+        signal: Option<Signal>,
+        #[serde(default)]
+        dt: Option<f64>,
+        #[serde(default)]
+        steps: usize,
+        #[serde(default)]
+        duration: Option<f64>,
+        #[serde(default)]
+        snapshots: Vec<usize>,
     },
+    /// Ray acoustics: sound as rays through the fluids of the model.
+    Rays {
+        sources: Vec<crate::rays::RaySource>,
+        #[serde(default)]
+        receivers: Vec<crate::rays::Receiver>,
+        /// Rays are followed for this long (s).
+        max_time: f64,
+        /// Fraction of the power a wall takes at each reflection.
+        #[serde(default)]
+        absorption: f64,
+        /// The speed of sound rises by this fraction per metre along x, y
+        /// and z, from the low corner of the grid.
+        #[serde(default)]
+        speed_gradient: Option<[f64; 3]>,
+        #[serde(default = "default_min_power")]
+        min_power: f64,
+        /// Return the paths of the rays.
+        #[serde(default)]
+        paths: bool,
+    },
+}
+
+fn default_min_power() -> f64 {
+    1e-6
+}
+
+/// Where the far field of an acoustic solution is wanted.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FarField {
+    /// A box inside the fluid around every source and body: the integral
+    /// runs over its faces.
+    pub surface: Region,
+    /// The points (m).
+    pub points: Vec<[f64; 3]>,
+    /// A rigid plane that the box rests on (an infinite baffle): its axis
+    /// (`"x"`, `"y"`, `"z"`) and coordinate.
+    #[serde(default)]
+    pub baffle: Option<(String, f64)>,
 }
 
 fn default_pull_steps() -> usize {
@@ -1000,8 +1060,9 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.nodal("displacement", &r.u, 3);
             }
         }
-        Study::Acoustic { analysis, bcs, n_modes, freqs, structure, fixed, loads, damping, probes, fields, incompatible } => {
+        Study::Acoustic { analysis, bcs, n_modes, freqs, structure, fixed, loads, damping, probes, fields, incompatible, pml, flow, far_field, signal, dt, steps, duration, snapshots } => {
             let ac = Acoustic::new(&model)?;
+            let medium = crate::acoustic::Medium { pml: pml.clone(), flow: *flow };
             match analysis.as_str() {
                 "modal" => {
                     let (f, shapes) = ac.modal(*n_modes, bcs)?;
@@ -1014,6 +1075,12 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                     let mut series: Vec<Vec<Complex64>> = vec![vec![]; probes.len()];
                     let mut kept_p: Vec<(usize, Vec<Complex64>)> = vec![];
                     let mut kept_u: Vec<(usize, Vec<Complex64>)> = vec![];
+                    let baffle = match far_field.as_ref().and_then(|f| f.baffle.as_ref()) {
+                        Some((axis, at)) => Some((["x", "y", "z"].iter().position(|a| a == axis).ok_or_else(|| anyhow::anyhow!("the baffle of a far field lies across x, y or z, not {axis:?}"))?, *at)),
+                        None => None,
+                    };
+                    let mut far: Vec<Complex64> = vec![];
+                    let mut failed: Option<anyhow::Error> = None;
                     let mut record = |i: usize, p: &[Complex64]| {
                         for (q, nodes) in pn.iter().enumerate() {
                             series[q].push(nodes.iter().map(|n| p[*n]).sum::<Complex64>() / nodes.len() as f64);
@@ -1021,18 +1088,30 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                         if fields.contains(&i) {
                             kept_p.push((i, p.to_vec()));
                         }
+                        if let Some(ff) = far_field {
+                            match ac.far_field(p, 2.0 * std::f64::consts::PI * freqs[i], &ff.surface, baffle, &ff.points) {
+                                Ok(v) => far.extend(v),
+                                Err(e) => failed = Some(e),
+                            }
+                        }
                     };
                     if *structure {
                         let mech = Mech::new(&model, fixed, *incompatible)?;
                         let f = mech.load_vector(loads, None)?;
-                        ac.harmonic_coupled(&mech, &f, bcs, freqs, *damping, &mut |i, u, p| {
+                        ac.harmonic_coupled_in(&mech, &f, bcs, freqs, *damping, &medium, &mut |i, u, p| {
                             record(i, p);
                             if fields.contains(&i) {
                                 kept_u.push((i, u.to_vec()));
                             }
                         })?;
                     } else {
-                        ac.harmonic(bcs, freqs, &mut record)?;
+                        ac.harmonic_in(bcs, freqs, &medium, &mut record)?;
+                    }
+                    if let Some(e) = failed {
+                        return Err(e);
+                    }
+                    if let Some(ff) = far_field {
+                        out.arrays.insert("far_pressure".into(), complex_array(&[freqs.len(), ff.points.len()], &far));
                     }
                     out.set("freqs", json!(freqs));
                     for (p, s) in probes.iter().zip(&series) {
@@ -1045,7 +1124,105 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                         out.nodal_complex(&format!("displacement_{i}"), &u, 3);
                     }
                 }
-                other => bail!("acoustic analysis {other:?}: use modal or harmonic"),
+                "transient" => {
+                    let Some(signal) = signal else { bail!("a transient acoustic study needs a signal") };
+                    let Some(dt) = dt else { bail!("a transient acoustic study needs a time step dt") };
+                    let steps = match duration {
+                        Some(d) => (d / dt).ceil() as usize,
+                        None => *steps,
+                    };
+                    if steps == 0 {
+                        bail!("a transient acoustic study needs steps or a duration");
+                    }
+                    let pn = probe_nodes(&model, probes, Some(&ac.active))?;
+                    let mut series = vec![vec![]; probes.len()];
+                    let mut kept: Vec<(usize, Vec<f64>)> = vec![];
+                    let mut last = vec![];
+                    ac.transient(bcs, &signal.sample(*dt, steps), *dt, None, &mut |s, p| {
+                        for (q, nodes) in pn.iter().enumerate() {
+                            series[q].push(nodes.iter().map(|n| p[*n]).sum::<f64>() / nodes.len() as f64);
+                        }
+                        if snapshots.contains(&(s + 1)) {
+                            kept.push((s + 1, p.to_vec()));
+                        }
+                        if s + 1 == steps {
+                            last = p.to_vec();
+                        }
+                    })?;
+                    out.set("dt", json!(dt));
+                    out.arrays.insert("time".into(), Array { shape: vec![steps], data: (1..=steps).map(|s| s as f64 * dt).collect() });
+                    for (p, s) in probes.iter().zip(series) {
+                        out.arrays.insert(format!("probe_{}", p.name), Array { shape: vec![steps], data: s });
+                    }
+                    for (i, p) in kept {
+                        out.nodal(&format!("pressure_{i}"), &p, 1);
+                    }
+                    out.nodal("pressure", &last, 1);
+                }
+                other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
+            }
+        }
+        Study::Rays { sources, receivers, max_time, absorption, speed_gradient, min_power, paths } => {
+            use crate::rays::{RayOptions, directions, trace};
+            let opt = RayOptions { max_time: *max_time, absorption: *absorption, speed_gradient: *speed_gradient, min_power: *min_power };
+            if sources.is_empty() {
+                bail!("a ray study needs a source");
+            }
+            let (mut ends, mut end_time, mut power, mut bounces, mut of_source) = (vec![], vec![], vec![], vec![], vec![]);
+            let (mut points, mut times, mut starts) = (vec![], vec![], vec![0.0]);
+            let (mut a_rec, mut a_ray, mut a_time, mut a_power) = (vec![], vec![], vec![], vec![]);
+            let mut intensity = vec![0.0; receivers.len()];
+            for (si, src) in sources.iter().enumerate() {
+                let dirs = if src.directions.is_empty() {
+                    if src.count == 0 {
+                        bail!("a ray source needs directions or a count");
+                    }
+                    directions(src.count, src.axis, src.half_angle.map(f64::to_radians))
+                } else {
+                    src.directions.clone()
+                };
+                let first = power.len();
+                let (rays, arrivals) = trace(&model, src.origin, &dirs, receivers, &opt)?;
+                for ray in &rays {
+                    ends.extend(ray.points.last().unwrap());
+                    end_time.push(*ray.times.last().unwrap());
+                    power.push(ray.power);
+                    bounces.push(ray.reflections as f64);
+                    of_source.push(si as f64);
+                    if *paths {
+                        points.extend(ray.points.iter().flatten());
+                        times.extend(&ray.times);
+                        starts.push(times.len() as f64);
+                    }
+                }
+                for a in &arrivals {
+                    a_rec.push(a.receiver as f64);
+                    a_ray.push((first + a.ray) as f64);
+                    a_time.push(a.time);
+                    a_power.push(a.power);
+                    // each ray carries an equal share of a source of one watt
+                    intensity[a.receiver] += a.power / dirs.len() as f64 / (std::f64::consts::PI * receivers[a.receiver].radius.powi(2));
+                }
+            }
+            let n = power.len();
+            out.set("rays", json!(n));
+            out.set("intensity", json!(intensity));
+            let mut put = |key: &str, shape: Vec<usize>, data: Vec<f64>| {
+                out.arrays.insert(key.into(), Array { shape, data });
+            };
+            put("ray_end", vec![n, 3], ends);
+            put("ray_time", vec![n], end_time);
+            put("ray_power", vec![n], power);
+            put("ray_reflections", vec![n], bounces);
+            put("ray_source", vec![n], of_source);
+            put("arrival_receiver", vec![a_rec.len()], a_rec);
+            put("arrival_ray", vec![a_ray.len()], a_ray);
+            put("arrival_power", vec![a_power.len()], a_power);
+            put("arrival_time", vec![a_time.len()], a_time);
+            if *paths {
+                put("path_points", vec![times.len(), 3], points);
+                put("path_times", vec![times.len()], times);
+                put("path_start", vec![starts.len()], starts);
             }
         }
     }

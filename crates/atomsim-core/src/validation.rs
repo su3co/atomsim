@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo"]
 }
 
 /// Run one case (see [`names`]).
@@ -373,6 +373,204 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 }
             }
         }
+        "absorbing-layer" | "sound-in-flow" | "narrow-slit" | "porous-layer" | "sound-in-time" => {
+            // a tube of air along z, one cell across
+            let air = library("air").unwrap();
+            let (rho, c) = (air.density, air.sound_speed.unwrap());
+            let tube = |parts: &[(&str, f64)], cell: f64, materials: &str| {
+                let mut z = 0.0;
+                let bodies: Vec<String> = parts
+                    .iter()
+                    .map(|(m, len)| {
+                        z += len;
+                        format!(r#"{{"type": "box", "min": [0,0,{}], "max": [2e-6,2e-6,{z}], "material": "{m}"}}"#, z - len)
+                    })
+                    .collect();
+                format!(r#"{{"grid": {{"min": [0,0,0], "max": [2e-6,2e-6,{z}], "cell": [2e-6, 2e-6, {cell}]}}, "materials": {{{materials}}}, "bodies": [{}]}}"#, bodies.join(", "))
+            };
+            let plane = |z: f64| format!(r#"{{"min": [-1,-1,{z}], "max": [1,1,{z}]}}"#);
+            let v = 1e-3;
+            // the pressure at the piston (complex) for a wall velocity v; `more` adds fields to the study
+            let piston = |model: &str, fr: f64, more: &str| -> Result<num_complex::Complex64> {
+                let w = 2.0 * PI * fr;
+                let out = run_json(
+                    &format!(
+                        r#"{{"model": {model}, "study": {{"type": "acoustic", "analysis": "harmonic", "freqs": [{fr}], "bcs": [{{"type": "acceleration", "region": {r}, "face": "z-", "accel": {a}}}],
+                            "probes": [{{"name": "piston", "region": {r}}}]{more}}}}}"#,
+                        r = plane(0.0),
+                        a = w * v
+                    ),
+                    dev,
+                    is_gpu,
+                )?;
+                let d = &out.arrays["probe_piston"].data;
+                // (the acceleration is i w v: the pressure in phase with the velocity is i times the one computed)
+                Ok(num_complex::Complex64::new(d[0], d[1]) * num_complex::Complex64::new(0.0, 1.0))
+            };
+            let i = num_complex::Complex64::new(0.0, 1.0);
+            match name {
+                "absorbing-layer" => {
+                    let (lt, fr) = (1e-3, 1e6);
+                    let lambda = c / fr;
+                    let p = piston(&tube(&[("air", lt)], lt / 250.0, ""), fr, &format!(r#", "pml": {{"thickness": [[0,0],[0,0],[0,{lambda}]], "strength": 6}}"#))?;
+                    vec![chk("a piston into a tube closed by an absorbing layer: pressure", p.re, rho * c * v, 2e-3, "Pa"), chk("standing-wave ratio left by the layer", 1.0 + (p.im / p.re).abs(), 1.0, 2e-3, "")]
+                }
+                "sound-in-flow" => {
+                    // a tone held at the inlet, a flow at Mach 0.3 along the tube: the phase at the outlet
+                    let (lt, fr, mach) = (1e-3, 400e3, 0.3);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "acoustic", "analysis": "harmonic", "freqs": [{fr}], "flow": [0, 0, {u}],
+                                "bcs": [{{"type": "pressure", "region": {a}, "value": 1}}, {{"type": "radiation", "region": {b}, "face": "z+"}}], "probes": [{{"name": "out", "region": {b}}}]}}}}"#,
+                            m = tube(&[("air", lt)], lt / 200.0, ""),
+                            u = mach * c,
+                            a = plane(0.0),
+                            b = plane(lt)
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let d = &out.arrays["probe_out"].data;
+                    let turns = 2.0 * PI * fr / c * lt / (1.0 + mach);
+                    // the phase lag at the outlet, unwrapped to the turn the closed form names
+                    let lag = (-d[1]).atan2(d[0]).rem_euclid(2.0 * PI) + 2.0 * PI * (turns / (2.0 * PI)).floor();
+                    vec![chk("phase of a tone carried by a flow at Mach 0.3", lag, turns, 2e-3, "rad"), chk("its amplitude at the outlet", d[0].hypot(d[1]), 1.0, 2e-3, "")]
+                }
+                "narrow-slit" => {
+                    // a slit one micrometre high and 200 long, closed at its end
+                    let (ls, hs, fr) = (200e-6, 1e-6, 1e5);
+                    let mut gap = serde_json::to_value(&air)?;
+                    gap["narrow"] = serde_json::json!({"shape": "slit", "height": hs});
+                    let p = piston(&tube(&[("gap", ls)], ls / 200.0, &format!(r#""gap": {gap}"#)), fr, "")?;
+                    let w = 2.0 * PI * fr;
+                    let (mu, kap, cp, gamma) = (air.viscosity, air.thermal_conductivity, air.heat_capacity, air.heat_ratio);
+                    let share = |k2: num_complex::Complex64| {
+                        let z = k2.sqrt() * (0.5 * hs);
+                        1.0 - z.tanh() / z
+                    };
+                    let rho_c = rho / share(i * w * rho / mu);
+                    let bulk = rho * c * c / (gamma - (gamma - 1.0) * share(i * w * rho * cp / kap));
+                    let z = -i * (rho_c * bulk).sqrt() / (w * (rho_c / bulk).sqrt() * ls).tan() * v;
+                    vec![chk("a slit with its boundary layers: pressure in phase with the piston", p.re, z.re, 3e-3, "Pa"), chk("and a quarter period behind it", p.im, z.im, 3e-3, "Pa")]
+                }
+                "porous-layer" => {
+                    // 300 um of air, then 200 um of an absorber on the rigid end
+                    let (la, d, fr) = (300e-6, 200e-6, 200e3);
+                    let (phi, sigma, tort, lv, lt) = (0.95, 5e4, 1.2, 20e-6, 40e-6);
+                    let mut foam = serde_json::to_value(&air)?;
+                    foam["porous"] = serde_json::json!({"porosity": phi, "resistivity": sigma, "tortuosity": tort, "viscous_length": lv, "thermal_length": lt});
+                    let p = piston(&tube(&[("air", la), ("foam", d)], 2.5e-6, &format!(r#""foam": {foam}"#)), fr, "")?;
+                    let w = 2.0 * PI * fr;
+                    let (mu, gamma) = (air.viscosity, air.heat_ratio);
+                    let th = rho * air.heat_capacity / air.thermal_conductivity;
+                    // Johnson, Champoux and Allard
+                    let rho_c = tort * rho / phi * (1.0 + sigma * phi / (rho * tort) / (i * w) * (1.0 + i * (4.0 * tort * tort * mu * rho * w / (sigma * sigma * lv * lv * phi * phi))).sqrt());
+                    let bulk = rho * c * c / phi / (gamma - (gamma - 1.0) / (1.0 + 8.0 / (i * w * lt * lt * th) * (1.0 + i * (w * th * lt * lt / 16.0)).sqrt()));
+                    let zs = -i * (rho_c * bulk).sqrt() / (w * (rho_c / bulk).sqrt() * d).tan();
+                    let (z0, t) = (rho * c, (w / c * la).tan());
+                    let z = z0 * (zs + i * z0 * t) / (z0 + i * zs * t) * v;
+                    vec![chk("a porous layer on a wall: pressure in phase with the piston", p.re, z.re, 5e-3, "Pa"), chk("and a quarter period behind it", p.im, z.im, 5e-3, "Pa")]
+                }
+                _ => {
+                    // a piston starts a tone into a tube with a radiating end: the travelling wave rho c v
+                    let (lt, fr, steps) = (1e-3, 500e3, 1200usize);
+                    let w = 2.0 * PI * fr;
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "acoustic", "analysis": "transient", "dt": {dt}, "steps": {steps}, "signal": {{"type": "sine", "freq": {fr}, "ramp": 2}},
+                                "bcs": [{{"type": "acceleration", "region": {a}, "face": "z-", "accel": {acc}}}, {{"type": "radiation", "region": {b}, "face": "z+"}}], "probes": [{{"name": "mid", "region": {mid}}}]}}}}"#,
+                            m = tube(&[("air", lt)], lt / 80.0, ""),
+                            dt = 1.0 / (100.0 * fr),
+                            a = plane(0.0),
+                            b = plane(lt),
+                            mid = plane(0.5 * lt),
+                            acc = w * v
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    // the swing over the last period (a piston brought in gently still ends with a small steady drift,
+                    // which the open end answers with a steady pressure)
+                    let tail = &out.arrays["probe_mid"].data[steps - 100..];
+                    let swing = 0.5 * (tail.iter().fold(f64::NEG_INFINITY, |m, p| m.max(*p)) - tail.iter().fold(f64::INFINITY, |m, p| m.min(*p)));
+                    vec![chk("a tone in time, travelling down a tube", swing, rho * c * v, 5e-3, "Pa")]
+                }
+            }
+        }
+        "far-field" => {
+            // one cell breathes in a box of air closed by absorbing layers; the pressure 40 cells away, outside the grid
+            let (h, n, accel) = (20e-6, 21usize, 1.0);
+            let (side, c0, rho0) = (n as f64 * h, 343.2, 1.204);
+            let mid = 0.5 * side;
+            let fr = c0 / (16.0 * h);
+            let hole = format!(r#"{{"min": [{a},{a},{a}], "max": [{b},{b},{b}]}}"#, a = mid - h, b = mid + h);
+            let bcs: Vec<String> = ["x-", "x+", "y-", "y+", "z-", "z+"].iter().map(|f| format!(r#"{{"type": "acceleration", "region": {hole}, "face": "{f}", "accel": {accel}}}"#)).collect();
+            let far = [mid + 40.0 * h, mid, mid];
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{side},{side},{side}], "cell": {h}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{side},{side},{side}], "material": "air"}}, {{"type": "box", "min": [{a},{a},{a}], "max": [{b},{b},{b}], "material": "void"}}]}},
+                        "study": {{"type": "acoustic", "analysis": "harmonic", "freqs": [{fr}], "bcs": [{bcs}], "pml": {{"thickness": [[{t},{t}],[{t},{t}],[{t},{t}]], "strength": 6}},
+                                   "far_field": {{"surface": {{"min": [{s0},{s0},{s0}], "max": [{s1},{s1},{s1}]}}, "points": [{far:?}]}}}}}}"#,
+                    a = mid - 0.5 * h,
+                    b = mid + 0.5 * h,
+                    bcs = bcs.join(", "),
+                    t = 5.0 * h,
+                    s0 = mid - 2.6 * h,
+                    s1 = mid + 2.6 * h
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let d = &out.arrays["far_pressure"].data;
+            // a pulsating sphere of the cell's volume: rho Q / (4 pi r sqrt(1 + (k a)^2))
+            let (k, a, r) = (2.0 * PI * fr / c0, h * (3.0 / (4.0 * PI)).powf(1.0 / 3.0), 40.0 * h);
+            vec![chk("far field of a small source, outside the grid", d[0].hypot(d[1]), rho0 * accel * 6.0 * h * h / (4.0 * PI * r * (1.0 + (k * a).powi(2)).sqrt()), 0.03, "Pa")]
+        }
+        "ray-in-a-gradient" => {
+            // the speed of sound rises by 2 % per metre of height: a ray started 0.3 rad above the horizontal is a circle
+            let (g, angle, z0, c0) = (0.02f64, 0.3f64, 5.005f64, 343.2f64);
+            let c_start = c0 * (1.0 + g * z0);
+            let range = 2.0 * c_start * angle.tan() / (c0 * g);
+            let time = ((1.0 + angle.sin()) / (1.0 - angle.sin())).ln() / (c0 * g);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lx},1,12], "cell": [{cx}, 1, 3]}}, "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lx},1,12], "material": "air"}}]}},
+                        "study": {{"type": "rays", "max_time": {tmax}, "speed_gradient": [0, 0, {g}], "paths": true, "sources": [{{"origin": [0, 0.5, {z0}], "directions": [[{dx}, 0, {dz}]]}}]}}}}"#,
+                    lx = 1.2 * range,
+                    cx = 0.3 * range,
+                    tmax = 1.5 * time,
+                    dx = angle.cos(),
+                    dz = angle.sin()
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let (pts, times) = (&out.arrays["path_points"].data, &out.arrays["path_times"].data);
+            // where the ray comes back down through its starting height
+            let back = (1..times.len()).find(|q| pts[3 * q + 2] <= z0 && pts[3 * q - 1] > z0 && pts[3 * q] > 0.1 * range).unwrap_or(1);
+            let frac = (pts[3 * back - 1] - z0) / (pts[3 * back - 1] - pts[3 * back + 2]);
+            vec![
+                chk("range of a ray bent by a speed gradient", pts[3 * back - 3] + frac * (pts[3 * back] - pts[3 * back - 3]), range, 2e-3, "m"),
+                chk("its travel time", times[back - 1] + frac * (times[back] - times[back - 1]), time, 2e-3, "s"),
+            ]
+        }
+        "room-echo" => {
+            // a source and a receiver above a floor that takes 30 % of the power: direct sound and echo
+            let out = run_json(
+                r#"{"model": {"grid": {"min": [0,0,0], "max": [40,40,21], "cell": [40, 40, 1]},
+                               "bodies": [{"type": "box", "min": [0,0,0], "max": [40,40,21], "material": "air"}, {"type": "box", "min": [0,0,0], "max": [40,40,1], "material": "sio2"}]},
+                    "study": {"type": "rays", "max_time": 0.2, "absorption": 0.3, "sources": [{"origin": [15, 20, 4], "count": 200000}], "receivers": [{"center": [25, 20, 6], "radius": 0.5}]}}"#,
+                dev,
+                is_gpu,
+            )?;
+            let (direct, echo) = (104f64.sqrt(), 164f64.sqrt());
+            let latest = out.arrays["arrival_time"].data.iter().fold(0.0f64, |m, t| m.max(*t));
+            vec![
+                chk("sound intensity of a source and its echo from a floor", fi(&out, "intensity", 0), (1.0 / (direct * direct) + 0.7 / (echo * echo)) / (4.0 * PI), 0.05, "W/m^2"),
+                chk("arrival time of the echo", latest, echo / 343.2, 1e-3, "s"),
+            ]
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -401,6 +599,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 26);
+        assert_eq!(checks, 40);
     }
 }

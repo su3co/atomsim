@@ -68,11 +68,13 @@ map of the gaps as much as of the coverage.
 | Eigenmodes of cavities | yes |
 | Acoustic-structure interaction, frequency domain | yes |
 | Radiation and impedance boundaries | yes, plane-wave |
-| Perfectly matched layers for acoustics | no |
-| Time-domain acoustics | no (the explicit solver is mechanical only) |
-| Thermoviscous acoustics | no |
-| Far-field evaluation | no |
-| Poroelastic waves, aeroacoustics, ray acoustics | no |
+| Perfectly matched layers for acoustics | yes, also around a radiating structure |
+| Time-domain acoustics | yes: Newmark, direct solver on the CPU; the fluid alone |
+| Thermoviscous acoustics | partly: gaps and ducts with their viscous and thermal boundary layers (the low-reduced-frequency solution); the linearised Navier-Stokes equations are not solved |
+| Far-field evaluation | yes: Helmholtz-Kirchhoff integral, in open space or in front of a baffle |
+| Porous absorbers | yes with a rigid frame (Johnson-Champoux-Allard; Delany-Bazley-Miki); no elastic frame (Biot) |
+| Sound in a flow | yes: the convected wave equation with a uniform mean flow |
+| Ray acoustics | yes: refraction, reflection with absorption, a speed gradient, receivers |
 
 ## Heat transfer and electric currents
 
