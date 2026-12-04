@@ -26,6 +26,25 @@ sliding support or a symmetry plane.
 Results: `displacement`, `stress`, `von_mises`, `reactions`, `reaction` (the
 total), `strain_energy`, `max_displacement`, `max_von_mises`.
 
+`method` chooses the linear algebra: `"direct"` factorises the stiffness on
+the CPU, `"iterative"` solves by conjugate gradients on the device without
+assembling it, and `"auto"` (the default) takes the first for a small model
+and the second on a GPU or from 300 000 nodes on. The iteration is
+preconditioned with a multigrid cycle and takes tens of steps whatever the
+size and the slenderness of the structure; the result then has
+`iterations`, `residual` and `preconditioner` (what it was, with the time
+of its set-up and of the iteration). `preconditioner="jacobi"` gives the
+plain diagonal. The modal study takes the same two arguments: its iterative
+method is a block eigen-solver with the same cycle
+([GPU backend](gpu.md#multigrid)).
+
+Several studies at once, on this machine and on others:
+
+```python
+specs = [am.static(plate(t), fixed, loads, device="spec") for t in thicknesses]
+results = am.run_many(specs, hosts=["local", "lab-a", "lab-b"])
+```
+
 ### Modal
 
 ```python
