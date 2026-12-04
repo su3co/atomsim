@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1
+## 0.2.0
 
 - Heat: radiating faces (`am.Radiation`), thermal conductivities that follow
   the temperature and materials that melt and freeze with latent heat

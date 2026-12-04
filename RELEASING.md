@@ -34,15 +34,15 @@ Change it there only, then refresh the lock file with `cargo update --workspace`
 
 ```bash
 git checkout main && git pull
-git tag -a v0.1.1 -m "atomsim 0.1.1"      # the version in Cargo.toml
-git push origin v0.1.1
+git tag -a v0.2.0 -m "atomsim 0.2.0"      # the version in Cargo.toml
+git push origin v0.2.0
 ```
 
 Follow the run under Actions. The job "publish to PyPI" waits for every build
 and test job and for the tag check; if the `pypi` environment has required
 reviewers, approve the deployment there. A tag that does not match the version
 stops the run before anything is uploaded: delete the tag
-(`git push origin :refs/tags/v0.1.1`), fix, and tag again.
+(`git push origin :refs/tags/v0.2.0`), fix, and tag again.
 
 ## After publishing
 

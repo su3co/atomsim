@@ -15,48 +15,69 @@ and no external solver are involved.
 
 ## Status
 
-Version 0.1.0 is the first release. What is in it is validated against
-closed-form results: `atomsim validate` runs 20 checks, all within tolerance,
-most within 0.02 % ([validation](https://developer.su3labs.com/atomsim/docs/validation/)). The GPU backends
-agree with the CPU on an NVIDIA RTX PRO 6000 and a GB10 (CUDA), an AMD
-Radeon 8065S (Vulkan) and an Apple M4 Pro (Metal): their tests and the same
-checks pass there. An explicit run advances 900 million nodes per second on
-the RTX card, eight times the rate of 128 CPU threads, and 200 million on
-the integrated Radeon and on the M4 Pro
+What is in atomsim is validated against closed-form results: `atomsim
+validate` runs 102 checks, all within tolerance, 85 of them within 0.02 %
+([validation](https://developer.su3labs.com/atomsim/docs/validation/)). The
+GPU backends agree with the CPU: their tests and the same checks pass on an
+AMD Radeon 8065S (Vulkan) and an Apple M4 Pro (Metal) with this version, as
+they did on an NVIDIA RTX PRO 6000 and a GB10 (CUDA and Vulkan) with 0.1.0.
+An explicit run advances 900 million nodes per second on the RTX card,
+eight times the rate of 128 CPU threads, and 200 million on the integrated
+Radeon and on the M4 Pro. The static solution and the modes of a large
+model are found without a factorisation of its stiffness, in tens of
+iterations whatever its slenderness: a plate 500 times wider than thick,
+with 1.45 million unknowns, takes 32
 ([GPU backend](https://developer.su3labs.com/atomsim/docs/gpu/)). The
-[feature table](https://developer.su3labs.com/atomsim/docs/features/) says what is covered against the modules of
-a commercial multiphysics package, and what is not yet.
+[capabilities page](https://developer.su3labs.com/atomsim/docs/features/)
+lists what atomsim computes, area by area.
 
 ## Features
 
-- **Solid mechanics:** static, eigenfrequency, frequency-domain and explicit
-  time-domain analyses of anisotropic solids (single-crystal silicon in any
-  orientation); prestress from residual stress, temperature or loads, with
-  stress stiffening and buckling.
+- **Solid mechanics:** static, eigenfrequency, frequency-domain and
+  time-domain analyses (explicit and implicit) of anisotropic solids
+  (single-crystal silicon in any orientation); prestress from residual
+  stress, temperature or loads, with stress stiffening and buckling; large
+  deflection, plasticity, rubber, viscoelasticity, creep and contact;
+  fatigue and fracture.
 - **Elements that bend:** eight-node bricks with incompatible modes, so one
   element through the thickness of a beam or membrane gives the bending
-  stiffness of beam theory, without shear locking.
+  stiffness of beam theory, without shear locking. Frames of beams, layered
+  plates and membranes, and rigid bodies with joints are models of their
+  own.
 - **Electrostatics and electromechanics:** capacitance matrices, floating
   electrodes, Maxwell-stress forces, a moving mesh in the air gap, bias
-  points, pull-in voltage, electrostatic spring softening, the equivalent
-  circuit (Rm, Lm, Cm, C0) of a resonator, and reduced-order models of whole
-  devices (several modes, every electrode, rotation and acceleration of the
-  chip) written as SPICE subcircuits.
-- **Piezoelectricity:** actuation and sensing, resonance and anti-resonance,
-  effective coupling, admittance curves, and a Butterworth-Van Dyke fit
-  written as a SPICE subcircuit.
-- **Heat and currents:** steady and transient conduction, convection, Joule
-  heating, thermal expansion: the chain of a thermal actuator.
-- **Acoustics:** cavity modes, radiation and impedance walls, and the coupled
-  response of a structure and the fluid it touches.
-- **Damping:** thermoelastic dissipation, squeeze-film damping (compressible
-  Reynolds equation with rarefaction), anchor loss through perfectly matched
-  layers, material loss factors.
-- **GPU:** the lattice operator, conjugate gradients, the block eigen-solver
-  and explicit time stepping as kernels for CUDA and, through wgpu, for
-  Vulkan and Metal; double precision wherever the GPU has it.
-- **Layouts:** models from polygons on layers with a layer stack, or from a
-  gdsfactory component.
+  points, pull-in voltage, electrostatic spring softening, the response of a
+  biased device to a small voltage, a switch through pull-in onto its stop
+  and back, the equivalent circuit (Rm, Lm, Cm, C0) of a resonator, and
+  reduced-order models of whole devices (several modes, every electrode,
+  rotation and acceleration of the chip) written as SPICE subcircuits.
+- **Piezoelectricity and its relatives:** actuation and sensing, resonance
+  and anti-resonance, effective coupling, admittance curves with the
+  material's loss tangents, time-domain drive, and a Butterworth-Van Dyke
+  fit written as a SPICE subcircuit; piezoresistors, electrostriction and
+  ferroelectric hysteresis.
+- **Heat, currents and flow:** steady and transient conduction, convection,
+  radiation, melting, Joule heating and thermal expansion (the chain of a
+  thermal actuator); slow viscous flow in the channels of a device, its
+  forces on the structure, and the heat it carries.
+- **Acoustics:** cavity modes, the frequency response and the response in
+  time, radiation and impedance walls, absorbing layers, the far field, the
+  coupled response of a structure and the fluid it touches; the viscous and
+  thermal losses of sound in narrow gaps (as equivalent fluids, or by the
+  linearised Navier-Stokes equations); porous absorbers with a rigid or an
+  elastic frame; sound in a flow; rays.
+- **Damping:** thermoelastic dissipation, squeeze-film and slide-film
+  damping (with rarefaction and perforations), anchor loss through perfectly
+  matched layers, material loss factors.
+- **Solvers:** sparse direct factorisations (faer) on the CPU; conjugate
+  gradients, a block eigen-solver and explicit time stepping written once
+  for CPUs and GPUs, preconditioned with multigrid.
+- **GPUs:** kernels for CUDA and, through wgpu, for Vulkan and Metal; double
+  precision wherever the GPU has it. Several GPUs share one grid
+  (`device="cuda:0+cuda:1"`), also across machines (`"cuda:0+lab-b:cuda:0"`,
+  through ssh), and `run_many` shares out the studies of a sweep.
+- **Models:** boxes, extruded polygons, cylinders and spheres; layouts with
+  a layer stack or a gdsfactory component; parts of any shape as STL files.
 
 ## Install
 
@@ -102,7 +123,7 @@ print(round(res.q_film[0], 1))     # squeeze-film quality factor of the first mo
 ```
 
 `device="cuda:0"` (or `"vulkan:0"`, `"metal:0"`) runs the iterative and
-time-domain solvers on a GPU. The
+time-domain solvers on a GPU, `"cuda:0+cuda:1"` on two. The
 [quick start](https://developer.su3labs.com/atomsim/docs/quickstart/) continues from here.
 
 ## Links
@@ -118,7 +139,7 @@ time-domain solvers on a GPU. The
   light in lightsim), elastic pulse, and a resonator carried into a filter
   circuit
 - [Validation](https://developer.su3labs.com/atomsim/docs/validation/)
-- [Features against a commercial multiphysics package](https://developer.su3labs.com/atomsim/docs/features/)
+- [Capabilities](https://developer.su3labs.com/atomsim/docs/features/), area by area
 - [electronsim](https://developer.su3labs.com/electronsim/), the circuit
   simulator that takes atomsim's equivalent circuits
 
