@@ -828,9 +828,15 @@ impl<'m> Mech<'m> {
         let kp = self.k.apply_vec(&self.prescribed);
         let rhs: Vec<f64> = (0..n).map(|d| f[d] - kp[d]).collect();
         let dinv: Vec<f64> = self.k.diagonal().iter().map(|d| if *d > 0.0 { 1.0 / d } else { 0.0 }).collect();
+        let t0 = std::time::Instant::now();
         let mg = if pre == Preconditioner::Multigrid && self.is_constrained() { Some(self.multigrid(0.0, Default::default())?) } else { None };
-        let what = mg.as_ref().map_or("the diagonal".to_string(), |m| m.describe());
+        let setup = t0.elapsed().as_secs_f64();
         let (x, info) = crate::device::pcg_with(dev, &self.k, &rhs, &self.mask(), &dinv, mg.as_ref(), tol, max_iter)?;
+        // (what the preconditioner was, with the time of its set-up and of the iteration)
+        let what = match &mg {
+            Some(m) => format!("{}, set up in {:.2} s, iteration {:.2} s", m.describe(), setup, t0.elapsed().as_secs_f64() - setup),
+            None => format!("the diagonal, iteration {:.2} s", t0.elapsed().as_secs_f64()),
+        };
         if !info.converged && !dev.double() {
             bail!("conjugate gradients on {} stopped at a relative residual of {:.2e} after {} iterations: single precision does not reach the tolerance on a system this ill-conditioned (a thin structure): use the direct solver on the CPU (method \"direct\"), or a GPU with double precision", dev.name(), info.residual, info.iterations);
         }
@@ -894,8 +900,9 @@ impl<'m> Mech<'m> {
         } else {
             None
         };
-        let what = mg.as_ref().map_or("the diagonal".to_string(), |m| m.0.describe());
+        let t0 = std::time::Instant::now();
         let r = crate::device::lobpcg_with(dev, &self.k, &self.m, &self.mask(), &dinv, mg.as_ref().map(|m| (&m.0, m.1)), &guess, nev, tol, max_iter)?;
+        let what = format!("{}, iteration {:.2} s", mg.as_ref().map_or("the diagonal".to_string(), |m| m.0.describe()), t0.elapsed().as_secs_f64());
         if !r.converged {
             log::warn!("the block eigen-solver on {} stopped at a relative residual of {:.2e} after {} iterations", dev.name(), r.residual, r.iterations);
         }

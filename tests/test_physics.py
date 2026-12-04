@@ -702,7 +702,7 @@ def test_multigrid_solves_a_thin_plate_in_tens_of_iterations():
     assert mg.solver == "conjugate gradients" and mg.preconditioner.startswith("multigrid") and mg.iterations < 60
     assert abs(mg.max_displacement - direct.max_displacement) < 1e-6 * direct.max_displacement
     plain = am.static(m, fixed, loads, method="iterative", preconditioner="jacobi", tol=1e-11, device="cpu")
-    assert plain.preconditioner == "the diagonal" and plain.iterations > 50 * mg.iterations
+    assert plain.preconditioner.startswith("the diagonal") and plain.iterations > 50 * mg.iterations
     assert abs(plain.max_displacement - direct.max_displacement) < 1e-6 * direct.max_displacement
     # its modes, with the block eigen-solver
     modes = am.modal(m, fixed, n_modes=3, method="direct", device="cpu")

@@ -40,6 +40,12 @@ const NONE: u32 = u32::MAX;
 /// (about twice what the factorisation then holds): every cycle reads the
 /// factor twice on the CPU while the device does the rest.
 const FACTOR_PER_UNKNOWN: f64 = 80.0;
+/// Entries of the coarse factor (estimated) that any model may have,
+/// whatever its size: a factor of 160 MB is computed in a fraction of a
+/// second, and small aggregates serve a structure of beams and plates
+/// better than large ones (a gyroscope on folded beams: 49 iterations with
+/// boxes of two cells, 149 with boxes of three).
+const FACTOR_FREE: f64 = 2e7;
 /// Entries of the coarse factor (estimated) that are never exceeded while a
 /// coarser choice exists: 16 GB.
 const FACTOR_MOST: f64 = 2e9;
@@ -122,17 +128,43 @@ fn find(parent: &mut [u32], mut a: u32) -> u32 {
     a
 }
 
-/// Boxes of `per` nodes along each axis, cut into the connected parts of
-/// the solid: the aggregate of each node (`NONE` for a node without
-/// unknowns) and their number.
-fn aggregate(nn: [usize; 3], solid: &dyn Fn(usize) -> bool, has: &[bool], per: [usize; 3]) -> (Vec<u32>, usize, [usize; 3]) {
+/// The grid cut into boxes: the box of each node plane along each axis, and
+/// the number of boxes along it.
+struct Boxes {
+    of: [Vec<u32>; 3],
+    nb: [usize; 3],
+}
+
+impl Boxes {
+    /// Boxes of `per` cells of the mean size `h` along each axis, between
+    /// the first and the last node plane with unknowns (`range`). The boxes
+    /// are equal in length, not in nodes: where the grid is finer than its
+    /// mean (the cells in a gap, at an edge), a box holds more node planes,
+    /// and stays as long as the others are wide. Boxes of equal node counts
+    /// would be thin slabs there, and a thin aggregate bends with little
+    /// force, which its rigid motion does not take up.
+    fn new(axes: &[Vec<f64>; 3], range: [(usize, usize); 3], h: [f64; 3], per: [usize; 3]) -> Boxes {
+        let mut nb = [1usize; 3];
+        let of = std::array::from_fn(|a| {
+            let (lo, hi) = range[a];
+            let length = axes[a][hi] - axes[a][lo] + h[a];
+            nb[a] = ((length / (per[a] as f64 * h[a])).round() as usize).clamp(1, hi - lo + 1);
+            (0..axes[a].len()).map(|i| if i <= lo { 0 } else { (((nb[a] as f64) * (axes[a][i.min(hi)] - axes[a][lo]) / length + 1e-6) as usize).min(nb[a] - 1) as u32 }).collect()
+        });
+        Boxes { of, nb }
+    }
+
+    #[inline]
+    fn of_node(&self, nn: [usize; 3], n: usize) -> usize {
+        let (i, j, k) = (n / (nn[1] * nn[2]), (n / nn[2]) % nn[1], n % nn[2]);
+        (self.of[0][i] as usize * self.nb[1] + self.of[1][j] as usize) * self.nb[2] + self.of[2][k] as usize
+    }
+}
+
+/// Join the nodes of every solid element that carry the same key (and have
+/// unknowns): the sets that are connected through the solid.
+fn connected(nn: [usize; 3], solid: &dyn Fn(usize) -> bool, has: &[bool], key: &[u64]) -> Vec<u32> {
     let [nx, ny, nz] = nn;
-    let nb: [usize; 3] = std::array::from_fn(|a| ((nn[a] as f64 / per[a] as f64).round() as usize).max(1));
-    let cell = |n: usize| -> usize {
-        let (i, j, k) = (n / (ny * nz), (n / nz) % ny, n % nz);
-        ((i * nb[0] / nx) * nb[1] + j * nb[1] / ny) * nb[2] + k * nb[2] / nz
-    };
-    let boxes: Vec<u32> = (0..nx * ny * nz).into_par_iter().map(|n| cell(n) as u32).collect();
     let mut parent: Vec<u32> = (0..(nx * ny * nz) as u32).collect();
     let (ey, ez) = (ny - 1, nz - 1);
     for e in 0..(nx - 1) * ey * ez {
@@ -146,7 +178,7 @@ fn aggregate(nn: [usize; 3], solid: &dyn Fn(usize) -> bool, has: &[bool], per: [
                 continue;
             }
             for c in 0..b {
-                if has[nodes[c]] && boxes[nodes[c]] == boxes[nodes[b]] {
+                if has[nodes[c]] && key[nodes[c]] == key[nodes[b]] {
                     let (p, q) = (find(&mut parent, nodes[b] as u32), find(&mut parent, nodes[c] as u32));
                     if p != q {
                         parent[p.max(q) as usize] = p.min(q);
@@ -156,42 +188,96 @@ fn aggregate(nn: [usize; 3], solid: &dyn Fn(usize) -> bool, has: &[bool], per: [
             }
         }
     }
-    let mut agg = vec![NONE; nx * ny * nz];
+    for n in 0..parent.len() {
+        let r = find(&mut parent, n as u32);
+        parent[n] = r;
+    }
+    parent
+}
+
+/// The aggregates: the boxes cut into the connected parts of the solid,
+/// and a part that is more than `flat` times longer than it is thick cut
+/// again along its length. A flat piece (a tile of a plate, a stretch of a
+/// suspension beam one cell wide) bends with little force, which neither
+/// its rigid motion nor the smoother takes up: a plate with cells five
+/// times wider than thick needs 95 iterations with tiles of 2 x 2 columns
+/// of nodes and 18 with single columns. Returns the aggregate of each node
+/// (`NONE` for a node without unknowns) and their number.
+fn aggregate(nn: [usize; 3], axes: &[Vec<f64>; 3], solid: &dyn Fn(usize) -> bool, has: &[bool], cut: &Boxes, flat: f64) -> (Vec<u32>, usize) {
+    let [nx, ny, nz] = nn;
+    let nodes = nx * ny * nz;
+    let ijk = |n: usize| [n / (ny * nz), (n / nz) % ny, n % nz];
+    let boxes: Vec<u64> = (0..nodes).into_par_iter().map(|n| cut.of_node(nn, n) as u64).collect();
+    let mut part = connected(nn, solid, has, &boxes);
+    if flat.is_finite() {
+        // the node planes each part reaches along each axis
+        let mut reach: std::collections::HashMap<u32, [(usize, usize); 3]> = std::collections::HashMap::new();
+        for n in (0..nodes).filter(|n| has[*n]) {
+            let at = ijk(n);
+            let r = reach.entry(part[n]).or_insert([(usize::MAX, 0); 3]);
+            for a in 0..3 {
+                r[a] = (r[a].0.min(at[a]), r[a].1.max(at[a]));
+            }
+        }
+        // Its size along each axis (with one spacing of its nodes: a single plane has the size of its cell), and
+        // the node planes a piece may hold along each so that no piece is more than `flat` times as long as the
+        // part is thick.
+        let mut pieces: std::collections::HashMap<u32, ([usize; 3], [usize; 3])> = std::collections::HashMap::new();
+        for (root, r) in &reach {
+            let mut size = [0.0f64; 3];
+            let mut spacing = [0.0f64; 3];
+            for a in 0..3 {
+                let (lo, hi) = r[a];
+                let c = &axes[a];
+                spacing[a] = if hi > lo { (c[hi] - c[lo]) / (hi - lo) as f64 } else if lo == 0 { c[1] - c[0] } else if lo + 1 == c.len() { c[lo] - c[lo - 1] } else { 0.5 * (c[lo + 1] - c[lo - 1]) };
+                size[a] = c[hi] - c[lo] + spacing[a];
+            }
+            let thin = size[0].min(size[1]).min(size[2]);
+            let hold: [usize; 3] = std::array::from_fn(|a| ((flat * thin / spacing[a] + 1e-9) as usize).max(1));
+            if (0..3).any(|a| hold[a] < r[a].1 - r[a].0 + 1) {
+                pieces.insert(*root, (hold, [r[0].0, r[1].0, r[2].0]));
+            }
+        }
+        if !pieces.is_empty() {
+            let key: Vec<u64> = (0..nodes)
+                .into_par_iter()
+                .map(|n| {
+                    let mut k = (part[n] as u64) << 30;
+                    if let Some((hold, first)) = pieces.get(&part[n]) {
+                        let at = ijk(n);
+                        for a in 0..3 {
+                            k |= ((at[a].saturating_sub(first[a]) / hold[a]) as u64).min(1023) << (10 * a);
+                        }
+                    }
+                    k
+                })
+                .collect();
+            part = connected(nn, solid, has, &key);
+        }
+    }
+    let mut agg = vec![NONE; nodes];
     let mut count = 0usize;
-    for n in 0..nx * ny * nz {
+    for n in 0..nodes {
         if !has[n] {
             continue;
         }
-        let root = find(&mut parent, n as u32) as usize;
+        let root = part[n] as usize;
         if agg[root] == NONE {
             agg[root] = count as u32;
             count += 1;
         }
         agg[n] = agg[root];
     }
-    (agg, count, nb)
+    (agg, count)
 }
 
-/// About how many entries the Cholesky factor of the coarse matrix has with
-/// boxes of `per` nodes: six unknowns per box, the boxes with unknowns among
-/// `s0 <= s1 <= s2` of them along the axes, eliminated as a grid of `s1 x s2`
-/// columns of `s0` boxes by nested dissection. Within a factor of three of
-/// what the factorisation holds for plates, beams and blocks, and above it.
-fn factor_estimate(nn: [usize; 3], has: &[bool], per: [usize; 3]) -> f64 {
-    let [nx, ny, nz] = nn;
-    let nb: [usize; 3] = std::array::from_fn(|a| ((nn[a] as f64 / per[a] as f64).round() as usize).max(1));
-    let mut seen = vec![false; nb[0] * nb[1] * nb[2]];
-    for (n, h) in has.iter().enumerate() {
-        if *h {
-            let (i, j, k) = (n / (ny * nz), (n / nz) % ny, n % nz);
-            seen[((i * nb[0] / nx) * nb[1] + j * nb[1] / ny) * nb[2] + k * nb[2] / nz] = true;
-        }
-    }
-    let fill = seen.iter().filter(|s| **s).count() as f64 / seen.len() as f64;
-    let mut s = nb;
-    s.sort();
-    let columns = (s[1] * s[2]) as f64;
-    (6.0 * s[0] as f64).powi(2) * 4.0 * columns * columns.max(2.0).log2() * fill
+/// About how many entries the Cholesky factor of the coarse matrix has: six
+/// unknowns per aggregate, the aggregates as a grid of columns `stack`
+/// aggregates high (the boxes along the shortest side of the model),
+/// eliminated by nested dissection. Within a factor of three of what the
+/// factorisation holds for plates, beams and blocks, and above it.
+fn factor_estimate(stack: usize, aggregates: usize) -> f64 {
+    144.0 * stack as f64 * aggregates as f64 * (aggregates as f64 / stack as f64).max(2.0).log2()
 }
 
 /// The largest eigenvalue of an element matrix scaled by its own diagonal:
@@ -257,52 +343,79 @@ impl Multigrid {
         }
         let h: [f64; 3] = std::array::from_fn(|a| sum[a] / count as f64);
         let hmax = h[0].max(h[1]).max(h[2]);
-        // Boxes of `base` nodes along the axis of the largest cells and as
-        // many along the others as make them about as long as wide. Where
-        // the grid ends first (a plate of three node layers), the box is
-        // thinner than that, and the other sides come down to `flat` times
-        // its thickness: a flat aggregate bends with little force, which
-        // neither its rigid motion nor the smoother takes up (a plate with
-        // cells five times wider than thick needs 95 iterations with boxes
-        // of 2 x 2 columns and 18 with single columns).
-        let per_of = |base: usize, flat: f64| -> [usize; 3] {
-            let per: [usize; 3] = std::array::from_fn(|a| ((base as f64 * hmax / h[a]).round() as usize).clamp(1, nn[a]));
-            let thin = (0..3).map(|a| per[a] as f64 * h[a]).fold(f64::INFINITY, f64::min);
-            std::array::from_fn(|a| per[a].min(((flat * thin / h[a]).floor() as usize).max(1)))
-        };
+        let axes = [grid.x.clone(), grid.y.clone(), grid.z.clone()];
+        // the node planes with unknowns, along each axis
+        let mut range = [(usize::MAX, 0usize); 3];
+        for (n, _) in has.iter().enumerate().filter(|(_, h)| **h) {
+            let ijk = [n / (ny * nz), (n / nz) % ny, n % nz];
+            for a in 0..3 {
+                range[a] = (range[a].0.min(ijk[a]), range[a].1.max(ijk[a]));
+            }
+        }
+        let planes: [usize; 3] = std::array::from_fn(|a| range[a].1 - range[a].0 + 1);
+        // Boxes of `base` cells along the axis of the largest cells and as
+        // many along the others as make them about as long as wide.
+        let per_of = |base: usize| -> [usize; 3] { std::array::from_fn(|a| ((base as f64 * hmax / h[a]).round() as usize).clamp(1, planes[a])) };
         // The smallest boxes whose coarse factor stays cheap next to the
-        // structure; where none does (thin plates of flat cells, whose boxes
-        // are single columns), the cheapest, as long as it fits in memory;
-        // and flatter boxes only when not even that does.
+        // structure. Where none does (thin plates of flat cells, whose
+        // aggregates are single columns of nodes whatever the boxes), the
+        // smallest boxes again, as long as their factor fits in memory: fewer
+        // and flatter aggregates would cost many times the iterations. And
+        // flatter aggregates only when not even that fits.
         let unknowns = free.iter().filter(|f| **f).count() as f64;
+        let budget = (FACTOR_PER_UNKNOWN * unknowns).max(FACTOR_FREE);
         let bases = [2usize, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20, 24, 32];
-        let mut per = per_of(options.nodes.max(1), FLAT);
-        if options.nodes == 0 {
-            let mut best: Option<([usize; 3], f64)> = None;
-            'search: for flat in [FLAT, 2.0 * FLAT, 4.0 * FLAT, f64::INFINITY] {
-                let mut cheapest: Option<([usize; 3], f64)> = None;
-                for base in bases {
-                    let p = per_of(base, flat);
-                    let est = factor_estimate(nn, &has, p);
-                    if est <= FACTOR_PER_UNKNOWN * unknowns {
-                        best = Some((p, est));
+        let filled = |cut: &Boxes| -> usize {
+            let mut seen = vec![false; cut.nb[0] * cut.nb[1] * cut.nb[2]];
+            for n in (0..nodes).filter(|n| has[*n]) {
+                seen[cut.of_node(nn, n)] = true;
+            }
+            seen.iter().filter(|s| **s).count()
+        };
+        let mut chosen: Option<(Vec<u32>, usize, [usize; 3])> = None;
+        if options.nodes > 0 {
+            let per = per_of(options.nodes);
+            let (agg, n_agg) = aggregate(nn, &axes, &solid, &has, &Boxes::new(&axes, range, h, per), FLAT);
+            chosen = Some((agg, n_agg, per));
+        }
+        let mut cheapest: Option<(f64, [usize; 3], f64)> = None;
+        'search: for flat in if chosen.is_some() { vec![] } else { vec![FLAT, 2.0 * FLAT, 4.0 * FLAT, f64::INFINITY] } {
+            let mut tried: Vec<[usize; 3]> = vec![];
+            for base in bases {
+                let per = per_of(base);
+                if tried.contains(&per) {
+                    continue;
+                }
+                tried.push(per);
+                let cut = Boxes::new(&axes, range, h, per);
+                let stack = cut.nb[0].min(cut.nb[1]).min(cut.nb[2]);
+                // (the boxes with unknowns: no fewer aggregates than that)
+                let mut est = factor_estimate(stack, filled(&cut));
+                if est <= budget {
+                    let (agg, n_agg) = aggregate(nn, &axes, &solid, &has, &cut, flat);
+                    est = factor_estimate(stack, n_agg);
+                    if est <= budget {
+                        chosen = Some((agg, n_agg, per));
                         break 'search;
                     }
-                    if cheapest.is_none_or(|c| est < c.1) {
-                        cheapest = Some((p, est));
-                    }
                 }
-                let c = cheapest.unwrap();
-                if best.is_none_or(|b| c.1 < b.1) {
-                    best = Some(c);
-                }
-                if c.1 <= FACTOR_MOST {
-                    break;
+                // (the first that fits in memory; failing that, the one that comes closest)
+                if cheapest.is_none_or(|c| c.0 > FACTOR_MOST && est < c.0) {
+                    cheapest = Some((est, per, flat));
                 }
             }
-            per = best.unwrap().0;
+            if cheapest.is_some_and(|c| c.0 <= FACTOR_MOST) {
+                break;
+            }
         }
-        let (agg, n_agg, _) = aggregate(nn, &solid, &has, per);
+        let (agg, n_agg, per) = match chosen {
+            Some(c) => c,
+            None => {
+                let (_, per, flat) = cheapest.unwrap();
+                let (agg, n_agg) = aggregate(nn, &axes, &solid, &has, &Boxes::new(&axes, range, h, per), flat);
+                (agg, n_agg, per)
+            }
+        };
         // the nodes of each aggregate
         let mut mstart = vec![0usize; n_agg + 1];
         for a in &agg {
@@ -391,7 +504,7 @@ impl Multigrid {
             lmax = lmax.max(scaled_bound(t.op)?);
         }
         let dinv: Vec<f64> = (0..3 * nodes).map(|d| if free[d] && diag[d] > 0.0 { 1.0 / diag[d] } else { 0.0 }).collect();
-        let mut mg = Multigrid { axes: [grid.x.clone(), grid.y.clone(), grid.z.clone()], free: free.to_vec(), agg, off, centre, rinv, w, wptr, members, mstart, coarse: Direct::cholesky(&Csr::identity(1))?, dinv, lmax, options, box_nodes: per };
+        let mut mg = Multigrid { axes, free: free.to_vec(), agg, off, centre, rinv, w, wptr, members, mstart, coarse: Direct::cholesky(&Csr::identity(1))?, dinv, lmax, options, box_nodes: per };
         let ac = mg.coarse_matrix(terms);
         mg.coarse = Direct::cholesky(&ac).map_err(|e| anyhow::anyhow!("the coarse problem of the multigrid preconditioner could not be factorised (is the structure held against rigid motion?): {e}"))?;
         Ok(mg)
@@ -777,11 +890,53 @@ mod tests {
             k < 2 || k >= 3
         };
         let has = vec![true; 5 * 5 * 6];
-        let (agg, count, nb) = aggregate(nn, &solid, &has, [5, 5, 6]);
-        assert_eq!(nb, [1, 1, 1]);
+        let axes = [(0..5).map(|i| i as f64).collect::<Vec<f64>>(), (0..5).map(|i| i as f64).collect(), (0..6).map(|i| i as f64).collect()];
+        let cut = Boxes::new(&axes, [(0, 4), (0, 4), (0, 5)], [1.0; 3], [5, 5, 6]);
+        let (agg, count) = aggregate(nn, &axes, &solid, &has, &cut, f64::INFINITY);
+        assert_eq!(cut.nb, [1, 1, 1]);
         assert_eq!(count, 2);
         // nodes of the lower slab (k <= 2) and of the upper one (k >= 3)
         assert!((0..150).all(|n| (agg[n] == agg[0]) == (n % 6 <= 2)));
+    }
+
+    #[test]
+    fn a_flat_part_is_cut_along_its_length() {
+        // a beam one cell wide (3) and two cells high (2 x 6), eight cells of 7.5 long, in one box: tiles 3 thin
+        // (6 with the spacing of its nodes) and 67.5 long are cut to pieces no longer than twice that
+        let axes = [vec![0.0, 3.0], (0..=8).map(|i| 7.5 * i as f64).collect::<Vec<f64>>(), vec![0.0, 6.0, 12.0]];
+        let nn = [2usize, 9, 3];
+        let has = vec![true; 2 * 9 * 3];
+        let cut = Boxes::new(&axes, [(0, 1), (0, 8), (0, 2)], [3.0, 7.5, 6.0], [2, 9, 3]);
+        assert_eq!(cut.nb, [1, 1, 1]);
+        let (_, whole) = aggregate(nn, &axes, &|_| true, &has, &cut, f64::INFINITY);
+        assert_eq!(whole, 1);
+        let (agg, count) = aggregate(nn, &axes, &|_| true, &has, &cut, 2.0);
+        // a piece may be 12 long: one node plane along the beam (7.5 each), two through its height (6 each)
+        assert_eq!(count, 9 * 2);
+        // every piece holds both sides of the beam (it is not cut through its thickness)
+        assert!((0..9 * 3).all(|n| agg[n] == agg[n + 9 * 3]));
+        // a cube is left whole
+        let cube = [vec![0.0, 1.0, 2.0], vec![0.0, 1.0, 2.0], vec![0.0, 1.0, 2.0]];
+        let cut = Boxes::new(&cube, [(0, 2); 3], [1.0; 3], [3, 3, 3]);
+        assert_eq!(aggregate([3, 3, 3], &cube, &|_| true, &[true; 27], &cut, 2.0).1, 1);
+    }
+
+    #[test]
+    fn boxes_are_equal_in_length_where_the_grid_is_graded() {
+        // forty cells of 1 and then ten of 0.1: boxes of two mean cells (1.64 long)
+        let x: Vec<f64> = (0..=40).map(|i| i as f64).chain((1..=10).map(|i| 40.0 + 0.1 * i as f64)).collect();
+        let unit = vec![0.0, 1.0];
+        let h = 41.0 / 50.0;
+        let cut = Boxes::new(&[x.clone(), unit.clone(), unit], [(0, 50), (0, 1), (0, 1)], [h, 1.0, 1.0], [2, 1, 1]);
+        assert_eq!(cut.nb[0], 26);
+        // a box of the coarse part holds one or two node planes, the last box the eleven of the fine part
+        let count = |b: u32| cut.of[0].iter().filter(|v| **v == b).count();
+        assert!((0..20).all(|b| (1..=2).contains(&count(b))), "{:?}", cut.of[0]);
+        assert!(count(25) >= 8, "{:?}", cut.of[0]);
+        // on a uniform grid the boxes hold equal numbers of node planes
+        let even: Vec<f64> = (0..=11).map(|i| i as f64).collect();
+        let cut = Boxes::new(&[even, vec![0.0, 1.0], vec![0.0, 1.0]], [(0, 11), (0, 1), (0, 1)], [1.0; 3], [3, 1, 1]);
+        assert_eq!(cut.of[0], vec![0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3]);
     }
 
     #[test]

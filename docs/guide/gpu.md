@@ -45,23 +45,28 @@ preconditioners (CPU, 32 threads; seconds):
 
 | Structure (elements) | Unknowns | Sparse direct | Diagonal: iterations | time | Multigrid: iterations | set-up and solve |
 |---|---|---|---|---|---|---|
-| Plate, 30 x 30 x 2, cells 10 x 10 x 2 um | 8 370 | 0.05 | 15 447 | 2.23 | 18 | 0.03 |
-| Plate, 60 x 60 x 2, cells 10 x 10 x 1 um | 32 940 | 0.22 | 300 664 | 257 | 34 | 0.25 |
-| Beam, 200 x 4 x 4 | 15 000 | 0.07 | 2 999 | 0.79 | 27 | 0.05 |
-| Plate, 60 x 60 x 2, cells 5 x 5 x 2 um | 32 940 | 0.24 | 14 815 | 12.6 | 35 | 0.18 |
-| Plate, 120 x 120 x 2 | 130 680 | 1.10 | 15 778 | 21.9 | 22 | 0.31 |
-| Plate, 150 x 150 x 4 | 339 750 | 7.16 | 4 348 | 10.4 | 28 | 0.84 |
-| Block, 16 x 16 x 16 | 13 872 | 0.23 | 146 | 0.04 | 22 | 0.04 |
-| Block, 36 x 36 x 36 | 147 852 | 5.78 | 325 | 0.52 | 28 | 0.31 |
-| Block, 64 x 64 x 64 | 811 200 | | 571 | 2.85 | 33 | 1.49 |
+| Plate, 30 x 30 x 2, cells 10 x 10 x 2 um | 8 370 | 0.05 | 15 447 | 2.42 | 18 | 0.03 |
+| Plate, 60 x 60 x 2, cells 10 x 10 x 1 um | 32 940 | 0.23 | 300 664 | 279 | 34 | 0.26 |
+| Beam, 200 x 4 x 4 | 15 000 | 0.06 | 2 999 | 0.73 | 22 | 0.04 |
+| Plate, 60 x 60 x 2, cells 5 x 5 x 2 um | 32 940 | 0.21 | 14 815 | 12.8 | 34 | 0.16 |
+| Plate, 120 x 120 x 2 | 130 680 | 1.04 | 15 778 | 22.1 | 22 | 0.35 |
+| Plate, 150 x 150 x 4 | 339 750 | 7.81 | 4 348 | 10.8 | 28 | 0.88 |
+| Block, 16 x 16 x 16 | 13 872 | 0.21 | 146 | 0.04 | 18 | 0.05 |
+| Block, 36 x 36 x 36 | 147 852 | 5.80 | 325 | 0.54 | 28 | 0.32 |
+| Block, 64 x 64 x 64 | 811 200 | | 571 | 2.97 | 32 | 1.58 |
 
 The size of the aggregates is chosen so that the coarse factorisation stays
-cheap next to the structure: two or three nodes along each axis for small
-models, more for large blocks. An aggregate must not be flat, since a flat
-piece bends with little force, which neither its rigid motion nor the
-smoother takes up: in a plate of three node layers meshed with cells five
-times wider than thick, the aggregates are single columns of nodes (the
-first two rows of the table).
+cheap next to the structure: boxes of two cells for small models, more for
+large blocks. The boxes are equal in length, not in nodes, so that they
+keep their shape where the grid is finer. And an aggregate must not be
+flat, since a flat piece bends with little force, which neither its rigid
+motion nor the smoother takes up: a part of a box that is more than twice
+as long as it is thick is cut again along its length. In a plate of three
+node layers meshed with cells five times wider than thick the aggregates
+are then single columns of nodes (the first two rows of the table), and in
+a suspension beam one cell wide they are the pairs of nodes across it. The
+structures of the examples take as many iterations as the plain shapes: an
+accelerometer on four beams 38, a gyroscope on folded beams 49.
 
 The block eigen-solver uses the same cycle. With the diagonal it does not
 find the modes of a thin plate at all (the plate of 60 x 60 x 2 elements:

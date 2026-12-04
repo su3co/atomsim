@@ -75,7 +75,7 @@
   which is factorised, and a cycle smooths on the device around its
   solution. Conjugate gradients then take tens of iterations whatever the
   size and the slenderness of the structure (a plate 150 times wider than
-  thick: 35 against 14 815 with the diagonal), and the block eigen-solver
+  thick: 34 against 14 815 with the diagonal), and the block eigen-solver
   finds the modes of thin and of free structures, which it did not with
   the diagonal. `preconditioner="jacobi"` gives the diagonal back. The
   block eigen-solver makes its search directions orthonormal on the device
