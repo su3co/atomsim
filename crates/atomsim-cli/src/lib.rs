@@ -253,7 +253,8 @@ fn command_status(args: &[String]) -> i32 {
         return 0;
     }
     if let Some(what) = args.first().and_then(|command| wrong_use(command, &args[1..])) {
-        eprintln!("error: {what}\n\n{USAGE}");
+        // (the reason last: a program that runs atomsim shows the last line of what it said)
+        eprintln!("{USAGE}\n\nerror: {what}");
         return 2;
     }
     let r = match args.first().map(|s| s.as_str()) {
