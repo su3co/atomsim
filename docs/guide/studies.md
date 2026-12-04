@@ -148,12 +148,37 @@ current per velocity), the second the softening of the mode by the field.
 st = am.piezo_static(model, terminals, fixed, loads)
 pm = am.piezo_modal(model, terminals, fixed, n_modes=4, port=1)
 y = am.piezo_admittance(model, terminals, freqs, fixed, port=1).admittance
+hr = am.piezo_harmonic(model, terminals, freqs, fixed, port=1, beta=beta, probes={"tip": region}, fields=[0])
+tr = am.piezo_transient(model, terminals, {"type": "tone_burst", "freq": 2e3, "cycles": 4}, dt, steps=800, volts=10.0,
+                        fixed=fixed, port=1, beta=beta, probes={"tip": region}, snapshots=[200, 400])
 ```
 
 The potential is solved in the materials that have a piezoelectric matrix.
 `piezo_modal` returns the resonances (terminals shorted), the anti-resonances
 (terminal `port` open) and the effective coupling of each pair.
 `am.circuits.bvd_fit(freqs, y)` extracts the equivalent circuit.
+
+`piezo_harmonic` is the actuator's view of the admittance study: one volt on
+terminal `port` at each frequency, and the motion it makes. `probes` returns
+the displacement amplitude of regions per volt (`probe_<name>`, complex, one
+row per frequency), `fields` the whole displacement field at the chosen
+frequency indices (`displacement_<i>`); the admittance comes with them.
+`alpha` and `beta` are the Rayleigh damping of the structure, on top of the
+loss factors of the materials.
+
+`piezo_transient` steps the coupled equations in time under a voltage on
+`port`: `volts` times a signal of the transient study (`step`, `sine`,
+`tone_burst`, `gaussian`, `ricker`, or `samples` for any waveform). The
+displacements follow the Newmark rule, as in the implicit transient study
+(any time step, no damping of its own); the potential has no inertia and
+follows at once; the other driven terminals stay at 0 V. The result holds
+`time`, `voltage`, `charge` (on the port; its slope is the current), the
+displacement of each probe, the fields after the steps in `snapshots` and the
+last field. A step response settles on the static solution and a tone on the
+amplitude of `piezo_harmonic` (both are tests). With a step, damp in
+proportion to the stiffness (`beta`): the fastest modes of the mesh are
+excited too, and the rule leaves them ringing otherwise. The
+[loudspeaker example](examples.md#mems-loudspeaker) uses both studies.
 
 ![Admittance of a thin-film resonator and of its equivalent circuit](../img/fbar_admittance.svg)
 

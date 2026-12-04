@@ -338,6 +338,79 @@ impl<'a, 'm> Piezo<'a, 'm> {
     }
 }
 
+impl Piezo<'_, '_> {
+    /// Time stepping of the coupled equations from rest, driven by a
+    /// voltage: terminal `port` follows `signal` (volts; `signal[n]` at the
+    /// time `(n + 1) dt`), the other driven terminals stay at 0 V, floating
+    /// terminals float. The displacements are stepped with the Newmark rule
+    /// of the average acceleration (stable for every time step, no damping
+    /// of its own); the potential has no inertia and follows the
+    /// displacement and the drive at once. `damping` is the Rayleigh damping
+    /// of the structure. The coupled matrix is factorised once. `visit`
+    /// receives the step, the displacement (lattice vector) after it and
+    /// the charge on the port (C).
+    pub fn transient(&self, port: usize, signal: &[f64], dt: f64, damping: Damping, visit: &mut dyn FnMut(usize, &[f64], f64)) -> Result<()> {
+        if !(dt > 0.0) {
+            bail!("the time step of a transient run must be positive");
+        }
+        let mech = self.mech;
+        let floating = self.floating();
+        if floating[port] {
+            bail!("the port of a transient run must be a driven terminal");
+        }
+        let lay = self.layout(&floating);
+        let (a, b) = self.matrices(&lay);
+        let nt = lay.nu + lay.np;
+        // the structure's stiffness on the coupled unknowns, for the damping beta K
+        let zero = Csr::<f64>::zeros(lay.np, lay.np);
+        let kuu = mech.assemble(&mech.k);
+        let k = bmat(&[vec![Some(&kuu), None], vec![None, Some(&zero)]], &[lay.nu, lay.np], &[lay.nu, lay.np]);
+        let (a0, a1, a2) = (4.0 / (dt * dt), 2.0 / dt, 4.0 / dt);
+        // A + (a0 + a1 alpha) B + a1 beta K
+        let m = a.add_scaled(1.0, &b, a0 + a1 * damping.alpha).add_scaled(1.0, &k, a1 * damping.beta);
+        let fact = Direct::lu_scaled(&m)?;
+        // the load of one volt on the port
+        let n = self.active.len();
+        let mut phi0 = vec![0.0; n];
+        for i in 0..n {
+            if self.term[i] == port as i32 {
+                phi0[i] = 1.0;
+            }
+        }
+        let u0 = vec![0.0; mech.n_lattice()];
+        let (ru, rp) = self.residual(&u0, &phi0);
+        let volt = self.gather(&lay, &ru.iter().map(|v| -v).collect::<Vec<_>>(), &rp.iter().map(|v| -v).collect::<Vec<_>>());
+        let (mut x, mut v, mut acc) = (vec![0.0; nt], vec![0.0; nt], vec![0.0; nt]);
+        for (step, s) in signal.iter().enumerate() {
+            // B (a0 x + a2 v + acc) + C (a1 x + v), with C = alpha B + beta K (B and K act on the displacements only)
+            let wm: Vec<f64> = (0..nt).map(|i| a0 * x[i] + a2 * v[i] + acc[i] + damping.alpha * (a1 * x[i] + v[i])).collect();
+            let mut rhs = b.matvec(&wm);
+            if damping.beta != 0.0 {
+                let wk: Vec<f64> = (0..nt).map(|i| damping.beta * (a1 * x[i] + v[i])).collect();
+                for (r, y) in rhs.iter_mut().zip(k.matvec(&wk)) {
+                    *r += y;
+                }
+            }
+            for i in 0..nt {
+                rhs[i] += s * volt[i];
+            }
+            let xn = fact.solve(&rhs);
+            for i in 0..nt {
+                let an = a0 * (xn[i] - x[i]) - a2 * v[i] - acc[i];
+                v[i] += 0.5 * dt * (acc[i] + an);
+                acc[i] = an;
+            }
+            x = xn;
+            let mut u = u0.clone();
+            let mut phi: Vec<f64> = phi0.iter().map(|p| p * s).collect();
+            self.scatter(&lay, &x, &mut u, &mut phi);
+            let q = self.charges(&u, &phi)[port];
+            visit(step, &u, q);
+        }
+        Ok(())
+    }
+}
+
 /// Effective electromechanical coupling `(fa^2 - fr^2) / fa^2` from a
 /// resonance and its anti-resonance.
 pub fn coupling_k2(fr: f64, fa: f64) -> f64 {
@@ -459,5 +532,81 @@ mod tests {
         let w = 2.0 * std::f64::consts::PI * 1e-3 * fr;
         assert!((y[0].im - w * cap_free).abs() < 1e-3 * w * cap_free, "{} vs {}", y[0].im, w * cap_free);
         assert!(y[1].norm() > 1e3 * y[2].norm(), "|Y| at resonance {} and anti-resonance {}", y[1].norm(), y[2].norm());
+    }
+
+    /// The slender column of the thickness mode (both faces free) and the
+    /// frequency of that mode with the electrodes shorted.
+    fn slender() -> (Model, f64) {
+        let model = column_of(T / 8.0, 1, 24);
+        let mech = Mech::new(&model, &[Fixed::along(Region::all(), "xy"), Fixed::along(Region::boxed([-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]), "z")], true).unwrap();
+        let pz = Piezo::new(&mech, &electrodes(0.0)).unwrap();
+        let f1 = pz.modal(1, &[false, false], None).unwrap().freqs[0];
+        (model, f1)
+    }
+
+    #[test]
+    fn a_voltage_step_settles_on_the_static_solution() {
+        // critically damped: after ten periods of the mode the column stands where the static solution puts it
+        let (model, f1) = slender();
+        let fixed = [Fixed::along(Region::all(), "xy"), Fixed::along(Region::boxed([-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]), "z")];
+        let mech = Mech::new(&model, &fixed, true).unwrap();
+        let v = 5.0;
+        let st = Piezo::new(&mech, &electrodes(v)).unwrap().solve_static(&vec![0.0; mech.n_lattice()]).unwrap();
+        let pz = Piezo::new(&mech, &electrodes(0.0)).unwrap();
+        let g = &model.grid;
+        let top = g.node(0, 0, g.nn()[2] - 1);
+        let w1 = 2.0 * std::f64::consts::PI * f1;
+        let (dt, steps) = (1.0 / (40.0 * f1), 400);
+        let (mut last, mut charge, mut largest) = (0.0, 0.0, 0.0f64);
+        // (damping in proportion to the stiffness: it also stops the fastest modes of the grid, which a step
+        // excites and which neither the rule nor a damping in proportion to the mass takes out)
+        pz.transient(1, &vec![v; steps], dt, Damping { alpha: 0.0, beta: 2.0 / w1 }, &mut |_, u, q| {
+            last = u[3 * top + 2];
+            charge = q;
+            largest = largest.max(u[3 * top + 2].abs());
+        })
+        .unwrap();
+        let uz = st.u[3 * top + 2];
+        assert!((last - uz).abs() < 1e-6 * uz.abs(), "{last} after the step against {uz}");
+        assert!((charge - st.charges[1]).abs() < 1e-6 * st.charges[1].abs(), "charge {charge} against {}", st.charges[1]);
+        // (critical damping: no overshoot to speak of)
+        assert!(largest < 1.05 * uz.abs(), "{largest} against {uz}");
+    }
+
+    #[test]
+    fn a_sine_voltage_reaches_the_amplitude_of_the_frequency_response() {
+        // well below the resonance and at the resonance, with the same Rayleigh damping in both solvers
+        let (model, f1) = slender();
+        let fixed = [Fixed::along(Region::all(), "xy"), Fixed::along(Region::boxed([-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]), "z")];
+        let mech = Mech::new(&model, &fixed, true).unwrap();
+        let pz = Piezo::new(&mech, &electrodes(0.0)).unwrap();
+        let g = &model.grid;
+        let top = g.node(0, 0, g.nn()[2] - 1);
+        let w1 = 2.0 * std::f64::consts::PI * f1;
+        let damping = Damping { alpha: 0.2 * w1, beta: 0.0 };
+        for (ratio, tol) in [(0.3, 0.01), (1.0, 0.02)] {
+            let f = ratio * f1;
+            let mut harmonic = 0.0;
+            let y = pz.admittance(1, &[f], damping, &mut |_, u| harmonic = u[3 * top + 2].norm()).unwrap();
+            // sixty periods of the mode let the start die out (the damping ratio is 0.1); eighty steps per period of the drive
+            let per = 80usize;
+            let periods = (60.0 * ratio).ceil() as usize + 4;
+            let dt = 1.0 / (f * per as f64);
+            let w = 2.0 * std::f64::consts::PI * f;
+            let signal: Vec<f64> = (1..=per * periods).map(|k| (w * k as f64 * dt).sin()).collect();
+            let (mut amplitude, mut current) = (0.0f64, 0.0f64);
+            let mut before = 0.0;
+            pz.transient(1, &signal, dt, damping, &mut |step, u, q| {
+                if step >= per * (periods - 1) {
+                    amplitude = amplitude.max(u[3 * top + 2].abs());
+                    current = current.max(((q - before) / dt).abs());
+                }
+                before = q;
+            })
+            .unwrap();
+            assert!((amplitude - harmonic).abs() < tol * harmonic, "f = {ratio} f1: amplitude {amplitude} in time against {harmonic}");
+            // the current into the port is the admittance times the voltage
+            assert!((current - y[0].norm()).abs() < 2.0 * tol * y[0].norm(), "f = {ratio} f1: current {current} against {}", y[0].norm());
+        }
     }
 }

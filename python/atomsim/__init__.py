@@ -37,8 +37,10 @@ from .studies import (  # noqa: F401
     joule,
     modal,
     piezo_admittance,
+    piezo_harmonic,
     piezo_modal,
     piezo_static,
+    piezo_transient,
     pull_in,
     run,
     static,
@@ -51,6 +53,6 @@ __all__ = [
     "Model", "Box", "Prism", "Cylinder", "Sphere", "Region", "where", "Material", "Result",
     "Fixed", "Force", "Pressure", "Acceleration", "Thermal", "ResidualStress", "Terminal", "SqueezeFilm", "Spec",
     "static", "modal", "harmonic", "transient", "electrostatics", "pull_in", "bias", "rom",
-    "piezo_static", "piezo_modal", "piezo_admittance", "thermal", "joule",
+    "piezo_static", "piezo_modal", "piezo_admittance", "piezo_harmonic", "piezo_transient", "thermal", "joule",
     "acoustic_modal", "acoustic_harmonic", "run", "validate", "devices", "materials", "circuits", "optics", "plot", "__version__",
 ]

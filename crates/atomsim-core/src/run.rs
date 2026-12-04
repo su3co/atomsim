@@ -30,6 +30,9 @@ fn yes() -> bool {
 fn six() -> usize {
     6
 }
+fn one_volt() -> f64 {
+    1.0
+}
 fn default_tol() -> f64 {
     1e-8
 }
@@ -264,7 +267,9 @@ pub enum Study {
         incompatible: bool,
     },
     /// Piezoelectric analyses: `static`, `modal` (resonances and
-    /// anti-resonances) or `admittance`.
+    /// anti-resonances), `admittance` (the response to one volt on the port
+    /// at each frequency: the admittance and the motion) or `transient`
+    /// (the response in time to a voltage on the port).
     Piezo {
         #[serde(default)]
         fixed: Vec<Fixed>,
@@ -277,7 +282,7 @@ pub enum Study {
         #[serde(default)]
         shift_hz: Option<f64>,
         /// Terminal whose admittance is computed (and that is opened for the
-        /// anti-resonances).
+        /// anti-resonances); the driven terminal of a transient run.
         #[serde(default)]
         port: usize,
         #[serde(default)]
@@ -286,6 +291,28 @@ pub enum Study {
         damping: Damping,
         #[serde(default = "yes")]
         incompatible: bool,
+        /// Regions whose mean displacement is returned (per frequency, or per time step).
+        #[serde(default)]
+        probes: Vec<Probe>,
+        /// Indices of the frequencies whose whole displacement field is returned.
+        #[serde(default)]
+        fields: Vec<usize>,
+        /// Transient: the shape in time of the voltage on the port, times `volts`.
+        #[serde(default)]
+        signal: Option<Signal>,
+        #[serde(default = "one_volt")]
+        volts: f64,
+        /// Transient: the time step.
+        #[serde(default)]
+        dt: Option<f64>,
+        /// Transient: the number of time steps (or `duration`).
+        #[serde(default)]
+        steps: usize,
+        #[serde(default)]
+        duration: Option<f64>,
+        /// Transient: steps after which the displacement field is returned.
+        #[serde(default)]
+        snapshots: Vec<usize>,
     },
     /// Steady or transient heat conduction.
     Thermal {
@@ -778,7 +805,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 out.nodal("potential", &b.field.phi, 1);
             }
         }
-        Study::Piezo { fixed, terminals, analysis, loads, n_modes, shift_hz, port, freqs, damping, incompatible } => {
+        Study::Piezo { fixed, terminals, analysis, loads, n_modes, shift_hz, port, freqs, damping, incompatible, probes, fields, signal: sig, volts, dt, steps, duration, snapshots } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let pz = Piezo::new(&mech, terminals)?;
             out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
@@ -811,11 +838,82 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                     out.arrays.insert("mode_potentials".into(), Array { shape: vec![short.potentials.len(), nx, ny, nz], data: short.potentials.iter().flatten().copied().collect() });
                 }
                 "admittance" => {
-                    let y = pz.admittance(*port, freqs, *damping, &mut |_, _| {})?;
+                    if *port >= terminals.len() {
+                        bail!("piezo port {port} does not exist");
+                    }
+                    // the motion under one volt on the port, as the harmonic study returns it
+                    let pn = probe_nodes(&model, probes, Some(&mech.active))?;
+                    let mut series: Vec<Vec<Complex64>> = vec![vec![]; probes.len()];
+                    let mut kept: Vec<(usize, Vec<Complex64>)> = vec![];
+                    let y = pz.admittance(*port, freqs, *damping, &mut |i, u| {
+                        for (p, nodes) in pn.iter().enumerate() {
+                            for c in 0..3 {
+                                series[p].push(nodes.iter().map(|n| u[3 * n + c]).sum::<Complex64>() / nodes.len() as f64);
+                            }
+                        }
+                        if fields.contains(&i) {
+                            kept.push((i, u.to_vec()));
+                        }
+                    })?;
                     out.set("freqs", json!(freqs));
                     out.arrays.insert("admittance".into(), complex_array(&[freqs.len()], &y));
+                    for (p, s) in probes.iter().zip(&series) {
+                        out.arrays.insert(format!("probe_{}", p.name), complex_array(&[freqs.len(), 3], s));
+                    }
+                    for (i, u) in kept {
+                        out.nodal_complex(&format!("displacement_{i}"), &u, 3);
+                    }
                 }
-                other => bail!("piezo analysis {other:?}: use static, modal or admittance"),
+                "transient" => {
+                    if *port >= terminals.len() {
+                        bail!("piezo port {port} does not exist");
+                    }
+                    let sig = sig.as_ref().ok_or_else(|| anyhow!("a piezoelectric transient needs its `signal`: the shape in time of the voltage on the port"))?;
+                    let dt = dt.ok_or_else(|| anyhow!("a piezoelectric transient needs its time step `dt`"))?;
+                    let n_steps = match duration {
+                        Some(t) => (t / dt).ceil() as usize,
+                        None => *steps,
+                    };
+                    if n_steps == 0 {
+                        bail!("a transient study needs `steps` or `duration`");
+                    }
+                    let pn = probe_nodes(&model, probes, Some(&mech.active))?;
+                    let mut series: Vec<Vec<f64>> = vec![Vec::with_capacity(3 * n_steps); probes.len()];
+                    let mut kept: Vec<(usize, Vec<f64>)> = vec![];
+                    let mut charge = Vec::with_capacity(n_steps);
+                    let mut last = vec![];
+                    let volts: Vec<f64> = sig.sample(dt, n_steps).iter().map(|s| s * volts).collect();
+                    let t0 = std::time::Instant::now();
+                    pz.transient(*port, &volts, dt, *damping, &mut |step, u, q| {
+                        for (p, nodes) in pn.iter().enumerate() {
+                            for c in 0..3 {
+                                series[p].push(nodes.iter().map(|n| u[3 * n + c]).sum::<f64>() / nodes.len() as f64);
+                            }
+                        }
+                        charge.push(q);
+                        // snapshots count steps from 1, as in the mechanical transient
+                        if snapshots.contains(&(step + 1)) {
+                            kept.push((step + 1, u.to_vec()));
+                        }
+                        if step + 1 == n_steps {
+                            last = u.to_vec();
+                        }
+                    })?;
+                    out.set("dt", json!(dt));
+                    out.set("steps", json!(n_steps));
+                    out.set("seconds", json!(t0.elapsed().as_secs_f64()));
+                    for (p, data) in probes.iter().zip(series) {
+                        out.arrays.insert(format!("probe_{}", p.name), Array { shape: vec![n_steps, 3], data });
+                    }
+                    out.arrays.insert("time".into(), Array { shape: vec![n_steps], data: (1..=n_steps).map(|s| s as f64 * dt).collect() });
+                    out.arrays.insert("voltage".into(), Array { shape: vec![n_steps], data: volts });
+                    out.arrays.insert("charge".into(), Array { shape: vec![n_steps], data: charge });
+                    for (s, snap) in &kept {
+                        out.nodal(&format!("displacement_{s}"), snap, 3);
+                    }
+                    out.nodal("displacement", &last, 3);
+                }
+                other => bail!("piezo analysis {other:?}: use static, modal, admittance or transient"),
             }
         }
         Study::Thermal { bcs, dt, steps, probes } => {

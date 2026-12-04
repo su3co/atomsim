@@ -131,7 +131,8 @@ def _complex_keys(study):
     if t == "acoustic":
         return ("probe_", "pressure_", "displacement_")
     if t == "piezo":
-        return ("admittance",)
+        # (the probes and fields of the frequency response are complex, those of a transient run real)
+        return ("admittance", "probe_", "displacement_") if (study or {}).get("analysis") == "admittance" else ("admittance",)
     return ()
 
 

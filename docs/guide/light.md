@@ -71,3 +71,12 @@ proportion (the permittivities are averaged by volume). The
 [phase shifter](examples.md#mems-phase-shifter-structure-drive-and-light)
 example uses both directions and checks the index-grid route against a mode
 solved on the exact outline.
+
+Where the motion of a structure is one number, the optical run can simply be
+built for each value of it. The
+[grating light valve](examples.md#grating-light-valve-structure-and-light)
+example works that way: atomsim gives the deflection of a ribbon against
+the voltage, lightsim runs one period of the grating in its
+finite-difference time-domain solver for each deflection and splits the
+reflected field into diffraction orders, and the two together give the
+light against the voltage.

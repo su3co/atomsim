@@ -208,9 +208,39 @@ def piezo_modal(model, terminals, fixed=(), n_modes=6, port=0, shift_hz=None, de
     return run(model, {"type": "piezo", "analysis": "modal", "fixed": list(fixed), "terminals": terminals, "n_modes": n_modes, "port": port, "shift_hz": shift_hz}, device)
 
 
-def piezo_admittance(model, terminals, freqs, fixed=(), port=0, alpha=0.0, beta=0.0, device="auto"):
-    """Electrical admittance (S) at terminal `port` over `freqs` (Hz)."""
-    study = {"type": "piezo", "analysis": "admittance", "fixed": list(fixed), "terminals": terminals, "port": port, "freqs": [float(f) for f in freqs], "damping": {"alpha": alpha, "beta": beta}}
+def piezo_admittance(model, terminals, freqs, fixed=(), port=0, alpha=0.0, beta=0.0, probes=None, fields=(), device="auto"):
+    """Electrical admittance (S) at terminal `port` over `freqs` (Hz): one
+    volt on the port, the other driven terminals at 0 V. The same solution
+    holds the motion: `probes` returns the displacement amplitude of regions
+    per volt (`probe_<name>`, complex, one row per frequency), `fields` the
+    whole displacement field at the chosen frequency indices
+    (`displacement_<i>`)."""
+    study = {"type": "piezo", "analysis": "admittance", "fixed": list(fixed), "terminals": terminals, "port": port, "freqs": [float(f) for f in freqs], "damping": {"alpha": alpha, "beta": beta},
+             "probes": _probes(probes), "fields": list(fields)}
+    return run(model, study, device)
+
+
+def piezo_harmonic(model, terminals, freqs, fixed=(), port=0, alpha=0.0, beta=0.0, probes=None, fields=(), device="auto"):
+    """Frequency response of a piezoelectric device to one volt on terminal
+    `port`: the displacement amplitudes at `probes`, the displacement fields
+    at the frequency indices `fields`, and the admittance. (The study of
+    `piezo_admittance` under the name of what an actuator asks for.)"""
+    return piezo_admittance(model, terminals, freqs, fixed, port, alpha, beta, probes, fields, device)
+
+
+def piezo_transient(model, terminals, signal, dt, steps=0, duration=None, volts=1.0, fixed=(), port=0, alpha=0.0, beta=0.0, probes=None, snapshots=(), device="auto"):
+    """Response in time to a voltage on terminal `port`: `volts` times the
+    shape `signal`, a dict as in `transient` (`{"type": "tone_burst",
+    "freq": 2e3, "cycles": 5}`, `step`, `sine`, `gaussian`, `ricker`, or
+    `{"type": "samples", "values": [...]}` for any waveform). The other
+    driven terminals stay at 0 V. The Newmark scheme with a direct solver on
+    the CPU: any time step `dt`; `alpha` and `beta` are the Rayleigh damping
+    of the structure (`C = alpha M + beta K`). Returns `time`, `voltage`,
+    `charge` (C on the port; its slope is the current), the displacement of
+    each probe in time, the fields after the steps in `snapshots` and the
+    last field."""
+    study = {"type": "piezo", "analysis": "transient", "fixed": list(fixed), "terminals": terminals, "port": port, "signal": dict(signal), "volts": volts, "dt": dt, "steps": steps,
+             "duration": duration, "damping": {"alpha": alpha, "beta": beta}, "probes": _probes(probes), "snapshots": list(snapshots)}
     return run(model, study, device)
 
 

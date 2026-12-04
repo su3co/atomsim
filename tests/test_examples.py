@@ -22,6 +22,8 @@ EXAMPLES = {
     "accelerometer": 0.06,     # reference neglects the compliance of the beam roots
     "ultrasound_pulse": 0.02,  # numerical dispersion at 16 cells per wavelength
     "rf_switch": 0.15,         # references are a closed-form estimate and the parallel-plate capacitance
+    "mems_speaker": 0.05,      # beam theory for a strip ten times wider than thick; a burst against a steady tone
+    "micromirror": 0.07,       # Saint-Venant's bar and parallel plates without fringing fields
 }
 
 
@@ -110,6 +112,115 @@ def test_gyroscope_and_its_circuit_model():
     assert checked >= (9 if out else 5)
     if out:
         assert "B0f" in out["netlist"] and ".subckt gyro t_mass t_anchor t_dp t_dn t_sp t_sn wx wy wz q0=1000 q1=1000" in out["netlist"]
+
+
+def test_gyroscope_in_time():
+    """The gyroscope's circuit model stepped in time by electronsim: the
+    drive builds up as a resonance of its quality factor does, and the output
+    after the chip starts to turn is the scale factor times the rate."""
+    pytest.importorskip("electronsim")
+    gyro = importlib.import_module("gyroscope")
+    (rom, out), rows = gyro.run("cpu", in_time=True)
+    checked = 0
+    for quantity, value, ref, _unit in rows:
+        if quantity.startswith("in time") and ref is not None:
+            assert abs(value - ref) <= 0.03 * abs(ref), f"{quantity}: {value} against {ref}"
+            checked += 1
+    assert checked == 2
+    mo = out["motion"]
+    t, x, y = mo["time"], mo["x"], mo["y"]
+    before = (t > gyro.TURN[1] - 2e-3) & (t < gyro.TURN[1])
+    after = t > gyro.TURN[2] - 2e-3
+    # at rest the mass moves along the drive axis only; turning, it also moves across it, ten thousand times less
+    assert abs(y[before]).max() < 1e-3 * abs(y[after]).max()
+    assert 1e-5 < abs(y[after]).max() / abs(x[after]).max() < 1e-3
+
+
+def test_speaker_motion_and_sound():
+    """What the speaker example holds beyond its references: the flaps bend
+    towards the film's side, the response is flat below the resonance, and
+    the burst leaves the flaps ringing at their own frequency."""
+    out, rows = importlib.import_module("mems_speaker").run("cpu")
+    by = {q: v for q, v, _, _ in rows}
+    level = out["level"]
+    freqs = out["freqs"]
+    low = level[freqs < 0.3 * out["f1"]]
+    assert low.max() - low.min() < 1.5                      # dB: flat where the flaps follow the voltage
+    assert level.max() > low.mean() + 15                    # the resonance stands out (quality factor 10 and the canal)
+    assert 100 < by["sound pressure level at the eardrum, 1 kHz, 10 V (closed volume, rho c2 dV / V, as reference)"] < 115
+    # after the burst the free edge rings at the first mode
+    speaker = importlib.import_module("mems_speaker")
+    t, tip = out["time"], out["tip"]
+    ring = t > speaker.BURST[1] / speaker.BURST[0] + 1 / out["f1"]
+    zero = np.nonzero(np.diff(np.sign(tip[ring])))[0]
+    assert len(zero) >= 4
+    period = 2 * np.mean(np.diff(t[ring][zero]))
+    assert abs(1 / period - out["f1"]) < 0.05 * out["f1"], (1 / period, out["f1"])
+
+
+def test_grating_light_valve_structure_and_light():
+    """The ribbon against beam theory and the pull-in estimate; with lightsim
+    installed, the diffraction orders against scalar theory, and the light
+    against the voltage."""
+    out, rows = importlib.import_module("grating_light_valve").run("cpu")
+    tolerance = {
+        "ribbon: first resonance": 0.03,
+        "voltage that pulls the ribbon": 0.10,           # a closed-form estimate
+        "light in one first order": 0.04,                # scalar theory leaves out the slits and the space under the ribbons
+        "the same at a tenth": 0.04,
+        "all reflected light": 0.02,
+    }
+    by, checked = {}, 0
+    for quantity, value, ref, _unit in rows:
+        assert np.isfinite(value), quantity
+        by[quantity] = value
+        if ref is not None:
+            tol = next(t for key, t in tolerance.items() if quantity.startswith(key))
+            assert abs(value - ref) <= tol * abs(ref), f"{quantity}: {value} against {ref}"
+            checked += 1
+    assert checked >= (5 if "orders" in out else 2)
+    # a quarter wavelength lies below the pull-in travel, so the valve works on the stable part of the curve
+    assert by["that deflection / gap"] < by["travel of the middle of the ribbon at that voltage / gap"]
+    assert by["voltage for a quarter wavelength of deflection"] < by["voltage that pulls the ribbon onto the substrate (closed-form estimate as reference)"]
+    if "orders" in out:
+        eff = out["orders"]
+        # the first orders grow with the deflection and the mirror reflection falls; the two first orders are equal (the cell is symmetric)
+        assert np.all(np.diff(eff[:, 1]) > 0) and eff[-1, 0] < 0.05 < 0.8 < eff[0, 0]
+        assert np.allclose(eff[:, 1], eff[:, 2], atol=2e-3)
+        assert by["light in the two first orders at 4 V"] > 10 * by["light in the two first orders at 2 V"]
+
+
+def test_piezoelectric_response_and_time_stepping():
+    """`piezo_harmonic` and `piezo_transient` on a column of PZT in its
+    thickness mode: the motion per volt far below the resonance is the static
+    one, a step of the voltage settles on it, and a tone reaches the
+    amplitude of the frequency response."""
+    t = 2e-6
+    model = am.Model(cell=t / 8)
+    model.add(am.Box([0, 0, 0], [t / 4, t / 4, t]), "pzt5h")
+    terminals = [am.Terminal("bottom", am.where(z=0.0), 0.0), am.Terminal("top", am.where(z=t), 0.0)]
+    fixed = [am.Fixed(None, dofs="xy"), am.Fixed(am.where(z=0.0), dofs="z")]
+    top = am.where(z=t)
+    f1 = am.piezo_modal(model, terminals, fixed, n_modes=1, port=1, device="cpu").resonances[0]
+    static = am.piezo_static(model, [terminals[0], am.Terminal("top", top, 1.0)], fixed, device="cpu").arrays["displacement"][..., -1, 2].mean()
+    w1 = 2 * np.pi * f1
+    hr = am.piezo_harmonic(model, terminals, [0.01 * f1, 0.5 * f1], fixed, port=1, beta=0.2 / w1, probes={"top": top}, fields=[1], device="cpu")
+    per_volt = hr.arrays["probe_top"][:, 2]
+    assert np.iscomplexobj(per_volt) and abs(abs(per_volt[0]) - abs(static)) < 1e-3 * abs(static)
+    assert hr.arrays["displacement_1"].shape == hr.arrays["material"].shape[:0] + tuple(n + 1 for n in hr.arrays["material"].shape) + (3,)
+    assert abs(hr.arrays["displacement_1"][..., -1, 2].mean() - per_volt[1]) < 1e-9 * abs(per_volt[1])
+    # a step of 5 V, damped in proportion to the stiffness
+    step = am.piezo_transient(model, terminals, {"type": "step"}, dt=1 / (40 * f1), steps=400, volts=5.0, fixed=fixed, port=1, beta=2 / w1, probes={"top": top}, device="cpu")
+    assert abs(step.arrays["probe_top"][-1, 2] - 5 * static) < 1e-5 * abs(5 * static)
+    assert np.all(step.voltage == 5.0) and step.charge[-1] > 0 and len(step.time) == 400
+    # a tone at half the resonance: forty periods, then the amplitude of the frequency response
+    per = 80
+    tone = am.piezo_transient(model, terminals, {"type": "sine", "freq": 0.5 * f1}, dt=1 / (per * 0.5 * f1), steps=40 * per, fixed=fixed, port=1, beta=0.2 / w1, probes={"top": top},
+                              snapshots=[40 * per], device="cpu")
+    assert abs(abs(tone.arrays["probe_top"][-per:, 2]).max() - abs(per_volt[1])) < 0.01 * abs(per_volt[1])
+    assert f"displacement_{40 * per}" in tone.arrays
+    with pytest.raises(Exception, match="signal"):
+        am.run(model, {"type": "piezo", "analysis": "transient", "terminals": terminals, "fixed": fixed, "port": 1, "dt": 1e-9, "steps": 4}, "cpu")
 
 
 def test_validation_suite():

@@ -110,9 +110,13 @@ time-domain solvers on a GPU. The
 - [Quick start](https://developer.su3labs.com/atomsim/docs/quickstart/) and [studies](https://developer.su3labs.com/atomsim/docs/studies/)
 - [Examples](https://developer.su3labs.com/atomsim/docs/examples/): resonator, pressure sensor, comb drive,
   thin-film bulk acoustic resonator, thermal actuator, pull-in, RF switch,
-  accelerometer, gyroscope (with its circuit model and read-out), a MEMS
-  optical phase shifter (mechanics here, drive in electronsim, light in
-  lightsim), elastic pulse, and a resonator carried into a filter circuit
+  accelerometer, gyroscope (with its circuit model and read-out, and its
+  motion in time), a piezoelectric loudspeaker for the ear (flaps, sound
+  pressure in the ear canal, a tone burst in time), a scanning micromirror,
+  a grating light valve (ribbons here, the diffracted light in lightsim's
+  FDTD), a MEMS optical phase shifter (mechanics here, drive in electronsim,
+  light in lightsim), elastic pulse, and a resonator carried into a filter
+  circuit
 - [Validation](https://developer.su3labs.com/atomsim/docs/validation/)
 - [Features against a commercial multiphysics package](https://developer.su3labs.com/atomsim/docs/features/)
 - [electronsim](https://developer.su3labs.com/electronsim/), the circuit

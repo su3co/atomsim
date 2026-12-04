@@ -1,8 +1,15 @@
 # Examples
 
-Ten scripts in `examples/`. Each prints its results next to a closed-form
-value where there is one; the test suite runs all of them. The numbers below
-are the output of the scripts on a CPU.
+Fifteen scripts in `examples/`. Each prints its results next to a
+closed-form value where there is one; the test suite runs all of them. The
+numbers below are the output of the scripts on a CPU.
+
+Four of them are whole devices, followed from the structure to what the
+device is for, and three of those move on this page: a
+[loudspeaker for the ear](#mems-loudspeaker), a
+[gyroscope](#gyroscope), a [scanning mirror](#scanning-micromirror), and a
+[grating light valve](#grating-light-valve-structure-and-light) whose light
+is simulated by lightsim.
 
 ## Cantilever resonator
 
@@ -161,6 +168,173 @@ the read-out, not the structure: with 0.2 pF and 1 gigaohm in the feedback of
 each amplifier, the resistors' noise is thirteen times the Brownian noise of
 the sense mode. `python examples/gyroscope.py --netlist gyroscope.cir`
 writes the subcircuit.
+
+The same circuit then runs in time (electronsim's transient analysis): the
+drive is switched on, the proof mass builds up its swing, and after 45 ms
+the chip starts to turn at 100 degrees per second.
+
+| Quantity | In time | Reference |
+|---|---|---|
+| Drive swing 45 ms after switch-on, over its steady value | 0.961 | 0.969 (`1 - exp(-t / tau)`, `tau = 2 Q / omega` = 12.9 ms) |
+| Output once the chip turns at 100 deg/s | 39.4 uV | 39.9 uV (scale factor times rate) |
+| Sense swing | 26 pm | |
+
+![The proof mass on its springs, before and after the chip turns: its centre goes back and forth, then around an ellipse](../img/gyroscope_motion.gif)
+
+The drawing shows the drive motion 261 times larger than it is and the
+sense motion 460 000 times larger: the mass swings by 0.117 um along the
+drive axis and by 26 pm across it. A start-up of tens of milliseconds is
+what a quality factor of 1000 costs. The run needs two hundred time steps a
+period: the trapezoidal rule lengthens a period by `(omega dt)^2 / 12`, and
+at forty steps a period that is two widths of this resonance, which leaves
+a quarter of the swing. `python examples/gyroscope.py --animate
+gyroscope.gif` writes the animated image.
+
+## MEMS loudspeaker
+
+`mems_speaker.py`: a piezoelectric loudspeaker for an earbud. Two flaps of
+8 um silicon with 2 um of PZT on top close an opening of 2 x 1.5 mm; each is
+clamped along one edge and the two meet across a slit. A voltage across the
+film bends them, and the air they displace is the sound: in the closed ear
+canal, a cavity of 1.24 cm3, that is a pressure.
+
+| Quantity | atomsim | Reference |
+|---|---|---|
+| Test strip of the same layers: tip deflection | 4.60 um/V | 4.48 um/V (unimorph formula) |
+| Test strip: first resonance | 8955 Hz | 8792 Hz (layered beam) |
+| Flap: deflection of the free edge, middle and corners | 4.97 and 6.11 um/V | |
+| Flap: first resonance | 9169 Hz | |
+| Air displaced by the two flaps | 5.33e-3 mm3/V | |
+| Capacitance of the film; current at 1 kHz and 10 V | 32.1 nF; 2.0 mA | |
+| Ear canal: pressure at the eardrum per mm3 displaced, 1 kHz | 115.9 Pa | 115.9 Pa (closed tube) |
+| The same at 8 kHz | 231.4 Pa | 231.4 Pa |
+| Ear canal: its first resonance | 13 232 Hz | 13 200 Hz (half a wavelength) |
+| Sound pressure level at the eardrum, 1 kHz, 10 V | 106.9 dB | 106.8 dB (closed volume, `rho c^2 dV / V`) |
+| At 100 Hz; at 5 kHz; at the resonance of the flaps | 106.7; 112.0; 135.6 dB | |
+
+A wide flap curls across its width as well as along its length (its free
+corners move a quarter more than the middle of its edge), which no beam
+formula holds; the narrow test strip is there for the comparison with theory.
+Three studies make the table. `am.piezo_static` and `am.piezo_modal` give
+the deflection and the resonance. `am.piezo_harmonic` gives the motion per
+volt at each frequency, with a damping that makes the first mode's quality
+factor 10 (an assumption: the slit and the radiated sound set it). The ear
+canal is `am.acoustic_harmonic`: a box of air with rigid walls and a patch
+of its near wall that moves as the flaps do. The level is flat up to a few
+kilohertz, where the flaps follow the voltage and the canal is one volume,
+and rises to the resonance of the flaps at 9.2 kHz. The air of the canal
+pushes back on the flaps with a stiffness of about a newton per metre
+against their own hundreds: that load is left out.
+
+![Sound pressure level at the eardrum against the frequency, and a tone burst in time: voltage, free edge and pressure](../img/speaker.svg)
+
+In time, `am.piezo_transient` puts a burst of four cycles of a 2 kHz tone,
+10 V, on the film:
+
+| Quantity | In time | Steady tone |
+|---|---|---|
+| Largest deflection of the free edge | 50.2 um | 52.0 um |
+| Largest pressure at the eardrum | 6.46 Pa | 6.69 Pa |
+| Charge moved on and off the film, peak | 0.31 uC | |
+
+![The two flaps through the burst, their deflection drawn eight times larger, with the voltage and the pressure](../img/speaker.gif)
+
+The burst rises and falls under a smooth window, so its peak stays 3.5 %
+under that of a steady tone; after it the flaps ring at their own 9.2 kHz
+(the test suite times that ringing). `python examples/mems_speaker.py
+--animate speaker.gif` writes the animated image.
+
+## Scanning micromirror
+
+`micromirror.py`: a 400 um silicon plate, 10 um thick, on two torsion bars
+(150 x 3 um) over two electrodes 12 um below. A voltage on one electrode
+tilts the plate, and a reflected laser beam turns by twice the tilt.
+
+| Quantity | atomsim | Reference |
+|---|---|---|
+| Torsional mode | 5904 Hz | 5739 Hz (Saint-Venant's twisted bars) |
+| Next mode (the plate up and down) | 13 804 Hz | |
+| Quality factor of the torsional mode, open air | 4.0 | |
+| The same in a package at 1 kPa | 23.7 | |
+| Pull-in voltage | 56.7 V | 57.1 V (parallel plates on the twisted bars) |
+| Travel of the edge at pull-in, over the gap | 0.440 | 0.440 |
+| Tilt at 20, 30, 40, 50 V | 0.092, 0.217, 0.420, 0.774 deg | 0.090, 0.213, 0.412, 0.754 deg |
+| Tilt per torque, static | 1.46e7 rad/Nm | 1.55e7 rad/Nm (twisted bars) |
+
+The bars are meshed with four cells across and six through their thickness;
+the plate turns 3 % faster than the bar formula says, and is 5.5 % stiffer
+in the static tilt, which is that mesh. The field solution pulls a little
+harder than parallel plates do (the fringing fields at the plate's edges),
+so the tilt at a given voltage is above the reference and the pull-in
+voltage just below it.
+
+The film of gas under the plate decides how the mirror can be used
+(`am.SqueezeFilm` in the modal study). In open air the torsional mode has a
+quality factor of 4: the plate follows a voltage without ringing, the mirror
+of a beam-steering device. Packaged at a hundredth of an atmosphere it
+reaches 24, and a small alternating voltage at the resonance swings it far:
+
+| Resonant scan in the package: 20 V bias, 5 V alternating | In time | Reference |
+|---|---|---|
+| Swing after 38 periods | 0.959 deg | 0.966 deg (Q times the static tilt) |
+| The beam sweeps | 3.83 deg | |
+| Spots the sweep resolves at 633 nm | 42 | |
+
+![The mirror from the side with a laser beam on it, and its tilt building up in time](../img/micromirror.gif)
+
+The scan is the implicit transient study with the part of the electrostatic
+pressure at the drive frequency, `eps0 V_bias v / g^2`, on the half of the
+plate over the electrode, and the damping of the film as a Rayleigh term.
+`python examples/micromirror.py --animate micromirror.gif` writes the
+animated image.
+
+## Grating light valve: structure and light
+
+`grating_light_valve.py`: reflecting ribbons of silicon nitride, 3.5 um
+wide, 160 nm thick and 60 um long, 0.64 um above a substrate. At rest they
+form a mirror. A voltage between every second ribbon and the substrate pulls
+those down; a quarter of a wavelength lower, their light is half a wave
+behind their neighbours', the mirror reflection cancels, and the light
+leaves in the first diffraction orders. atomsim solves the ribbon, lightsim
+(if installed) the light: one period of the grating in a finite-difference
+time-domain run for each deflection, at 532 nm.
+
+| Quantity | atomsim | Reference |
+|---|---|---|
+| First resonance of a ribbon | 415 kHz | 421 kHz (clamped plate strip) |
+| One period of it: the scale of the switching time | 2.4 us | |
+| Voltage that pulls the ribbon onto the substrate | 4.90 V | 5.14 V (closed-form estimate) |
+| Travel of its middle at that voltage, over the gap | 0.41 | |
+| Voltage for a quarter wavelength (133 nm, 0.21 of the gap) | 4.30 V | |
+| Deflection at 2, 3, 3.5, 4 V | 22, 53, 75, 107 nm | |
+
+| Quantity | lightsim | Reference |
+|---|---|---|
+| Light in the mirror reflection, ribbons at rest | 0.899 | |
+| The same, every second ribbon a quarter wavelength down | 0.017 | |
+| Contrast of the mirror reflection | 53 | |
+| Light in one first order at a quarter wavelength | 0.382 | 0.389 (scalar theory) |
+| The same at a tenth of a wavelength | 0.131 | 0.135 |
+| All reflected light, summed over the orders | 1.011 | 1 (nothing absorbs) |
+
+| Together: light in the two first orders | |
+|---|---|
+| at 2, 3, 3.5, 4 V | 0.05, 0.26, 0.48, 0.70 |
+| at 4.30 V (a quarter wavelength) | 0.76 |
+
+![The amplitude of the light above and under the ribbons in the two states, and the share of the light in the orders against the voltage](../img/light_valve.svg)
+
+Scalar theory treats the ribbons as two sets of mirrors with a phase step
+between them and gives the first orders to 2 to 3 %. What it leaves out is
+in the field: a tenth of the light at rest is not in the mirror reflection,
+because the slits between the ribbons send light under them, where it
+stands between ribbon and substrate before it comes back (the bright cells
+under the ribbons in the figure). The quarter wavelength lies at 0.21 of
+the gap, below the 0.41 at which the ribbon is pulled in, so the valve
+works on the stable part of its curve, and the light follows the voltage
+steeply: from a twentieth at 2 V to three quarters at 4.3 V. The ribbon here
+carries no residual stress; in a product the tension of the nitride
+stiffens it and raises these voltages.
 
 ## MEMS phase shifter: structure, drive and light
 

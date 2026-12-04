@@ -45,6 +45,7 @@ map of the gaps as much as of the coverage.
 | Biased eigenfrequencies (spring softening) | yes, by perturbation of each mode |
 | Small-signal frequency response at a bias | partly: through the equivalent circuit |
 | Piezoelectricity: static, eigenfrequency, frequency domain | yes |
+| Piezoelectricity: time domain, driven by a voltage | yes: Newmark, direct solver on the CPU; linear |
 | Piezoelectric losses (dielectric and coupling loss) | partly: mechanical loss only |
 | Piezoresistivity | no |
 | Thermoelastic damping | yes, as a perturbation of each mode |
