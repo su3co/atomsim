@@ -98,7 +98,7 @@ coefficients fall with doping and temperature; set your own with
 | `sound_speed`, `viscosity` | m/s, Pa s | acoustics |
 | `heat_ratio` | | ratio of the specific heats of a gas (1.4 for air): thermal loss of sound in narrow gaps and pores |
 | `narrow` | `{"shape": "slit", "height"}` or `{"shape": "circular", "radius"}` | a fluid confined in a gap or duct: sound with its viscous and thermal boundary layers |
-| `porous` | `{"porosity", "resistivity", "tortuosity", "viscous_length", "thermal_length"}` | a porous absorber with a rigid frame, saturated by this fluid |
+| `porous` | `{"porosity", "resistivity", "tortuosity", "viscous_length", "thermal_length", "frame"}` | a porous absorber saturated by this fluid; its frame is rigid and at rest, or elastic with `frame`: `{"young", "poisson", "density", "loss_factor"}` (Pa; kg of frame per m^3 of absorber) |
 | `electrostriction` | m^2/V^2, two values | strain `M11 E^2` along a field and `M12 E^2` across it |
 | `ferroelectric` | `{"saturation", "remanent", "coercive", "axis", "strain"}` | hysteresis of the polarization (C/m^2, V/m) along an axis, and its strain `Q11 P^2`, `Q12 P^2` (m^4/C^2) |
 | `piezoresistive` | 1/Pa, 6 x 6 | relative change of the resistivity tensor per stress |

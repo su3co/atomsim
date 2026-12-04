@@ -664,6 +664,34 @@ With the characteristic lengths it is the model of Johnson, Champoux and
 Allard; with the flow resistivity alone, the empirical one of Delany and
 Bazley in Miki's form. Both studies of such fluids are frequency-domain.
 
+The frame of a soft foam does not stay at rest: the sound in its pores
+drags and squeezes it, and it carries a wave of its own. With `frame` the
+absorber follows Biot's model:
+
+```python
+foam = am.materials.library("air").copy(name="foam", porous={
+    "porosity": 0.97, "resistivity": 87e3, "tortuosity": 2.52, "viscous_length": 37e-6, "thermal_length": 119e-6,
+    "frame": {"young": 143e3, "poisson": 0.3, "density": 31.0, "loss_factor": 0.055}})
+r = am.acoustic_harmonic(model, freqs, [piston], fixed=[am.Fixed(wall)], probes={"wall": wall}, fields=[0])
+```
+
+`young`, `poisson` and `loss_factor` are those of the frame without the
+fluid, `density` is the mass of the frame per volume of the foam. The frame
+is then part of the structure: the study solves for its displacement and
+for the pressure in the pores together (`displacement_<i>` holds the frame's
+motion), `fixed` holds it where it is glued, and it joins the solids it
+touches. Towards the open fluid nothing has to be said: the pressure is
+continuous and the surface of the frame free. The fluid in the pores keeps
+the complex density and compressibility of the rigid frame; the frame has
+the density `rho_11 - rho_12^2 / rho_22` of Biot's theory and feels the
+pressure gradient through the factor `phi rho_12 / rho_22 - (1 - phi)`
+(the grains taken as incompressible next to the frame). A frame too stiff
+and heavy to move gives the rigid absorber back. A soft one does not: 5 cm
+of the foam of this example on a wall, behind 5 cm of air, has the
+quarter-wave resonance of its frame near 400 Hz, and the pressure at the
+wall is 0.74 times that behind a rigid frame at 200 Hz, 1.6 times at 400 Hz
+and 3.6 times at 500 Hz.
+
 ### Viscosity and heat conduction in full
 
 ```python

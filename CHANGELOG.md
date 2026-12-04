@@ -80,6 +80,9 @@
   the diagonal. `preconditioner="jacobi"` gives the diagonal back. The
   block eigen-solver makes its search directions orthonormal on the device
   and ends at the tolerance or where rounding leaves nothing of a residual.
+- Porous absorbers with an elastic frame (Biot's model): a `frame` in
+  `porous` makes the skeleton of a foam part of the structure, with its
+  wave, its resonance and its coupling to the sound in the pores.
 - Several devices as one: `device="cuda:0+cuda:1"` cuts the grid into
   slabs, one per device, and every solver of the device (conjugate
   gradients, the block eigen-solver, explicit time stepping) runs on all of

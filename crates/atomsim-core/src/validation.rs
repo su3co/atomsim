@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
 }
 
 /// Run one case (see [`names`]).
@@ -1320,6 +1320,45 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 chk("thin plate: block eigen-solver with multigrid, mode 3", fi(&d, "frequencies", 2), fi(&c, "frequencies", 2), 1e-6, "Hz"),
             ]
         }
+        "poroelastic-layer" => {
+            // 5 cm of air, then 5 cm of a soft foam on the rigid end of a tube, driven by a piston: the frame of
+            // the foam moves (Biot's model), against the plane-wave solution with its two compression waves
+            let air = library("air").unwrap();
+            let (la, l, h, fr) = (0.05, 0.05, 0.5e-3, 400.0);
+            let frame = serde_json::json!({"young": 143e3, "poisson": 0.3, "density": 31.0, "loss_factor": 0.055});
+            let mut foam = serde_json::to_value(&air)?;
+            foam["porous"] = serde_json::json!({"porosity": 0.97, "resistivity": 87e3, "tortuosity": 2.52, "viscous_length": 37e-6, "thermal_length": 119e-6, "frame": frame});
+            let plane = |z: f64| format!(r#"{{"min": [-1,-1,{z}], "max": [1,1,{z}]}}"#);
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,{a}], "max": [{h},{h},{l}], "cell": {h}}}, "materials": {{"foam": {foam}}},
+                                    "bodies": [{{"type": "box", "min": [0,0,{a}], "max": [{h},{h},0], "material": "air"}}, {{"type": "box", "min": [0,0,0], "max": [{h},{h},{l}], "material": "foam"}}]}},
+                        "study": {{"type": "acoustic", "analysis": "harmonic", "freqs": [{fr}], "fields": [0],
+                                   "fixed": [{{"region": {wall}}}, {{"dofs": "xy"}}],
+                                   "bcs": [{{"type": "acceleration", "region": {piston}, "face": "z-", "accel": 1}}],
+                                   "probes": [{{"name": "wall", "region": {wall}}}, {{"name": "surface", "region": {surface}}}]}}}}"#,
+                    a = -la,
+                    wall = plane(l),
+                    piston = plane(-la),
+                    surface = plane(0.0)
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let material: crate::material::Material = serde_json::from_value(foam)?;
+            let exact = crate::acoustic::biot_layer(&air, &material, la, l, 2.0 * PI * fr);
+            let (wall, surface) = (&out.arrays["probe_wall"].data, &out.arrays["probe_surface"].data);
+            // the frame at the surface of the foam, along the tube (complex nodal field: node 0 of the plane z = 0)
+            let u = &out.arrays["displacement_0"];
+            let k = (la / h).round() as usize;
+            let at = ((k * 3) + 2) * 2;
+            vec![
+                chk("a foam with a moving frame: pressure at the wall", wall[0].hypot(wall[1]), exact[1].norm(), 5e-3, "Pa"),
+                chk("its phase", wall[1].atan2(wall[0]), exact[1].arg(), 5e-3, "rad"),
+                chk("pressure at the surface of the foam", surface[0].hypot(surface[1]), exact[0].norm(), 5e-3, "Pa"),
+                chk("displacement of the frame at the surface", u.data[at].hypot(u.data[at + 1]), exact[2].norm(), 5e-3, "m"),
+            ]
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -1348,6 +1387,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 93);
+        assert_eq!(checks, 97);
     }
 }

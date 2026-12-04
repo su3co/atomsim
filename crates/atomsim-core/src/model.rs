@@ -189,6 +189,26 @@ impl Model {
     pub fn is_fluid(&self, e: usize) -> bool {
         self.material(e).is_some_and(|m| m.is_fluid())
     }
+
+    /// The model with the frames of its porous absorbers as solids, each
+    /// with the stiffness of the frame in vacuum, its density and its loss
+    /// factor: the structure of a study in which the frames move (Biot's
+    /// model; the fluid in their pores stays with the model itself). None
+    /// when no porous material has a frame.
+    pub fn framed(&self) -> Option<Model> {
+        if !self.materials.iter().any(|m| m.frame().is_some()) {
+            return None;
+        }
+        let mut model = self.clone();
+        for m in model.materials.iter_mut() {
+            if let Some(f) = m.frame().cloned() {
+                m.stiffness = Some(crate::material::isotropic_stiffness(f.young, f.poisson));
+                m.density = f.density;
+                m.loss_factor = f.loss_factor;
+            }
+        }
+        Some(model)
+    }
     /// Volume of the elements of each material.
     pub fn volumes(&self) -> Vec<f64> {
         let mut v = vec![0.0; self.materials.len()];

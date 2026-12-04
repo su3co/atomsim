@@ -326,6 +326,26 @@ pub fn advect_brick<T: Scalar>(h: [T; 3], u: [f64; 3]) -> Vec<T> {
     m
 }
 
+/// The 24 x 8 matrix `G[3 a + i][b] = int N_a dN_b / dx_i` of a brick: the
+/// force on the displacements of a medium per unit of the gradient of a
+/// pressure in it (the frame of a porous absorber and the sound in its
+/// pores).
+pub fn gradient_brick<T: Scalar>(h: [T; 3]) -> Vec<T> {
+    let detj = h[0] * h[1] * h[2] * T::fr(0.125);
+    let mut m = vec![T::zero(); 24 * 8];
+    for xi in gauss_points() {
+        let (n, g) = shape(h, xi);
+        for a in 0..8 {
+            for b in 0..8 {
+                for i in 0..3 {
+                    m[(3 * a + i) * 8 + b] += (g[b][i] * detj).scale(n[a]);
+                }
+            }
+        }
+    }
+    m
+}
+
 /// Gradient of local shape function `a` at the element centre.
 #[inline]
 pub fn center_grad(h: [f64; 3], a: usize) -> [f64; 3] {

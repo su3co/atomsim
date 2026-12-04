@@ -106,8 +106,15 @@ Output of `atomsim validate` on the CPU:
 | Heat carried by a flow: temperature half way along a stream (Peclet 5) | 0.07585818 K | 0.07585818 K | 0.000 % |
 | Sound in a slit by the full gas equations: flow in phase with the pressure | 119.4471 um/s/Pa | 119.7959 um/s/Pa | 0.291 % |
 | And a quarter period ahead of it | 117.2497 um/s/Pa | 119.1998 um/s/Pa | 1.636 % |
+| Thin plate: conjugate gradients with multigrid | 84.38024 nm | 84.38023 nm | 0.000 % |
+| Thin plate: block eigen-solver with multigrid, mode 1 | 29 811.74 Hz | 29 811.74 Hz | 0.000 % |
+| Thin plate: block eigen-solver with multigrid, mode 3 | 210 147.8 Hz | 210 147.8 Hz | 0.000 % |
+| A foam with a moving frame: pressure at the wall | 225.6499 mPa | 225.6570 mPa | 0.003 % |
+| Its phase | -3.115437 rad | -3.115439 rad | 0.000 % |
+| Pressure at the surface of the foam | 191.7672 mPa | 191.7639 mPa | 0.002 % |
+| Displacement of the frame at the surface | 78.81341 nm | 78.81350 nm | 0.000 % |
 
-95 of 95 checks pass their tolerance (three are not listed: that the
+102 of 102 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
@@ -172,6 +179,20 @@ in the mode of the stretched film).
 - **Porous layer**: 300 um of air and 200 um of an absorber
   (Johnson-Champoux-Allard) on a rigid wall: the impedance of the layer,
   `-i Zc cot(kc d)`, carried through the air to the piston.
+- **Thin plate on the device**: a cantilever plate 300 um long, 100 um wide
+  and 2 um thick, without a factorisation of its stiffness: the conjugate
+  gradients and the block eigen-solver with the multigrid cycle as
+  preconditioner, against the direct solvers. With the diagonal as
+  preconditioner the first takes thousands of iterations on such a plate
+  and the second does not find the modes.
+- **Poroelastic layer**: 5 cm of air and 5 cm of a soft foam whose frame
+  moves (Biot's model), on a rigid wall, driven by a piston at 400 Hz, near
+  the quarter-wave resonance of the frame. The foam carries two compression
+  waves, one mostly in the air of its pores and one mostly in its frame;
+  with the wave and its reflection in the air that is six amplitudes, fixed
+  by the piston, the continuity of the pressure and of the flux at the
+  surface, the free frame there, and the wall. The pressures at the surface
+  and at the wall and the motion of the frame follow from them.
 - **Sound in time**: a piston starts a tone into a tube with a radiating
   end; after the start has left, the swing is `rho c v`.
 - **Far field**: one cell of a box of air breathes; the box ends in absorbing

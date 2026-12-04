@@ -191,8 +191,8 @@ fn static_and_modal_match_the_direct_solvers() {
 
 /// Checks of the validation suite on a device with double precision, and on one
 /// without (the block eigen-solver and the thin plate need doubles).
-const CHECKS: usize = 98;
-const CHECKS_SINGLE: usize = 93;
+const CHECKS: usize = 102;
+const CHECKS_SINGLE: usize = 97;
 
 #[test]
 fn the_validation_cases_pass_on_the_device() {

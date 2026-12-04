@@ -1523,8 +1523,10 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                             }
                         }
                     };
-                    if *structure {
-                        let mech = Mech::new(&model, fixed, *incompatible)?;
+                    // (a porous absorber with a frame makes the study a coupled one: the frame is structure)
+                    let framed = model.framed();
+                    if *structure || framed.is_some() {
+                        let mech = Mech::new(framed.as_ref().unwrap_or(&model), fixed, *incompatible)?;
                         let f = mech.load_vector(loads, None)?;
                         ac.harmonic_coupled_in(&mech, &f, bcs, freqs, *damping, &medium, &mut |i, u, p| {
                             record(i, p);

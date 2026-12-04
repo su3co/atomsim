@@ -709,3 +709,35 @@ def test_multigrid_solves_a_thin_plate_in_tens_of_iterations():
     block = am.modal(m, fixed, n_modes=3, method="iterative", tol=1e-7, device="cpu")
     assert block.converged and block.iterations < 60 and block.preconditioner.startswith("multigrid")
     assert np.allclose(block.frequencies, modes.frequencies, rtol=1e-6)
+
+
+def test_a_foam_whose_frame_moves():
+    # air, then a soft foam on the rigid end of a tube: with a frame the foam follows Biot's model
+    air = am.materials.library("air")
+    pores = {"porosity": 0.97, "resistivity": 87e3, "tortuosity": 2.52, "viscous_length": 37 * um, "thermal_length": 119 * um}
+    h, front, thick = 0.5e-3, 0.05, 0.05
+
+    def layer(frame=None):
+        foam = air.copy(name="foam", porous={**pores, "frame": frame})
+        m = am.Model(cell=h)
+        m.add(am.Box([0, 0, -front], [h, h, 0]), "air")
+        m.add(am.Box([0, 0, 0], [h, h, thick]), foam)
+        return m
+
+    piston = am.WallAcceleration(am.where(z=-front), "z-", 1.0)
+    held = [am.Fixed(am.where(z=thick)), am.Fixed(None, dofs="xy")]
+    freqs, probes = [200.0, 400.0, 800.0], {"wall": am.where(z=thick)}
+    soft = am.acoustic_harmonic(layer({"young": 143e3, "poisson": 0.3, "density": 31.0, "loss_factor": 0.055}), freqs, [piston], fixed=held, probes=probes, fields=[1], device="cpu")
+    rest = am.acoustic_harmonic(layer(), freqs, [piston], probes=probes, device="cpu")
+    # a frame too stiff and too heavy to move is a frame at rest
+    stiff = am.acoustic_harmonic(layer({"young": 1e13, "poisson": 0.3, "density": 1e7}), freqs, [piston], fixed=held, probes=probes, device="cpu")
+    assert np.allclose(stiff.probe_wall, rest.probe_wall, rtol=1e-5)
+    # the soft frame has its quarter-wave resonance near 400 Hz (a wave at 79 m/s through 5 cm): it changes the pressure behind it
+    change = np.abs(soft.probe_wall - rest.probe_wall) / np.abs(rest.probe_wall)
+    assert change[1] > 0.05 and change[1] > change[0]
+    # the frame moves most at its free surface and not at the wall
+    u = np.abs(soft.arrays["displacement_1"][0, 0, :, 2])
+    surface = int(round(front / h))
+    assert u[:surface].max() == 0.0 and u[-1] == 0.0 and u[surface] > 0.9 * u.max() > 0.0
+    with pytest.raises(Exception, match="Young"):
+        am.acoustic_harmonic(layer({"young": -1.0, "density": 31.0}), freqs, [piston], fixed=held, device="cpu")

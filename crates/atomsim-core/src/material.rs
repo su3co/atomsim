@@ -153,7 +153,23 @@ pub enum Narrow {
     Circular { radius: f64 },
 }
 
-/// A porous material with a rigid frame.
+/// The frame of a porous material that moves with the sound in its pores
+/// (Biot's model): the solid skeleton as it is without the fluid.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    /// Young's modulus of the frame in vacuum (Pa).
+    pub young: f64,
+    #[serde(default)]
+    pub poisson: f64,
+    /// Mass of the frame per volume of the porous material (kg/m^3).
+    pub density: f64,
+    /// Structural loss factor of the frame.
+    #[serde(default)]
+    pub loss_factor: f64,
+}
+
+/// A porous material: the fluid in the pores of a frame. The frame is rigid
+/// and at rest, unless it is given (`frame`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Porous {
     /// Open porosity (0 to 1).
@@ -172,6 +188,11 @@ pub struct Porous {
     /// Thermal characteristic length (m); the viscous one when absent.
     #[serde(default)]
     pub thermal_length: Option<f64>,
+    /// The elastic frame. With it the frame moves in the response of the
+    /// fluid with the structure: the sound in the pores drags and squeezes
+    /// it, and it carries a wave of its own (Biot's model).
+    #[serde(default)]
+    pub frame: Option<Frame>,
 }
 
 /// Plastic behaviour of a material (isotropic elasticity, von Mises yield).
@@ -389,6 +410,32 @@ impl Material {
         self.narrow.is_some() || self.porous.is_some()
     }
 
+    /// The frame of a porous absorber, when it moves.
+    pub fn frame(&self) -> Option<&Frame> {
+        self.porous.as_ref().and_then(|p| p.frame.as_ref())
+    }
+
+    /// Biot's model of a porous absorber with an elastic frame at the
+    /// angular frequency `w` (time dependence `exp(i w t)`), in the form
+    /// with the displacement of the frame and the pressure in the pores as
+    /// unknowns: the effective density of the frame, and the factor of the
+    /// coupling `int gamma grad p . u` between the two. With `phi` the
+    /// porosity, `rho_eq` the density of the equivalent fluid
+    /// ([`Material::acoustic_constants`]) and `rho_1` the density of the
+    /// frame: `rho_22 = phi^2 rho_eq`, `rho_12 = phi rho_0 - rho_22`,
+    /// `rho_11 = rho_1 - rho_12`; the density is `rho_11 - rho_12^2 /
+    /// rho_22` and the factor `phi rho_12 / rho_22 - (1 - phi)` (the grains
+    /// of the frame taken as incompressible next to the frame itself).
+    pub fn biot(&self, w: f64) -> Option<(Complex64, Complex64)> {
+        let p = self.porous.as_ref()?;
+        let frame = p.frame.as_ref()?;
+        let phi = p.porosity;
+        let r22 = self.acoustic_constants(w).0 * (phi * phi);
+        let r12 = Complex64::new(phi * self.density, 0.0) - r22;
+        let r11 = Complex64::new(frame.density, 0.0) - r12;
+        Some((r11 - r12 * r12 / r22, r12 / r22 * phi - (1.0 - phi)))
+    }
+
     /// Density and bulk modulus of the fluid for sound at the angular
     /// frequency `w` (time dependence `exp(i w t)`): `rho` and `rho c^2` of
     /// the free fluid, or the complex pair of the equivalent fluid of a
@@ -598,6 +645,11 @@ impl Material {
         if let Some(p) = &self.porous {
             if !(p.resistivity > 0.0) || !(p.porosity > 0.0 && p.porosity <= 1.0) || !(p.tortuosity >= 1.0) {
                 bail!("material {}: a porous absorber needs a positive flow resistivity, a porosity in (0, 1] and a tortuosity of 1 or more", self.name);
+            }
+            if let Some(f) = &p.frame {
+                if !(f.young > 0.0) || !(f.density > 0.0) || !(f.poisson > -1.0 && f.poisson < 0.5) || f.loss_factor < 0.0 {
+                    bail!("material {}: the frame of a porous absorber needs a positive Young's modulus and density, a Poisson ratio below 0.5 and a loss factor of 0 or more", self.name);
+                }
             }
         }
         if let Some(f) = &self.ferroelectric {
@@ -938,13 +990,13 @@ mod tests {
             assert!((1.0 / bulk - want).norm() < 2e-4 * want.norm(), "{} against {want}", 1.0 / bulk);
         }
         // a porous absorber: Darcy's law and isothermal at low frequency, the tortuous fluid at high frequency
-        let foam = Material { porous: Some(Porous { porosity: 0.95, resistivity: 2e4, tortuosity: 1.3, viscous_length: Some(100e-6), thermal_length: Some(200e-6) }), ..air.clone() };
+        let foam = Material { porous: Some(Porous { porosity: 0.95, resistivity: 2e4, tortuosity: 1.3, viscous_length: Some(100e-6), thermal_length: Some(200e-6), frame: None }), ..air.clone() };
         let (rho, bulk) = foam.acoustic_constants(2.0 * std::f64::consts::PI * 0.1);
         assert!((-rho.im * 2.0 * std::f64::consts::PI * 0.1 - 2e4).abs() < 1e-3 * 2e4 && (bulk.re - p0 / 0.95).abs() < 1e-3 * p0, "{rho} {bulk}");
         let (rho, bulk) = foam.acoustic_constants(2.0 * std::f64::consts::PI * 1e9);
         assert!((rho.re - 1.3 * rho0 / 0.95).abs() < 2e-2 * rho0 && (bulk.re - 1.4 * p0 / 0.95).abs() < 2e-2 * p0, "{rho} {bulk}");
         // Miki's fit: the characteristic impedance at f / sigma = 0.1 m^3/kg, from his table of coefficients
-        let wool = Material { porous: Some(Porous { porosity: 1.0, resistivity: 1e4, tortuosity: 1.0, viscous_length: None, thermal_length: None }), ..air.clone() };
+        let wool = Material { porous: Some(Porous { porosity: 1.0, resistivity: 1e4, tortuosity: 1.0, viscous_length: None, thermal_length: None, frame: None }), ..air.clone() };
         let w = 2.0 * std::f64::consts::PI * 1e3;
         let (rho, bulk) = wool.acoustic_constants(w);
         let zc = (rho * bulk).sqrt() / (rho0 * c0);

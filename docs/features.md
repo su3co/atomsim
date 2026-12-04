@@ -72,7 +72,7 @@ map of the gaps as much as of the coverage.
 | Time-domain acoustics | yes: Newmark, direct solver on the CPU; the fluid alone |
 | Thermoviscous acoustics | yes: the linearised Navier-Stokes equations for velocity, pressure and temperature in the frequency domain; and gaps and ducts as equivalent fluids (the low-reduced-frequency solution) |
 | Far-field evaluation | yes: Helmholtz-Kirchhoff integral, in open space or in front of a baffle |
-| Porous absorbers | yes with a rigid frame (Johnson-Champoux-Allard; Delany-Bazley-Miki); no elastic frame (Biot) |
+| Porous absorbers | yes: with a rigid frame (Johnson-Champoux-Allard; Delany-Bazley-Miki), or an elastic one that moves with the sound in its pores (Biot) |
 | Sound in a flow | yes: the convected wave equation with a uniform mean flow |
 | Ray acoustics | yes: refraction, reflection with absorption, a speed gradient, receivers |
 

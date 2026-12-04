@@ -11,7 +11,7 @@
 use crate::blockop::{BlockOp, SizeClasses, active_nodes, build_table, number_free, real_sizes};
 use crate::damping::{Pml, stretched_sizes};
 use crate::eigen::{EigOptions, lanczos};
-use crate::element::{advect_brick, mass_brick, scalar_brick};
+use crate::element::{advect_brick, gradient_brick, mass_brick, scalar_brick};
 use crate::linsolve::Direct;
 use crate::mech::{Damping, Mech};
 use crate::model::{FaceDir, Model, Region, face_area, face_center, neighbour};
@@ -487,7 +487,10 @@ impl<'m> Acoustic<'m> {
     /// the displacements of the structure per unit pressure is `-R p`, with
     /// `R = int N_u n N_p` over the faces where a fluid element touches the
     /// solid (`n` points from the solid into the fluid). Returns `R` (3 x 1)
-    /// and its transpose (1 x 3).
+    /// and its transpose (1 x 3). A porous absorber whose frame is part of
+    /// the structure is fluid and structure at once: it has such a face
+    /// where it touches a solid without pores, and none towards the open
+    /// fluid, where the pressure is continuous and the frame free.
     pub fn coupling(&self, mech: &Mech) -> (BlockOp<f64>, BlockOp<f64>) {
         let g = &self.model.grid;
         // variant of a fluid element: the set of its faces that touch the solid
@@ -497,7 +500,7 @@ impl<'m> Acoustic<'m> {
             }
             let mut m = 0u32;
             for (b, d) in DIRS.iter().enumerate() {
-                if neighbour(g, e, *d).is_some_and(|o| mech.k.eidx[o] != 0) {
+                if neighbour(g, e, *d).is_some_and(|o| mech.k.eidx[o] != 0 && self.k.eidx[o] == 0) {
                     m |= 1 << b;
                 }
             }
@@ -568,6 +571,39 @@ impl<'m> Acoustic<'m> {
         let kloss = mech.assemble(&BlockOp { table: eta_t, ..mech.k.clone() });
         let rup = r.assemble(&mech.map, &s.map, nu, np).to_complex();
         let rpu = rt.assemble(&s.map, &mech.map, np, nu).to_complex();
+        // Porous absorbers whose frame is part of the structure (Biot's
+        // model). The structure holds the frame with its stiffness in vacuum
+        // and its own density; the density it has in the fluid and its
+        // coupling to the pressure in its pores depend on the frequency:
+        // per material, the mass of unit density and the coupling
+        // `int N_u . grad N_p`.
+        let mut frames: Vec<(usize, f64, Csr<Complex64>, Csr<Complex64>, Csr<Complex64>)> = vec![];
+        for (mi, mat) in self.model.materials.iter().enumerate() {
+            if mat.frame().is_none() {
+                continue;
+            }
+            let key = |e: usize| if self.model.mat[e] as usize == mi + 1 && self.k.eidx[e] != 0 && mech.k.eidx[e] != 0 { Some(0u32) } else { None };
+            let (eidx, mt) = build_table(&model.grid, &mech.classes, key, |h, _| mass_brick::<f64>(h));
+            if eidx.iter().all(|i| *i == 0) {
+                // (the structure was built without the frames: they stay at rest)
+                continue;
+            }
+            let (_, gt) = build_table(&model.grid, &mech.classes, key, |h, _| gradient_brick::<f64>(h));
+            let mut gtt = vec![0.0; gt.len()];
+            for q in 0..gt.len() / 192 {
+                for r in 0..24 {
+                    for c in 0..8 {
+                        gtt[q * 192 + c * 24 + r] = gt[q * 192 + r * 8 + c];
+                    }
+                }
+            }
+            let nn = model.grid.nn();
+            let escale = mech.k.escale.clone();
+            let mass = mech.assemble(&BlockOp { nn, dr: 3, dc: 3, kron: true, eidx: eidx.clone(), escale: escale.clone(), table: mt });
+            let grad = BlockOp { nn, dr: 3, dc: 1, kron: false, eidx: eidx.clone(), escale: escale.clone(), table: gt }.assemble(&mech.map, &s.map, nu, np);
+            let grad_t = BlockOp { nn, dr: 1, dc: 3, kron: false, eidx, escale, table: gtt }.assemble(&s.map, &mech.map, np, nu);
+            frames.push((mi, model.materials[mi].density, mass.to_complex(), grad.to_complex(), grad_t.to_complex()));
+        }
         let fu: Vec<f64> = (0..f.len()).filter(|d| mech.free[*d]).map(|d| f[d]).collect();
         let qp: Vec<f64> = (0..n).filter(|i| s.free[*i]).map(|i| s.q[i]).collect();
         let one = Complex64::new(1.0, 0.0);
@@ -576,7 +612,15 @@ impl<'m> Acoustic<'m> {
             if w == 0.0 {
                 bail!("the coupled response needs a positive frequency");
             }
-            let a_s = ks.to_complex().scaled(Complex64::new(1.0, w * damping.beta)).add_scaled(one, &kloss.to_complex(), Complex64::new(0.0, 1.0)).add_scaled(one, &ms.to_complex(), Complex64::new(-w * w, w * damping.alpha));
+            let mut a_s = ks.to_complex().scaled(Complex64::new(1.0, w * damping.beta)).add_scaled(one, &kloss.to_complex(), Complex64::new(0.0, 1.0)).add_scaled(one, &ms.to_complex(), Complex64::new(-w * w, w * damping.alpha));
+            let (mut rup, mut rpu) = (rup.clone(), rpu.clone());
+            for (mi, dry, mass, grad, grad_t) in &frames {
+                let (rho, gamma) = self.model.materials[*mi].biot(w).unwrap();
+                // the frame weighs `rho` in the fluid where the structure counted its own density
+                a_s = a_s.add_scaled(one, mass, (rho - *dry) * (-w * w));
+                rup = rup.add_scaled(one, grad, -gamma);
+                rpu = rpu.add_scaled(one, grad_t, -gamma);
+            }
             // fluid row divided by omega^2: the coupled matrix is symmetric (without a mean flow)
             let mut a_f = self.operators(w, medium)?.assemble(w, &s.map, np).scaled(Complex64::new(1.0 / (w * w), 0.0));
             let adm = self.admittance(&s, w, medium);
@@ -604,6 +648,75 @@ impl<'m> Acoustic<'m> {
         }
         Ok(())
     }
+}
+
+/// Air in front of a layer of foam on a rigid wall, driven by a piston:
+/// the plane-wave solution of Biot's equations. The foam carries two
+/// compression waves (one mostly in the air of the pores, one mostly in
+/// the frame); with the wave and its reflection in the air that is six
+/// amplitudes, fixed by the piston, the continuity of the pressure and
+/// of the flux at the surface of the foam, the free frame there, and
+/// the wall (the frame held, no flux). Returns the pressure at the
+/// surface and at the wall and the displacement of the frame at the
+/// surface, per unit acceleration of the piston.
+pub fn biot_layer(air: &crate::material::Material, foam: &crate::material::Material, la: f64, l: f64, w: f64) -> [Complex64; 3] {
+    let i = Complex64::new(0.0, 1.0);
+    let frame = foam.frame().unwrap();
+    let (rho0, k0) = (air.density, w / air.sound_speed.unwrap());
+    let (rho_eq, bulk_eq) = foam.acoustic_constants(w);
+    let (rho, gamma) = foam.biot(w).unwrap();
+    // the frame in vacuum, held sideways: its plane-wave modulus, with its loss
+    let pw = frame.young * (1.0 - frame.poisson) / ((1.0 + frame.poisson) * (1.0 - 2.0 * frame.poisson)) * Complex64::new(1.0, frame.loss_factor);
+    // P u'' + w^2 rho u + gamma p' = 0,  a p'' + b p - gamma u' = 0
+    let (a, b) = (1.0 / (rho_eq * (w * w)), 1.0 / bulk_eq);
+    // waves exp(-i k x): P a s^2 - (P b + w^2 rho a + gamma^2) s + w^2 rho b = 0 for s = k^2
+    let (qa, qb, qc) = (pw * a, -(pw * b + rho * a * (w * w) + gamma * gamma), rho * b * (w * w));
+    let disc = (qb * qb - 4.0 * qa * qc).sqrt();
+    let k: Vec<Complex64> = [(-qb + disc) / (2.0 * qa), (-qb - disc) / (2.0 * qa)].iter().map(|s| s.sqrt()).collect();
+    // pressure per displacement of a wave exp(-i k x)
+    let r: Vec<Complex64> = k.iter().map(|k| (rho * (w * w) - pw * k * k) / (i * k * gamma)).collect();
+    let e = |z: Complex64| z.exp();
+    let zero = Complex64::new(0.0, 0.0);
+    let one = Complex64::new(1.0, 0.0);
+    let mut m = vec![[zero; 6]; 6];
+    let mut rhs = vec![zero; 6];
+    // the piston: p' = -rho0 (acceleration 1) at x = -la
+    m[0][0] = -i * k0 * e(i * k0 * la);
+    m[0][1] = i * k0 * e(-i * k0 * la);
+    rhs[0] = Complex64::new(-rho0, 0.0);
+    // pressure continuous at x = 0
+    (m[1][0], m[1][1]) = (one, one);
+    for j in 0..2 {
+        m[1][2 + 2 * j] = -r[j];
+        m[1][3 + 2 * j] = r[j];
+    }
+    // displacement of the air = that of the foam as a whole, a p' - gamma u
+    m[2][0] = -i * k0 / (rho0 * w * w);
+    m[2][1] = i * k0 / (rho0 * w * w);
+    for j in 0..2 {
+        let c = i * a * r[j] * k[j] + gamma;
+        (m[2][2 + 2 * j], m[2][3 + 2 * j]) = (c, c);
+    }
+    // the frame is free at the surface: u' = 0
+    for j in 0..2 {
+        (m[3][2 + 2 * j], m[3][3 + 2 * j]) = (-i * k[j], i * k[j]);
+    }
+    // at the wall the frame is held and nothing flows: u = 0, p' = 0
+    for j in 0..2 {
+        (m[4][2 + 2 * j], m[4][3 + 2 * j]) = (e(-i * k[j] * l), e(i * k[j] * l));
+        (m[5][2 + 2 * j], m[5][3 + 2 * j]) = (-i * k[j] * r[j] * e(-i * k[j] * l), -i * k[j] * r[j] * e(i * k[j] * l));
+    }
+    let (mut rows, mut cols, mut vals) = (vec![], vec![], vec![]);
+    for (p, row) in m.iter().enumerate() {
+        for (q, v) in row.iter().enumerate() {
+            rows.push(p);
+            cols.push(q);
+            vals.push(*v);
+        }
+    }
+    let x = Direct::lu_scaled(&Csr::from_triplets(6, 6, &rows, &cols, &vals)).unwrap().solve(&rhs);
+    let wall = (0..2).map(|j| r[j] * (x[2 + 2 * j] * e(-i * k[j] * l) - x[3 + 2 * j] * e(i * k[j] * l))).sum();
+    [x[0] + x[1], wall, x[2] + x[3] + x[4] + x[5]]
 }
 
 /// Sound pressure level (dB re 20 uPa) of a pressure amplitude (Pa, peak).
@@ -752,13 +865,61 @@ mod tests {
         }
     }
 
+    /// The foam of the poroelastic tests: a soft polyurethane foam as in the
+    /// textbooks on porous absorbers, with its frame.
+    pub(crate) fn elastic_foam() -> Material {
+        use crate::material::{Frame, Porous, library};
+        let frame = Frame { young: 143e3, poisson: 0.3, density: 31.0, loss_factor: 0.055 };
+        Material { name: "foam".into(), porous: Some(Porous { porosity: 0.97, resistivity: 87e3, tortuosity: 2.52, viscous_length: Some(37e-6), thermal_length: Some(119e-6), frame: Some(frame) }), ..library("air").unwrap() }
+    }
+
+    #[test]
+    fn a_foam_whose_frame_moves() {
+        use crate::material::library;
+        let (la, l, h) = (0.05, 0.05, 0.5e-3);
+        let (air, foam) = (library("air").unwrap(), elastic_foam());
+        let mut materials = BTreeMap::new();
+        materials.insert("foam".to_string(), foam.clone());
+        let bodies = vec![Body { shape: Shape::Box { min: [0.0, 0.0, -la], max: [h, h, 0.0] }, material: "air".into() }, Body { shape: Shape::Box { min: [0.0; 3], max: [h, h, l] }, material: "foam".into() }];
+        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0, 0.0, -la], max: [h, h, l], cell: CellSize::PerAxis([h, h, h]), snap: true }, materials, bodies, min_fill: 1e-3, temperature: None }).unwrap();
+        let ac = Acoustic::new(&model).unwrap();
+        let framed = model.framed().unwrap();
+        // the frame is held at the wall and moves along the tube only
+        let fixed = [Fixed::clamp(plane(l)), Fixed { region: Region::all(), dofs: "xy".into(), value: [0.0; 3] }];
+        let mech = Mech::new(&framed, &fixed, true).unwrap();
+        let g = &model.grid;
+        let (surface, wall) = (g.node(0, 0, (la / h).round() as usize), g.node(0, 0, g.nn()[2] - 1));
+        let piston = [AcousticBc::Acceleration { region: plane(-la), face: "z-".into(), accel: 1.0 }];
+        let freqs = [200.0, 400.0, 800.0, 1600.0];
+        let mut got = vec![];
+        ac.harmonic_coupled(&mech, &vec![0.0; mech.n_lattice()], &piston, &freqs, Damping::default(), &mut |_, u, p| got.push([p[surface], p[wall], u[3 * surface + 2]])).unwrap();
+        for (fr, fe) in freqs.iter().zip(&got) {
+            let exact = biot_layer(&air, &foam, la, l, 2.0 * std::f64::consts::PI * fr);
+            for (q, name) in ["pressure at the surface", "pressure at the wall", "displacement of the frame"].iter().enumerate() {
+                assert!((fe[q] - exact[q]).norm() < 5e-3 * exact[q].norm(), "{name} at {fr} Hz: {} against {}", fe[q], exact[q]);
+            }
+        }
+        // the frame matters: around its quarter-wave resonance (near 400 Hz for this layer) the pressure at
+        // the wall differs from that behind a frame at rest
+        let rigid = Material { porous: foam.porous.clone().map(|mut p| { p.frame = None; p }), ..foam.clone() };
+        let mut materials = BTreeMap::new();
+        materials.insert("foam".to_string(), rigid);
+        let bodies = vec![Body { shape: Shape::Box { min: [0.0, 0.0, -la], max: [h, h, 0.0] }, material: "air".into() }, Body { shape: Shape::Box { min: [0.0; 3], max: [h, h, l] }, material: "foam".into() }];
+        let at_rest = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0, 0.0, -la], max: [h, h, l], cell: CellSize::PerAxis([h, h, h]), snap: true }, materials, bodies, min_fill: 1e-3, temperature: None }).unwrap();
+        assert!(at_rest.framed().is_none());
+        let mut still = vec![];
+        Acoustic::new(&at_rest).unwrap().harmonic(&piston, &freqs, &mut |_, p| still.push(p[wall])).unwrap();
+        let change = (got[1][1] - still[1]).norm() / still[1].norm();
+        assert!(change > 0.05, "the frame changes the pressure at the wall by {change:.3} at 400 Hz");
+    }
+
     #[test]
     fn a_porous_layer_on_a_wall() {
         // air, then a layer of absorber on the rigid end of a tube: the impedance seen by the piston
         use crate::material::{Porous, library};
         let (la, d) = (300e-6, 200e-6);
         let air = library("air").unwrap();
-        let foam = Material { name: "foam".into(), porous: Some(Porous { porosity: 0.95, resistivity: 5e4, tortuosity: 1.2, viscous_length: Some(20e-6), thermal_length: Some(40e-6) }), ..air.clone() };
+        let foam = Material { name: "foam".into(), porous: Some(Porous { porosity: 0.95, resistivity: 5e4, tortuosity: 1.2, viscous_length: Some(20e-6), thermal_length: Some(40e-6), frame: None }), ..air.clone() };
         let model = column(&[("air", air, la), ("foam", foam.clone(), d)], 2.5e-6);
         let ac = Acoustic::new(&model).unwrap();
         let fr = 200e3;
