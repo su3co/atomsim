@@ -127,56 +127,10 @@ impl Cuda {
         unsafe { launch_kernel_on_stream(fun, (grid, 1, 1), (THREADS, 1, 1), smem, &self.stream, &mut ptrs) }.map_err(|e| anyhow!("kernel launch failed: {e:?}"))
     }
 
-    /// The explicit time loop with the fused step kernel: one launch per
-    /// step and source instead of three. The same arithmetic as
-    /// [`atomsim_core::device::explicit`], in a different order of the terms.
+    /// An explicit run (the step fused with the operator, as
+    /// [`atomsim_core::device::explicit`] takes it on this device).
     pub fn explicit_fused(&self, run: &Explicit) -> Result<ExplicitResult> {
-        let n = run.minv.len();
-        let d = run.k.dr;
-        if run.k.dr != run.k.dc || run.sources.len() > 1 {
-            return atomsim_core::device::explicit(self, run);
-        }
-        let dt = run.dt;
-        let a: Vec<f64> = run.damp.iter().map(|v| 0.5 * v * dt).collect();
-        let ca = self.upload(&(0..n).map(|i| dt * dt * run.minv[i] / (1.0 + a[i])).collect::<Vec<_>>())?;
-        let cb = self.upload(&(0..n).map(|i| if run.minv[i] != 0.0 { (1.0 - a[i]) / (1.0 + a[i]) } else { 0.0 }).collect::<Vec<_>>())?;
-        let cc = self.upload(&(0..n).map(|i| if run.minv[i] != 0.0 { 2.0 / (1.0 + a[i]) } else { 0.0 }).collect::<Vec<_>>())?;
-        let k = self.operator(&run.k)?;
-        let pattern = match run.sources.first() {
-            Some(s) => self.upload(&s.pattern)?,
-            None => self.zeros(n)?,
-        };
-        let mut u = self.zeros(n)?;
-        let mut uold = self.zeros(n)?;
-        let np = run.probes.len();
-        let idx = self.upload_indices(&run.probes)?;
-        let mut rec = self.zeros((np * run.steps).max(1))?;
-        let mut snapshots = vec![];
-        let nodes = k.nn[0] * k.nn[1] * k.nn[2];
-        self.sync()?;
-        let t0 = std::time::Instant::now();
-        for step in 0..run.steps {
-            let amp = run.sources.first().and_then(|s| s.signal.get(step).copied()).unwrap_or(0.0);
-            self.launch(
-                &self.k.step,
-                nodes,
-                0,
-                None,
-                Args::new().p(u.buf.cu_deviceptr()).p(uold.buf.cu_deviceptr()).p(k.eidx.cu_deviceptr()).p(k.escale.cu_deviceptr()).p(k.table.cu_deviceptr()).p(ca.buf.cu_deviceptr()).p(cb.buf.cu_deviceptr()).p(cc.buf.cu_deviceptr()).p(pattern.buf.cu_deviceptr()).f(amp).u(k.nn[0]).u(k.nn[1]).u(k.nn[2]).u(d).p(k.flags),
-            )?;
-            std::mem::swap(&mut u, &mut uold);
-            if np > 0 {
-                self.gather(&u, &idx, np, &mut rec, step * np)?;
-            }
-            if run.snapshots.contains(&(step + 1)) {
-                snapshots.push(self.download(&u)?);
-            }
-        }
-        self.sync()?;
-        let seconds = t0.elapsed().as_secs_f64();
-        let flat = self.download(&rec)?;
-        let probes = (0..np).map(|p| (0..run.steps).map(|s| flat[s * np + p]).collect()).collect();
-        Ok(ExplicitResult { probes, snapshots, last: self.download(&u)?, seconds, rate: (n * run.steps) as f64 / seconds.max(1e-12) })
+        atomsim_core::device::explicit(self, run)
     }
 }
 
@@ -265,6 +219,19 @@ impl Device for Cuda {
     }
     fn gather(&self, x: &CuVec, idx: &CuIdx, n: usize, out: &mut CuVec, offset: usize) -> Result<()> {
         self.launch(&self.k.gather, n, 0, None, Args::new().p(x.buf.cu_deviceptr()).p(idx.buf.cu_deviceptr()).p(out.buf.cu_deviceptr()).u(offset).u(n))
+    }
+    fn has_step(&self) -> bool {
+        true
+    }
+    fn step(&self, op: &CuOp, u: &CuVec, uold: &mut CuVec, ca: &CuVec, cb: &CuVec, cc: &CuVec, pattern: &CuVec, amp: f64) -> Result<()> {
+        let nodes = op.nn[0] * op.nn[1] * op.nn[2];
+        self.launch(
+            &self.k.step,
+            nodes,
+            0,
+            None,
+            Args::new().p(u.buf.cu_deviceptr()).p(uold.buf.cu_deviceptr()).p(op.eidx.cu_deviceptr()).p(op.escale.cu_deviceptr()).p(op.table.cu_deviceptr()).p(ca.buf.cu_deviceptr()).p(cb.buf.cu_deviceptr()).p(cc.buf.cu_deviceptr()).p(pattern.buf.cu_deviceptr()).f(amp).u(op.nn[0]).u(op.nn[1]).u(op.nn[2]).u(op.dr).p(op.flags),
+        )
     }
     fn sync(&self) -> Result<()> {
         self.stream.context().synchronize().map_err(|e| anyhow!("device synchronisation failed: {e:?}"))

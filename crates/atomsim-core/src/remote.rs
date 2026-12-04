@@ -32,7 +32,7 @@ const _: () = assert!(cfg!(target_endian = "little"), "the worker protocol sends
 /// reads up to these bytes.
 const MAGIC: &[u8; 16] = b"\x00atomsim-worker\x01";
 /// The version of the messages; both ends must have the same.
-const PROTOCOL: u64 = 1;
+const PROTOCOL: u64 = 2;
 
 mod op {
     pub const LATTICE: u8 = 1;
@@ -57,6 +57,7 @@ mod op {
     pub const FREE_OPERATOR: u8 = 20;
     pub const FREE_INDICES: u8 = 21;
     pub const BYE: u8 = 22;
+    pub const STEP: u8 = 23;
 }
 
 fn bytes_of<T: Copy>(v: &[T]) -> &[u8] {
@@ -127,7 +128,7 @@ pub fn serve<D: Device>(dev: &D, gpu: bool, input: &mut dyn Read, output: &mut d
     w.write_all(MAGIC)?;
     put_u64(&mut w, PROTOCOL)?;
     put_text(&mut w, &dev.name())?;
-    w.write_all(&[dev.double() as u8, gpu as u8])?;
+    w.write_all(&[dev.double() as u8, gpu as u8, dev.has_step() as u8])?;
     w.flush()?;
     let mut vecs: HashMap<u64, D::V> = HashMap::new();
     let mut ops: HashMap<u64, D::Op> = HashMap::new();
@@ -244,6 +245,17 @@ pub fn serve<D: Device>(dev: &D, gpu: bool, input: &mut dyn Read, output: &mut d
                     vecs.insert(ids[1], out);
                     done?;
                 }
+                op::STEP => {
+                    let ids: [u64; 7] = [get_u64(&mut r)?, get_u64(&mut r)?, get_u64(&mut r)?, get_u64(&mut r)?, get_u64(&mut r)?, get_u64(&mut r)?, get_u64(&mut r)?];
+                    let amp = get_f64(&mut r)?;
+                    let mut out = vecs.remove(&ids[2]).ok_or_else(|| anyhow!("the worker has no vector {}", ids[2]))?;
+                    let done = match (ops.get(&ids[0]), vecs.get(&ids[1]), vecs.get(&ids[3]), vecs.get(&ids[4]), vecs.get(&ids[5]), vecs.get(&ids[6])) {
+                        (Some(a), Some(u), Some(ca), Some(cb), Some(cc), Some(pattern)) => dev.step(a, u, &mut out, ca, cb, cc, pattern, amp),
+                        _ => Err(anyhow!("the worker lacks the operator or a vector of a time step")),
+                    };
+                    vecs.insert(ids[2], out);
+                    done?;
+                }
                 op::GATHER => {
                     let (x, idx, n, y, offset) = (get_u64(&mut r)?, get_u64(&mut r)?, get_u64(&mut r)? as usize, get_u64(&mut r)?, get_u64(&mut r)? as usize);
                     let mut out = vecs.remove(&y).ok_or_else(|| anyhow!("the worker has no vector {y}"))?;
@@ -348,6 +360,7 @@ pub struct Remote {
     name: String,
     double: bool,
     gpu: bool,
+    step: bool,
 }
 
 /// What a worker holds, by its number; told to let go of it when dropped.
@@ -410,8 +423,9 @@ impl Remote {
             bail!("the worker {what} speaks version {version} of the worker messages, this atomsim version {PROTOCOL}: install the same atomsim on both machines");
         }
         let name = get_text(&mut conn.r).map_err(|e| conn.gone(e))?;
-        let (double, gpu) = (get_u8(&mut conn.r).map_err(|e| conn.gone(e))? != 0, get_u8(&mut conn.r).map_err(|e| conn.gone(e))? != 0);
-        Ok(Remote { conn: Rc::new(RefCell::new(conn)), name: format!("{what}: {name}"), double, gpu })
+        let mut flags = [0u8; 3];
+        conn.r.read_exact(&mut flags).map_err(|e| conn.gone(e))?;
+        Ok(Remote { conn: Rc::new(RefCell::new(conn)), name: format!("{what}: {name}"), double: flags[0] != 0, gpu: flags[1] != 0, step: flags[2] != 0 })
     }
 
     /// Whether the worker's device is a GPU.
@@ -547,6 +561,18 @@ impl Device for Remote {
     fn gather(&self, x: &Handle, idx: &Handle, n: usize, out: &mut Handle, offset: usize) -> Result<()> {
         self.ids(op::GATHER, &[x.id, idx.id, n as u64, out.id, offset as u64])
     }
+    fn has_step(&self) -> bool {
+        self.step
+    }
+    fn step(&self, a: &Handle, u: &Handle, uold: &mut Handle, ca: &Handle, cb: &Handle, cc: &Handle, pattern: &Handle, amp: f64) -> Result<()> {
+        self.conn.borrow_mut().send(|w| {
+            w.write_all(&[op::STEP])?;
+            for id in [a.id, u.id, uold.id, ca.id, cb.id, cc.id, pattern.id] {
+                put_u64(w, id)?;
+            }
+            put_f64(w, amp)
+        })
+    }
     fn sync(&self) -> Result<()> {
         self.ids(op::SYNC, &[])?;
         self.conn.borrow_mut().status()
@@ -559,7 +585,7 @@ impl Device for Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::{Cpu, pcg_with};
+    use crate::device::{Cpu, Source, explicit, pcg_with, signal};
     use crate::material::Material;
     use crate::mech::tests::{beam_model, face};
     use crate::mech::{Fixed, Load, Mech};
@@ -588,6 +614,12 @@ mod tests {
         assert!(dev.name().starts_with("one: cpu") && dev.double() && !dev.is_gpu());
         let (there, info) = pcg_with(&dev, &mech.k, &f, &mask, &dinv, Some(&mg), 1e-11, 500).unwrap();
         assert!(info.converged && here == there, "the worker computes what its device computes, to the bit");
+        // an explicit run through the worker, with its fused step
+        let mut run = mech.explicit(0.9, None, 200, None);
+        run.sources = vec![Source { pattern: f.clone(), signal: signal::ricker(1.0 / (40.0 * run.dt), run.dt, 200) }];
+        run.probes = vec![3 * model.grid.node(20, 2, 1) + 2];
+        assert!(dev.has_step());
+        assert_eq!(explicit(&dev, &run).unwrap().probes, explicit(&Cpu, &run).unwrap().probes);
         // an operation on something the worker does not hold is told with the next answer
         let stray = Handle { id: 99_999, n: 3, free: op::FREE_VECTOR, conn: dev.conn.clone() };
         let mut y = dev.zeros(3).unwrap();

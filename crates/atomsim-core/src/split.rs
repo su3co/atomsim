@@ -426,6 +426,24 @@ impl<D: Device> Device for Split<D> {
         }
         Ok(())
     }
+    fn has_step(&self) -> bool {
+        self.devs.iter().all(|d| d.has_step())
+    }
+    fn step(&self, op: &SOp<D>, u: &SVec<D>, uold: &mut SVec<D>, ca: &SVec<D>, cb: &SVec<D>, cc: &SVec<D>, pattern: &SVec<D>, amp: f64) -> Result<()> {
+        let l = &op.layout;
+        if u.layout.as_ref() != Some(l) || u.comps != op.dc || op.dr != op.dc {
+            bail!("the fused step of a split device was given vectors that are not cut as its operator is");
+        }
+        for v in [&*uold, ca, cb, cc, pattern] {
+            self.same(u, v)?;
+        }
+        self.exchange(u)?;
+        for s in 0..l.slabs() {
+            self.devs[s].step(&op.parts[s], &u.parts[s].borrow(), uold.parts[s].get_mut(), &ca.parts[s].borrow(), &cb.parts[s].borrow(), &cc.parts[s].borrow(), &pattern.parts[s].borrow(), amp)?;
+        }
+        self.clear_ghosts(u)?;
+        self.clear_ghosts(uold)
+    }
     fn gather(&self, x: &SVec<D>, idx: &SIdx<D>, n: usize, out: &mut SVec<D>, offset: usize) -> Result<()> {
         // (a vector in one piece is numbered as the list numbers it, whatever it is)
         let whole = |v: &SVec<D>| v.layout.as_ref().is_none_or(|l| l.slabs() == 1);
@@ -499,7 +517,7 @@ impl<D: Device> Device for Split<D> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::{Cpu, Explicit, Source, explicit, lobpcg_with, pcg_with, signal};
+    use crate::device::{Cpu, Explicit, Source, explicit, explicit_with, lobpcg_with, pcg_with, signal};
     use crate::material::Material;
     use crate::mech::tests::{beam_model, face};
     use crate::mech::{Fixed, Load, Mech};
@@ -578,13 +596,18 @@ mod tests {
         run.probes = vec![3 * model.grid.node(20, 2, 1) + 2, 3 * model.grid.node(7, 0, 0), 3 * model.grid.node(13, 4, 2) + 1];
         run.snapshots = vec![150];
         let one = explicit(&Cpu, &run).unwrap();
-        let cut = explicit(&dev, &run).unwrap();
         let scale = one.last.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-        assert!(scale > 0.0 && one.last.iter().zip(&cut.last).all(|(a, b)| (a - b).abs() <= 1e-12 * scale));
-        assert!(one.snapshots[0].iter().zip(&cut.snapshots[0]).all(|(a, b)| (a - b).abs() <= 1e-12 * scale));
-        for p in 0..3 {
-            assert!(one.probes[p].iter().zip(&cut.probes[p]).all(|(a, b)| (a - b).abs() <= 1e-12 * scale), "probe {p}");
+        // with the step fused with the operator on each slab, and as two passes
+        for fused in [true, false] {
+            let cut = explicit_with(&dev, &run, fused).unwrap();
+            assert!(scale > 0.0 && one.last.iter().zip(&cut.last).all(|(a, b)| (a - b).abs() <= 1e-12 * scale));
+            assert!(one.snapshots[0].iter().zip(&cut.snapshots[0]).all(|(a, b)| (a - b).abs() <= 1e-12 * scale));
+            for p in 0..3 {
+                assert!(one.probes[p].iter().zip(&cut.probes[p]).all(|(a, b)| (a - b).abs() <= 1e-12 * scale), "probe {p}");
+            }
         }
+        // (one device takes the same numbers either way, to the bit)
+        assert_eq!(explicit_with(&Cpu, &run, false).unwrap().last, one.last);
     }
 
     #[test]

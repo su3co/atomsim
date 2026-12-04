@@ -162,11 +162,8 @@ fn bench(args: &[String]) -> Result<()> {
     let fused = !args.iter().any(|a| a == "--no-fused");
     let (dev, _) = devices::open(device)?;
     println!("device: {}", dev.name());
-    // one device steps with its fused kernel (one launch per step), several with the operator and the update apart
-    let r = match dev.devices() {
-        [one] if fused => one.explicit_fused(&run)?,
-        _ => atomsim_core::device::explicit(&dev, &run)?,
-    };
+    // (--no-fused: the operator and the update as separate passes, where the device has them fused into one)
+    let r = atomsim_core::device::explicit_with(&dev, &run, fused)?;
     println!("explicit elastodynamics, {} x {} x {} elements ({nodes} nodes, {} degrees of freedom), {steps} steps", n[0], n[1], n[2], 3 * nodes);
     println!("{:.3} s, {:.1} million node updates per second", r.seconds, (nodes * steps) as f64 / r.seconds / 1e6);
     Ok(())

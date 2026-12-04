@@ -20,7 +20,7 @@
 
 use anyhow::{Result, anyhow, bail};
 use atomsim_core::blockop::BlockOp;
-use atomsim_core::device::{Cpu, Device, Explicit, ExplicitResult};
+use atomsim_core::device::{Cpu, Device};
 use atomsim_core::remote::Remote;
 use atomsim_core::split::Split;
 
@@ -101,6 +101,16 @@ macro_rules! any_device {
             fn gather(&self, x: &AnyVec, idx: &AnyIdx, n: usize, out: &mut AnyVec, offset: usize) -> Result<()> {
                 match (self, x, idx, out) { $( $(#[$cfg])? (Any::$var(d), AnyVec::$var(x), AnyIdx::$var(i), AnyVec::$var(out)) => d.gather(x, i, n, out, offset), )* #[allow(unreachable_patterns)] _ => Err(mixed()) }
             }
+            fn has_step(&self) -> bool {
+                match self { $( $(#[$cfg])? Any::$var(d) => d.has_step() ),* }
+            }
+            fn step(&self, op: &AnyOp, u: &AnyVec, uold: &mut AnyVec, ca: &AnyVec, cb: &AnyVec, cc: &AnyVec, pattern: &AnyVec, amp: f64) -> Result<()> {
+                match (self, op, u, uold, ca, cb, cc, pattern) {
+                    $( $(#[$cfg])? (Any::$var(d), AnyOp::$var(a), AnyVec::$var(u), AnyVec::$var(uold), AnyVec::$var(ca), AnyVec::$var(cb), AnyVec::$var(cc), AnyVec::$var(p)) => d.step(a, u, uold, ca, cb, cc, p, amp), )*
+                    #[allow(unreachable_patterns)]
+                    _ => Err(mixed()),
+                }
+            }
             fn sync(&self) -> Result<()> {
                 match self { $( $(#[$cfg])? Any::$var(d) => d.sync() ),* }
             }
@@ -119,20 +129,6 @@ any_device!(
     Portable(atomsim_wgpu::Wgpu),
     Remote(Remote),
 );
-
-impl Any {
-    /// An explicit run with the step fused with the operator where the
-    /// backend has that kernel (one launch per step).
-    pub fn explicit_fused(&self, run: &Explicit) -> Result<ExplicitResult> {
-        match self {
-            #[cfg(feature = "cuda")]
-            Any::Cuda(d) => d.explicit_fused(run),
-            #[cfg(any(feature = "vulkan", feature = "metal"))]
-            Any::Portable(d) => d.explicit_fused(run),
-            _ => atomsim_core::device::explicit(self, run),
-        }
-    }
-}
 
 /// The Vulkan and Metal devices of this machine as `(api, number, name,
 /// whether it is a GPU and not a software device)`, for the APIs this build

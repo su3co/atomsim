@@ -605,50 +605,10 @@ impl Wgpu {
         Ok(if self.info.double { bytes.as_chunks::<8>().0.iter().take(n).map(|c| f64::from_le_bytes(*c)).collect() } else { bytes.as_chunks::<4>().0.iter().take(n).map(|c| f32::from_le_bytes(*c) as f64).collect() })
     }
 
-    /// The explicit time loop with the fused step kernel: one dispatch per
-    /// step and source instead of three. The same arithmetic as
-    /// [`atomsim_core::device::explicit`], in a different order of the terms.
+    /// An explicit run (the step fused with the operator, as
+    /// [`atomsim_core::device::explicit`] takes it on this device).
     pub fn explicit_fused(&self, run: &Explicit) -> Result<ExplicitResult> {
-        let n = run.minv.len();
-        let d = run.k.dr;
-        if run.k.dr != run.k.dc || run.sources.len() > 1 {
-            return atomsim_core::device::explicit(self, run);
-        }
-        let dt = run.dt;
-        let a: Vec<f64> = run.damp.iter().map(|v| 0.5 * v * dt).collect();
-        let ca = self.upload(&(0..n).map(|i| dt * dt * run.minv[i] / (1.0 + a[i])).collect::<Vec<_>>())?;
-        let cb = self.upload(&(0..n).map(|i| if run.minv[i] != 0.0 { (1.0 - a[i]) / (1.0 + a[i]) } else { 0.0 }).collect::<Vec<_>>())?;
-        let cc = self.upload(&(0..n).map(|i| if run.minv[i] != 0.0 { 2.0 / (1.0 + a[i]) } else { 0.0 }).collect::<Vec<_>>())?;
-        let k = self.operator(&run.k)?;
-        let pattern = match run.sources.first() {
-            Some(s) => self.upload(&s.pattern)?,
-            None => self.zeros(n)?,
-        };
-        let mut u = self.zeros(n)?;
-        let mut uold = self.zeros(n)?;
-        let np = run.probes.len();
-        let idx = self.upload_indices(&run.probes)?;
-        let mut rec = self.zeros((np * run.steps).max(1))?;
-        let mut snapshots = vec![];
-        let nodes = k.nn[0] * k.nn[1] * k.nn[2];
-        self.sync()?;
-        let t0 = Instant::now();
-        for step in 0..run.steps {
-            let amp = run.sources.first().and_then(|s| s.signal.get(step).copied()).unwrap_or(0.0);
-            self.dispatch(Kernel::Step, &[&u.buf, &uold.buf, &k.eidx, &k.escale, &k.table, &ca.buf, &cb.buf, &cc.buf, &pattern.buf, &self.scalars], nodes, [k.nn[0] as u32, k.nn[1] as u32, k.nn[2] as u32, (d | (d << 8)) as u32, k.flags], Some(amp), None)?;
-            std::mem::swap(&mut u, &mut uold);
-            if np > 0 {
-                self.gather(&u, &idx, np, &mut rec, step * np)?;
-            }
-            if run.snapshots.contains(&(step + 1)) {
-                snapshots.push(self.download(&u)?);
-            }
-        }
-        self.sync()?;
-        let seconds = t0.elapsed().as_secs_f64();
-        let flat = self.download(&rec)?;
-        let probes = (0..np).map(|p| (0..run.steps).map(|s| flat[s * np + p]).collect()).collect();
-        Ok(ExplicitResult { probes, snapshots, last: self.download(&u)?, seconds, rate: (n * run.steps) as f64 / seconds.max(1e-12) })
+        atomsim_core::device::explicit(self, run)
     }
 }
 
@@ -755,6 +715,14 @@ impl Device for Wgpu {
     }
     fn gather(&self, x: &WVec, idx: &WIdx, n: usize, out: &mut WVec, offset: usize) -> Result<()> {
         self.dispatch(Kernel::Gather, &[&x.buf, &idx.buf, &out.buf], n, [offset as u32, 0, 0, 0, 0], None, None)
+    }
+    fn has_step(&self) -> bool {
+        true
+    }
+    fn step(&self, op: &WOp, u: &WVec, uold: &mut WVec, ca: &WVec, cb: &WVec, cc: &WVec, pattern: &WVec, amp: f64) -> Result<()> {
+        let nodes = op.nn[0] * op.nn[1] * op.nn[2];
+        let d = op.dr;
+        self.dispatch(Kernel::Step, &[&u.buf, &uold.buf, &op.eidx, &op.escale, &op.table, &ca.buf, &cb.buf, &cc.buf, &pattern.buf, &self.scalars], nodes, [op.nn[0] as u32, op.nn[1] as u32, op.nn[2] as u32, (d | (d << 8)) as u32, op.flags], Some(amp), None)
     }
     fn sync(&self) -> Result<()> {
         self.read_back(None).map(|_| ())

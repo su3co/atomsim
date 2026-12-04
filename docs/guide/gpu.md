@@ -212,17 +212,17 @@ The CPUs of the same three machines reach 105 (128 threads, middle grid),
 eight to nine times as fast as its 128 threads, the integrated Radeon five
 times as fast as its CPU, the M4 Pro's GPU thirteen times. The Vulkan
 backend runs at 80 to 91 % of the CUDA one on the same card. The step fused
-with the operator (one kernel launch per step) gives these numbers; with
-separate launches for the operator and the update (`--no-fused`) the middle
-grid runs at 842 (CUDA) and 755 (Vulkan). A small model does not gain:
-`device="auto"` keeps it on the CPU.
+with the operator (one kernel launch per step) gives these numbers, and
+every explicit study takes it, on one device, on slabs and behind workers;
+with separate launches for the operator and the update (`--no-fused`) the
+middle grid runs at 842 (CUDA) and 755 (Vulkan). A small model does not
+gain: `device="auto"` keeps it on the CPU.
 
-Two slabs on one GPU step at 70 to 85 % of the rate of the GPU alone (on
-the Radeon 169 against 198 million node updates per second for the first
-grid and 168 against 210 for the second; on the M4 Pro 156 against 220 and
-195 against 229): the planes that cross between the slabs, and the step in
-two kernels where a single device fuses it into one. That is the cost a
-second GPU has to win back.
+Two slabs on one GPU step at 77 to 94 % of the rate of the GPU alone (on
+the Radeon 181 against 204 million node updates per second for the first
+grid and 197 against 211 for the second; on the M4 Pro 165 against 215 and
+215 against 229): the planes that cross between the slabs, which weigh
+less on the larger grid. That is the cost a second GPU has to win back.
 
 Not run yet: Intel GPUs, and the Vulkan backend on Windows (the Windows
 wheel is CPU only).
@@ -264,19 +264,24 @@ million degrees of freedom; million node updates per second):
 
 | Devices | Rate | |
 |---|---|---|
-| Radeon 8065S, in the program's own process | 210 | the fused step |
-| the same GPU as two slabs | 168 | planes through the host, the step in two kernels |
-| the same GPU behind a worker on another machine | 175 | every operation through ssh |
+| Radeon 8065S, in the program's own process | 211 | |
+| the same GPU as two slabs | 197 | the planes between the slabs through the host |
+| the same GPU behind a worker on another machine | 208 | every operation through ssh |
+| the same GPU as two slabs behind two workers | 157 | the planes through the driving machine, 10 Gbit/s |
 | M4 Pro, in the program's own process | 229 | |
-| the M4 Pro behind a worker on another machine | 205 | |
-| the Radeon and the M4 Pro, two machines, driven from a third | 90 | the Mac on a link of 1 Gbit/s |
+| the same GPU as two slabs | 215 | |
+| the M4 Pro behind a worker on another machine | 228 | |
+| the Radeon and the M4 Pro, two machines, driven from a third | 93 | the Mac on a link of 1 Gbit/s |
 
-The pair of machines is slower than either GPU alone: a step moves four
-planes of half a megabyte each through the driving machine, and on a link
-of 1 Gbit/s that takes longer than the step itself. The validation suite
-passes on that pair (98 of 98 checks, single precision on the Mac's side),
-so a model too large for one machine can be shared between two; for speed
-the devices want a fast link between them, or to sit in one machine.
+A device behind a worker steps as fast as in its own program: a step is
+one message. Two slabs cost the planes between them, 6 % on one machine and
+a quarter through another one at 10 Gbit/s. The pair of machines with the
+slow link is slower than either GPU alone: a step moves four planes of half
+a megabyte each through the driving machine, and at 1 Gbit/s that takes
+longer than the step itself. The validation suite passes on that pair (98
+of 98 checks, single precision on the Mac's side), so a model too large for
+one machine can be shared between two; for speed the devices want a fast
+link between them, or to sit in one machine.
 
 For many studies rather than one large one (a sweep of a dimension, of a
 load, of a frequency band), `am.run_many(specs, hosts=[...])` hands each

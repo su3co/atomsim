@@ -65,6 +65,19 @@ pub trait Device {
     fn leapfrog(&self, u: &Self::V, uold: &mut Self::V, r: &Self::V, ca: &Self::V, cb: &Self::V, cc: &Self::V) -> Result<()>;
     /// `out[offset + i] = x[idx[i]]`
     fn gather(&self, x: &Self::V, idx: &Self::Idx, n: usize, out: &mut Self::V, offset: usize) -> Result<()>;
+    /// Whether the device has the explicit step fused with the operator
+    /// ([`Device::step`]).
+    fn has_step(&self) -> bool {
+        false
+    }
+    /// The explicit step in one pass over the lattice: with `r = A u - amp
+    /// pattern`, `uold = cc u - cb uold - ca r` (`uold` receives the new
+    /// displacement). For a square operator, on a device that
+    /// [`Device::has_step`].
+    #[allow(clippy::too_many_arguments)]
+    fn step(&self, _op: &Self::Op, _u: &Self::V, _uold: &mut Self::V, _ca: &Self::V, _cb: &Self::V, _cc: &Self::V, _pattern: &Self::V, _amp: f64) -> Result<()> {
+        bail!("{} has no fused time step", self.name())
+    }
     /// Wait for the device to finish (timing).
     fn sync(&self) -> Result<()> {
         Ok(())
@@ -168,6 +181,29 @@ impl Device for Cpu {
         for i in 0..n {
             out[offset + i] = x[idx[i]];
         }
+        Ok(())
+    }
+    fn has_step(&self) -> bool {
+        true
+    }
+    /// (On the CPU the step is the operator and then the update, with the
+    /// residual between them kept by the thread from step to step.)
+    fn step(&self, op: &BlockOp<f64>, u: &Vec<f64>, uold: &mut Vec<f64>, ca: &Vec<f64>, cb: &Vec<f64>, cc: &Vec<f64>, pattern: &Vec<f64>, amp: f64) -> Result<()> {
+        thread_local! {
+            static RESIDUAL: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        RESIDUAL.with(|w| {
+            let mut r = w.borrow_mut();
+            r.resize(u.len(), 0.0);
+            op.apply(u, &mut r);
+            let r = &*r;
+            let one = |i: usize, o: &mut f64| *o = cc[i] * u[i] - cb[i] * *o - ca[i] * (r[i] - amp * pattern[i]);
+            if u.len() < PAR {
+                uold.iter_mut().enumerate().for_each(|(i, o)| one(i, o));
+            } else {
+                uold.par_iter_mut().enumerate().for_each(|(i, o)| one(i, o));
+            }
+        });
         Ok(())
     }
 }
@@ -753,7 +789,15 @@ pub struct ExplicitResult {
 }
 
 /// Run an explicit simulation on a device from rest (central differences).
+/// A device that has the step fused with the operator takes it (one pass
+/// over the lattice per step instead of two).
 pub fn explicit<D: Device>(dev: &D, run: &Explicit) -> Result<ExplicitResult> {
+    explicit_with(dev, run, true)
+}
+
+/// [`explicit`], with the operator and the update as separate passes when
+/// `fused` is false: the same arithmetic in another order of the terms.
+pub fn explicit_with<D: Device>(dev: &D, run: &Explicit, fused: bool) -> Result<ExplicitResult> {
     let n = run.minv.len();
     let dt = run.dt;
     dev.lattice(run.k.nn)?;
@@ -770,17 +814,25 @@ pub fn explicit<D: Device>(dev: &D, run: &Explicit) -> Result<ExplicitResult> {
     let idx = dev.upload_indices(&run.probes)?;
     let mut rec = dev.zeros((np * run.steps).max(1))?;
     let mut snapshots = vec![];
+    // (the fused step takes one load pattern)
+    let fused = fused && dev.has_step() && run.k.dr == run.k.dc && run.sources.len() <= 1;
+    let still = if fused && patterns.is_empty() { Some(dev.zeros(n)?) } else { None };
     dev.sync()?;
     let t0 = std::time::Instant::now();
     for step in 0..run.steps {
-        dev.apply(&k, &u, &mut r)?;
-        for (s, p) in run.sources.iter().zip(&patterns) {
-            let amp = s.signal.get(step).copied().unwrap_or(0.0);
-            if amp != 0.0 {
-                dev.axpy(-amp, p, &mut r)?;
+        if fused {
+            let amp = run.sources.first().and_then(|s| s.signal.get(step).copied()).unwrap_or(0.0);
+            dev.step(&k, &u, &mut uold, &ca, &cb, &cc, patterns.first().or(still.as_ref()).unwrap(), amp)?;
+        } else {
+            dev.apply(&k, &u, &mut r)?;
+            for (s, p) in run.sources.iter().zip(&patterns) {
+                let amp = s.signal.get(step).copied().unwrap_or(0.0);
+                if amp != 0.0 {
+                    dev.axpy(-amp, p, &mut r)?;
+                }
             }
+            dev.leapfrog(&u, &mut uold, &r, &ca, &cb, &cc)?;
         }
-        dev.leapfrog(&u, &mut uold, &r, &ca, &cb, &cc)?;
         std::mem::swap(&mut u, &mut uold);
         if np > 0 {
             dev.gather(&u, &idx, np, &mut rec, step * np)?;

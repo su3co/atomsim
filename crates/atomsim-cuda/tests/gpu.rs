@@ -1,7 +1,7 @@
 //! CPU against GPU: the same solvers on both devices must agree. These
 //! tests need an NVIDIA GPU; they pass trivially on a machine without one.
 
-use atomsim_core::device::{Cpu, Device, Source, explicit, signal};
+use atomsim_core::device::{Cpu, Device, Source, explicit, explicit_with, signal};
 use atomsim_core::mech::{Fixed, Load, Mech, Solver};
 use atomsim_core::model::{Model, ModelSpec, Region};
 use atomsim_core::split::Split;
@@ -100,7 +100,7 @@ fn explicit_runs_match_the_cpu() {
     run.probes = vec![3 * g.node(g.nn()[0] - 1, 2, 2) + 2, 3 * g.node(g.nn()[0] / 2, 1, 1)];
     run.snapshots = vec![200];
     let cpu = explicit(&Cpu, &run).unwrap();
-    for (name, r) in [("generic", explicit(&dev, &run).unwrap()), ("fused", dev.explicit_fused(&run).unwrap())] {
+    for (name, r) in [("two passes", explicit_with(&dev, &run, false).unwrap()), ("fused", explicit(&dev, &run).unwrap())] {
         let scale = cpu.probes[0].iter().fold(0.0f64, |m, v| m.max(v.abs()));
         for p in 0..2 {
             let err = cpu.probes[p].iter().zip(&r.probes[p]).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
