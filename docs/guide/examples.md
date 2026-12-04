@@ -135,10 +135,10 @@ preconditioner (the whole study, seconds):
 | 126 990 | 35 | 0.3982 nm | 0.4 | 0.5 | 0.8 |
 | 897 615 | 44 | 0.4002 nm | 2.1 | 2.7 | 3.9 |
 
-The beams are 4 um wide and 200 um long, one to four cells across: the
-kind of structure that takes conjugate gradients with the diagonal tens of
-thousands of iterations. (On the M4 Pro, in single precision, the three
-grids take 52, 39 and 46 iterations.)
+The beams are 4 um wide and 200 um long, one to four cells across. With
+the diagonal as preconditioner the first two grids take 2038 and 4413
+iterations (6.7 s and 24.7 s on the CPU). (On the M4 Pro, in single
+precision, the three grids take 52, 39 and 46 iterations.)
 
 ## Gyroscope
 
