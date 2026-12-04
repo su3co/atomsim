@@ -46,17 +46,17 @@ map of the gaps as much as of the coverage.
 | Small-signal frequency response at a bias | partly: through the equivalent circuit |
 | Piezoelectricity: static, eigenfrequency, frequency domain | yes |
 | Piezoelectricity: time domain, driven by a voltage | yes: Newmark, direct solver on the CPU; linear |
-| Piezoelectric losses (dielectric and coupling loss) | partly: mechanical loss only |
+| Piezoelectric losses (dielectric and coupling loss) | yes: loss tangents of the permittivity, the coupling and the stiffness in the frequency domain |
 | Piezoresistivity | no |
 | Thermoelastic damping | yes, as a perturbation of each mode |
 | Squeeze-film damping | yes: linearised Reynolds equation, rarefaction |
 | Slide-film damping, perforation models | no (holes are resolved in the film instead) |
 | Anchor loss with perfectly matched layers | partly: implemented, checked in one dimension only |
 | Joule heating and thermal expansion | yes |
-| Temperature-dependent material properties | no |
+| Temperature-dependent material properties | yes: temperature coefficients of stiffness, resistivity and thermal conductivity; a model at a temperature; conduction and Joule heating solved with the temperature |
 | Lumped ports and circuits | equivalent circuits and reduced-order models exported to SPICE |
 | Optics of a structure that moves | through lightsim: its shapes are read as bodies, and a deformed structure is written as an index grid |
-| Rotating frame: Coriolis coupling of modes (gyroscopes) | yes, in the reduced-order model; no centrifugal softening |
+| Rotating frame: Coriolis coupling of modes (gyroscopes) | yes: in the reduced-order model, and as frequencies in the turning frame with centrifugal softening in the modal study |
 | Electrostriction, ferroelectric hysteresis | no |
 | Fluid-structure interaction with flow | no |
 
@@ -81,7 +81,8 @@ map of the gaps as much as of the coverage.
 | Conduction, steady and transient | yes |
 | Convection and flux boundaries, volumetric sources | yes |
 | Stationary electric currents, resistance | yes |
-| Radiation, phase change, flow | no |
+| Radiation, phase change | yes: radiating faces; melting and freezing with latent heat; Newton's method |
+| Heat carried by a flow | no |
 
 ## Performance
 

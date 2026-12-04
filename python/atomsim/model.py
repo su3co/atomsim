@@ -129,14 +129,20 @@ class Model:
     by `padding` (a number or one per axis; the space around the bodies is
     where an electrostatic field or a fluid lives). Grid lines are placed on
     the flat faces of the bodies (`snap`).
+
+    `temperature` (K) evaluates the materials at that temperature instead of
+    293.15 K: stiffness, resistivity and thermal conductivity change by
+    their temperature coefficients (`tc_stiffness`, `tc_resistivity`,
+    `tc_thermal_conductivity`).
     """
 
-    def __init__(self, cell, min=None, max=None, padding=0.0, snap=True, min_fill=1e-3):
+    def __init__(self, cell, min=None, max=None, padding=0.0, snap=True, min_fill=1e-3, temperature=None):
         self.cell = [float(cell)] * 3 if isinstance(cell, (int, float)) else [float(v) for v in cell]
         self.min, self.max = min, max
         self.padding = [float(padding)] * 3 if isinstance(padding, (int, float)) else [float(v) for v in padding]
         self.snap = snap
         self.min_fill = min_fill
+        self.temperature = temperature
         self.bodies = []
         self.materials = {}
         self.lines = None
@@ -187,7 +193,7 @@ class Model:
             lo = self.min if self.min is not None else [v - p for v, p in zip(lo, self.padding)]
             hi = self.max if self.max is not None else [v + p for v, p in zip(hi, self.padding)]
             grid = {"min": [float(v) for v in lo], "max": [float(v) for v in hi], "cell": self.cell, "snap": self.snap}
-        return {"grid": grid, "materials": {k: dict(v) for k, v in self.materials.items()}, "bodies": [b for _, b in self.bodies], "min_fill": self.min_fill}
+        return {"grid": grid, "materials": {k: dict(v) for k, v in self.materials.items()}, "bodies": [b for _, b in self.bodies], "min_fill": self.min_fill, "temperature": self.temperature}
 
     def add_structures(self, structures, materials):
         """Add the structures of a lightsim simulation: `structures` is its

@@ -371,7 +371,7 @@ mod tests {
         if slab > 0.0 {
             bodies.push(Body { shape: Shape::Box { min: [0.0, 0.0, t], max: [a, a, t + slab] }, material: "oxide".into() });
         }
-        Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [a, a, 2.0 * t + gap], cell: CellSize::PerAxis([a / 4.0, a / 4.0, gap / cells as f64]), snap: true }, materials, bodies, min_fill: 1e-3 }).unwrap()
+        Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [a, a, 2.0 * t + gap], cell: CellSize::PerAxis([a / 4.0, a / 4.0, gap / cells as f64]), snap: true }, materials, bodies, min_fill: 1e-3, temperature: None }).unwrap()
     }
 
     fn terminals(gap: f64) -> Vec<Terminal> {
@@ -423,7 +423,7 @@ mod tests {
         materials.insert("metal".to_string(), Material::isotropic("metal", 70e9, 0.3, 2700.0).with_conductivity(3.5e7));
         let z = [0.0, t, t + g1, 2.0 * t + g1, 2.0 * t + g1 + g2, 3.0 * t + g1 + g2];
         let bodies = (0..3).map(|i| Body { shape: Shape::Box { min: [0.0, 0.0, z[2 * i]], max: [a, a, z[2 * i + 1]] }, material: "metal".into() }).collect();
-        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [a, a, z[5]], cell: CellSize::PerAxis([a / 2.0, a / 2.0, 0.5e-6]), snap: true }, materials, bodies, min_fill: 1e-3 }).unwrap();
+        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [a, a, z[5]], cell: CellSize::PerAxis([a / 2.0, a / 2.0, 0.5e-6]), snap: true }, materials, bodies, min_fill: 1e-3, temperature: None }).unwrap();
         let term = |name: &str, i: usize, v: f64, floating: bool| Terminal { name: name.into(), region: Region::boxed([-1.0, -1.0, z[2 * i]], [1.0, 1.0, z[2 * i + 1]]), voltage: v, floating };
         let es = Estat::new(&model, &[term("a", 0, 0.0, false), term("f", 1, 0.0, true), term("b", 2, 8.0, false)], &Region::all()).unwrap();
         let s = es.solve(1.0, None).unwrap();

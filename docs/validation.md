@@ -3,14 +3,14 @@
 Every capability is checked against a closed-form result. `atomsim validate`
 runs the cases below through the same study interface as user models and
 prints this table; `atomsim validate --device cuda:0` runs the cases that
-iterate or step in time on a GPU, and gives the same 20 values on an NVIDIA
-RTX PRO 6000 ([GPU backend](guide/gpu.md)).
+iterate or step in time on a GPU ([GPU backend](guide/gpu.md) lists what has
+been run on which GPU).
 
 ![Deviation of every check from its closed-form value](img/validation.svg)
 
 ## The validation suite
 
-Output of `atomsim validate` (CPU, version 0.1.0):
+Output of `atomsim validate` on the CPU:
 
 | Check | atomsim | Reference | Deviation |
 |---|---|---|---|
@@ -34,8 +34,16 @@ Output of `atomsim validate` (CPU, version 0.1.0):
 | Second resonance of a closed tube | 343 288 Hz | 343 200 Hz | 0.026 % |
 | Thermoelastic Q of a flexural beam (Lifshitz-Roukes) | 53 114 | 52 080 | 1.98 % |
 | Squeeze-film Q of a plate on a spring (Reynolds series) | 0.40780 | 0.40713 | 0.165 % |
+| Capacitance of a clamped piezoelectric column | 2.161211 fF | 2.161570 fF | 0.017 % |
+| Its loss tangent with dielectric, coupling and mechanical loss | 0.0253218 | 0.0253193 | 0.010 % |
+| Backward whirl of a bar turning about its axis | 1 591 306 Hz | 1 591 228 Hz | 0.005 % |
+| Forward whirl | 1 758 643 Hz | 1 758 725 Hz | 0.005 % |
+| Temperature of an end that radiates a heat flux away | 691.4542 K | 691.4542 K | 0.000 % |
+| Position of a melting front (Stefan) | 40.080 um | 40.000 um | 0.201 % |
+| Peak temperature of a resistor that heats itself | 159.0218 K | 159.0218 K | 0.000 % |
+| Its current | 5.684262 mA | 5.683290 mA | 0.017 % |
 
-20 of 20 checks pass their tolerance.
+28 of 28 checks pass their tolerance.
 
 ## What each case shows
 
@@ -66,6 +74,24 @@ Output of `atomsim validate` (CPU, version 0.1.0):
   Lifshitz and Roukes (2000), with 12 elements through the thickness.
 - **Squeeze film**: the damping of a plate on a spring against the sine
   series of the linearised Reynolds equation.
+- **Piezoelectric losses**: a clamped column far below its resonance is a
+  capacitor of `(eps + e^2 / c) A / t`; with `eps (1 - i tan_e)`,
+  `e (1 - i tan_p)` and `c (1 + i eta)` its loss tangent is
+  `(tan_e + k^2 (2 tan_p + eta)) / (1 + k^2)`, `k^2 = e^2 / (c eps)`. The
+  complex admittance agrees with the closed form to nine digits (unit test).
+- **Rotating frame**: the two first bending modes of a square bar that turns
+  about its own axis become `f0 - W / 2 pi` and `f0 + W / 2 pi`: Coriolis
+  coupling with unit gain and centrifugal softening together.
+- **Radiation**: a flux `q` into one end of a bar leaves the other at
+  `(q / (eps sigma) + Ta^4)^(1/4)`.
+- **Melting front**: a solid at its melting point with one wall suddenly
+  hotter melts to the depth `2 lambda sqrt(alpha t)`, where
+  `lambda exp(lambda^2) erf(lambda) = c dT / (L sqrt(pi))` (Stefan's
+  problem; the Stefan number is 0.5 here).
+- **Self-heating**: a bar between cold ends and a voltage `V`, with the
+  resistivity `rho0 (1 + a T)`: the temperature is
+  `(cos(m (x - L/2)) / cos(m L / 2) - 1) / a` with
+  `m = (2 / L) atan(V / (2 sqrt(rho0 k / a)))`.
 
 ## Further checks in the unit tests
 
@@ -80,7 +106,7 @@ Output of `atomsim validate` (CPU, version 0.1.0):
 | Uniaxial tension, free thermal expansion | exact displacement, stress and reaction |
 | Frequency response | amplification `1 / eta` at resonance; modal superposition agrees with the direct solution |
 | Electrostatics | parallel-plate capacitance and force; a dielectric slab in series; a floating plate at the divider potential; the moving mesh of a closing gap |
-| Heat | flux and convection in series; decay of a temperature profile with the thermal time constant |
+| Heat | flux and convection in series; decay of a temperature profile with the thermal time constant; a body cooling by radiation alone, `T0 (1 + 3 eps sigma A T0^3 t / (rho c V))^(-1/3)`; Kirchhoff's transform for a conductivity that follows the temperature |
 | Acoustics | a piston into a matched tube radiates `rho c v`; a plate on a spring loaded by a fluid column, displacement and pressure within 0.2 % of the analytic values |
 | Anchor loss | a rod radiating into a softer rod that ends in an absorbing layer: `Q = pi / ln(1/R)` within 3 % |
 

@@ -108,16 +108,21 @@ def static(model, fixed, loads, method="auto", tol=1e-8, max_iter=100000, device
 
 
 def modal(model, fixed=(), n_modes=6, shift_hz=None, prestress=(), method="auto", tol=1e-8, max_iter=100000,
-          thermoelastic=False, temperature=293.15, film=None, pml=None, device="auto"):
+          thermoelastic=False, temperature=293.15, film=None, pml=None, rotation=None, device="auto"):
     """Eigenfrequencies and mode shapes (unit modal mass).
 
     `prestress` is a list of static loads (residual stress, temperature,
     forces) whose stress stiffens or softens the modes. `thermoelastic`,
     `film` (a `SqueezeFilm`) and `pml` (absorbing layers: `{"thickness":
     [[lo, hi]] * 3, "strength": 6}`) add the quality factors of those losses.
+
+    `rotation` (rad/s, three components) gives in `rotating_frequencies` the
+    frequencies seen in a frame turning at that rate: the Coriolis force
+    splits degenerate pairs and the centrifugal force softens the modes.
     """
     study = {"type": "modal", "fixed": list(fixed), "n_modes": n_modes, "shift_hz": shift_hz, "prestress": list(prestress), "method": method,
-             "tol": tol, "max_iter": max_iter, "thermoelastic": thermoelastic, "temperature": temperature, "film": film, "pml": pml}
+             "tol": tol, "max_iter": max_iter, "thermoelastic": thermoelastic, "temperature": temperature, "film": film, "pml": pml,
+             "rotation": None if rotation is None else [float(v) for v in rotation]}
     return run(model, study, device)
 
 
@@ -244,17 +249,59 @@ def piezo_transient(model, terminals, signal, dt, steps=0, duration=None, volts=
     return run(model, study, device)
 
 
-def thermal(model, bcs, dt=None, steps=0, probes=None, device="auto"):
-    """Temperature field: steady, or transient from a uniform start with
-    time step `dt`. `bcs` is a list of dicts with `type` one of
-    `temperature`, `flux`, `convection`, `source`."""
-    return run(model, {"type": "thermal", "bcs": bcs, "dt": dt, "steps": steps, "probes": _probes(probes)}, device)
+def FixedTemperature(region, value=0.0):
+    """Boundary condition of a thermal study: the nodes of a region held at
+    a temperature."""
+    return {"type": "temperature", "region": region, "value": value}
 
 
-def joule(model, terminals, bcs, fixed=(), device="auto"):
+def HeatFlux(region, face, flux):
+    """Heat flux (W/m^2) into the body through its free faces facing `face`
+    ("x-", "x+", ...) in a region."""
+    return {"type": "flux", "region": region, "face": face, "flux": flux}
+
+
+def Convection(region, face, h, ambient=0.0):
+    """Convection `h (T - ambient)` on free faces, `h` in W/m^2/K."""
+    return {"type": "convection", "region": region, "face": face, "h": h, "ambient": ambient}
+
+
+def Radiation(region, face, ambient=0.0, emissivity=None):
+    """Radiation `emissivity sigma (T^4 - T_ambient^4)` from free faces to
+    surroundings at `ambient`. Without `emissivity` each face takes that of
+    its material."""
+    return {"type": "radiation", "region": region, "face": face, "ambient": ambient, "emissivity": emissivity}
+
+
+def HeatSource(region, power_density):
+    """Heat generated in the elements of a region (W/m^3)."""
+    return {"type": "source", "region": region, "power_density": power_density}
+
+
+def thermal(model, bcs, dt=None, steps=0, probes=None, initial=0.0, reference=None, device="auto"):
+    """Temperature field: steady, or transient from the uniform temperature
+    `initial` with time step `dt`.
+
+    `bcs` is a list of `FixedTemperature`, `HeatFlux`, `Convection`,
+    `Radiation` and `HeatSource` (dicts with `type` one of `temperature`,
+    `flux`, `convection`, `radiation`, `source`).
+
+    Temperatures are rises above 293.15 K, where the material properties are
+    given; `reference=0` makes them kelvin (`reference` is the absolute
+    temperature of the study's zero). Radiation, a thermal conductivity with
+    a temperature coefficient and a material with a `phase_change` make the
+    problem nonlinear: it is solved by Newton's method, in time by backward
+    Euler steps. With a material that melts the result has the
+    `liquid_fraction` at the end."""
+    return run(model, {"type": "thermal", "bcs": bcs, "dt": dt, "steps": steps, "probes": _probes(probes), "initial": initial, "reference": reference}, device)
+
+
+def joule(model, terminals, bcs, fixed=(), reference=None, device="auto"):
     """Thermal actuator chain: current between the terminals, Joule heat,
-    temperature and, with `fixed`, thermal expansion and stress."""
-    return run(model, {"type": "joule", "terminals": terminals, "bcs": bcs, "fixed": list(fixed)}, device)
+    temperature and, with `fixed`, thermal expansion and stress. Where a
+    resistivity has a temperature coefficient (`tc_resistivity`), current
+    and temperature are solved together. `reference` as in `thermal`."""
+    return run(model, {"type": "joule", "terminals": terminals, "bcs": bcs, "fixed": list(fixed), "reference": reference}, device)
 
 
 def acoustic_modal(model, n_modes=6, bcs=(), device="auto"):
@@ -280,3 +327,7 @@ def validate(device="auto", case=None, verbose=True):
         for r in rows:
             print(f"{r['name'] + (' [' + r['unit'] + ']' if r['unit'] else ''):<62} {r['value']:>14.6e} {r['reference']:>14.6e} {100 * r['error']:>8.3f}%  {'ok' if r['passed'] else 'FAILED'}")
     return rows
+
+
+# everything defined here is part of the package: studies, loads, boundary conditions
+__all__ = sorted(name for name, value in list(globals().items()) if not name.startswith("_") and callable(value) and getattr(value, "__module__", None) == __name__)

@@ -71,6 +71,18 @@ Piezoelectric matrices (C/m^2, poled along z):
 | `conductivity` | S/m | currents, Joule heat |
 | `thermal_conductivity`, `heat_capacity` | W/m/K, J/kg/K | heat, thermoelastic damping |
 | `expansion` | 1/K, three values | thermal strain |
-| `loss_factor` | | frequency-domain analyses |
+| `loss_factor` | | frequency-domain analyses: the stiffness is `c (1 + i eta)` |
+| `dielectric_loss`, `piezo_loss` | | piezoelectric frequency response: loss tangents of the permittivity and of the coupling |
+| `tc_stiffness` | 1/K and 1/K^2 | stiffness at the temperature of the model: `c (1 + a dT + b dT^2)` |
+| `tc_resistivity` | 1/K | resistivity `rho (1 + a dT)`: the model's temperature, and Joule heating solved with the temperature |
+| `tc_thermal_conductivity` | 1/K | thermal conductivity `k (1 + a dT)`: the model's temperature, and nonlinear conduction |
+| `emissivity` | | radiating faces |
+| `phase_change` | K, J/kg, K | melting temperature, latent heat and half width of the melting range |
 | `residual_stress` | Pa, six Voigt values | prestress |
 | `sound_speed`, `viscosity` | m/s, Pa s | acoustics |
+
+`dT` is the temperature above 293.15 K. The library gives no temperature
+coefficients: they depend on doping, orientation and film, so they are set
+per model, `am.materials.library("silicon", tc_stiffness=[-60e-6, 0.0])`.
+A material defined with `am.Material(name, ...)` takes every property of
+this table as a keyword.

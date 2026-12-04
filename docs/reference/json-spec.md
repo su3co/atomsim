@@ -51,7 +51,14 @@ Material fields (SI units, all optional): `density`, `stiffness` (6 x 6 Voigt
 matrix; absent for a fluid), `permittivity` (3 x 3, relative), `piezo` (3 x 6
 e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,
 `heat_capacity`, `expansion` (three values), `loss_factor`, `residual_stress`
-(six values), `sound_speed`, `viscosity`.
+(six values), `sound_speed`, `viscosity`, `dielectric_loss`, `piezo_loss`,
+`tc_stiffness` (two values), `tc_resistivity`, `tc_thermal_conductivity`,
+`emissivity`, `phase_change` (melting temperature, latent heat, half width
+of the melting range). The [materials page](../modules/materials.md) has
+units and meaning.
+
+A model may have a `temperature` (K): the materials are then taken at that
+temperature through their temperature coefficients.
 
 A region is `{"min": [...], "max": [...], "material": "name"}`, each field
 optional.
@@ -61,7 +68,7 @@ optional.
 | `type` | Fields (defaults in parentheses) |
 |---|---|
 | `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `tol` (1e-8), `max_iter` |
-| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film`, `pml` |
+| `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `thermoelastic` (false), `temperature` (293.15), `film`, `pml`, `rotation` (three rates in rad/s) |
 | `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields` |
 | `transient` | `fixed`, `loads`, `signal`, `steps` or `duration`, `method` (`explicit`, `implicit`), `cfl` (0.9), `dt`, `absorbing`, `damping` (`{"alpha", "beta"}`, implicit), `probes`, `snapshots` |
 | `electrostatics` | `terminals`, `domain` |
@@ -69,8 +76,8 @@ optional.
 | `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads` |
 | `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells) |
 | `piezo` | `analysis` (`static`, `modal`, `admittance`, `transient`), `fixed`, `terminals`, `loads`, `n_modes`, `port`, `shift_hz`, `freqs`, `damping`, `probes`, `fields`; for `transient`: `signal`, `volts`, `dt`, `steps` or `duration`, `snapshots` |
-| `thermal` | `bcs`, `dt`, `steps`, `probes` |
-| `joule` | `terminals`, `bcs`, `fixed` |
+| `thermal` | `bcs`, `dt`, `steps`, `probes`, `initial` (0), `reference` (293.15: the absolute temperature of the study's zero) |
+| `joule` | `terminals`, `bcs`, `fixed`, `reference` |
 | `acoustic` | `analysis` (`modal`, `harmonic`), `bcs`, `n_modes`, `freqs`, `structure`, `fixed`, `loads`, `damping`, `probes`, `fields` |
 
 Constraints: `{"region": {...}, "dofs": "xyz", "value": [0, 0, 0]}`.
@@ -87,7 +94,8 @@ Signals (`type`): `step`, `sine` (`freq`, `ramp`), `tone_burst` (`freq`,
 
 Thermal conditions (`type`): `temperature` (`region`, `value`), `flux`
 (`region`, `face`, `flux`), `convection` (`region`, `face`, `h`, `ambient`),
-`source` (`region`, `power_density`).
+`radiation` (`region`, `face`, `ambient`, `emissivity`: without it that of
+the material), `source` (`region`, `power_density`).
 
 Acoustic conditions (`type`): `radiation` (`region`, `face`), `impedance`
 (`region`, `face`, `z`), `pressure` (`region`, `value`), `acceleration`

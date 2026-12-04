@@ -69,6 +69,10 @@ pub struct ModelSpec {
     /// Cells filled to less than this fraction are left empty.
     #[serde(default = "default_min_fill")]
     pub min_fill: f64,
+    /// The temperature (K) at which the properties of the materials are
+    /// taken, through their temperature coefficients; 293.15 K without it.
+    #[serde(default)]
+    pub temperature: Option<f64>,
 }
 
 /// A voxelised model.
@@ -98,6 +102,9 @@ impl Model {
             };
             m.name = b.material.clone();
             m.check()?;
+            if let Some(t) = spec.temperature {
+                m = m.at_temperature(t);
+            }
             materials.push(m);
             ids.insert(b.material.clone(), materials.len() as u16);
         }

@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating"]
 }
 
 /// Run one case (see [`names`]).
@@ -257,6 +257,122 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let phi = out.arrays["modes"].data[2];
             vec![chk("squeeze-film Q of a plate on a spring (Reynolds series)", fi(&out, "q_film", 0), w1 / (c * phi * phi), 0.03, "")]
         }
+        "piezo-loss" => {
+            // a column of PZT-5H in thickness strain, far below its resonance: a lossy capacitor
+            let (tan_e, tan_p, eta, tt, a, freq) = (0.02, 0.015, 0.01, 2e-6, 0.5e-6, 1e3);
+            let m = library("pzt5h").unwrap();
+            let mut lossy = serde_json::to_value(&m)?;
+            lossy["dielectric_loss"] = tan_e.into();
+            lossy["piezo_loss"] = tan_p.into();
+            lossy["loss_factor"] = eta.into();
+            let out = run_json(
+                &format!(
+                    r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{a},{a},{tt}], "cell": [{a}, {a}, {h}]}}, "materials": {{"lossy": {lossy}}},
+                                    "bodies": [{{"type": "box", "min": [0,0,0], "max": [{a},{a},{tt}], "material": "lossy"}}]}},
+                        "study": {{"type": "piezo", "analysis": "admittance", "freqs": [{freq}], "port": 1, "fixed": [{{"dofs": "xy"}}, {{"region": {{"min": [-1,-1,0], "max": [1,1,0]}}, "dofs": "z"}}],
+                                   "terminals": [{{"name": "bottom", "region": {{"min": [-1,-1,0], "max": [1,1,0]}}}}, {{"name": "top", "region": {{"min": [-1,-1,{tt}], "max": [1,1,{tt}]}}}}]}}}}"#,
+                    h = tt / 4.0
+                ),
+                dev,
+                is_gpu,
+            )?;
+            let y = &out.arrays["admittance"].data;
+            let (c33, e33, eps33) = (m.stiffness.unwrap()[2][2], m.piezo.unwrap()[2][2], m.permittivity[2][2] * EPS0);
+            let k2 = e33 * e33 / (c33 * eps33);
+            // to first order in the tangents; the complex closed form is in the unit test, to nine digits
+            vec![
+                chk("capacitance of a clamped piezoelectric column", y[1] / (2.0 * PI * freq), (eps33 + e33 * e33 / c33) * a * a / tt, 1e-3, "F"),
+                chk("its loss tangent with dielectric, coupling and mechanical loss", y[0] / y[1], (tan_e + k2 * (2.0 * tan_p + eta)) / (1.0 + k2), 2e-3, ""),
+            ]
+        }
+        "rotating-frame" => {
+            // a square bar clamped at one end, turning about its axis at 5 % of its bending frequency
+            let stub = beam.replace(&format!("{l}"), "4e-05").replace(&format!("{w}"), &format!("{t}")).replace("\"cell\": [2.5e-6, 5e-6, 1e-6]", "\"cell\": [2e-6, 1e-6, 1e-6]");
+            let still = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "modal", "method": "direct", "n_modes": 2, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+            let f0 = fi(&still, "frequencies", 0);
+            let turn = 0.05 * f0;
+            let out = run_json(&format!(r#"{{"model": {stub}, "study": {{"type": "modal", "method": "direct", "n_modes": 2, "fixed": {clamp}, "rotation": [{}, 0, 0]}}}}"#, 2.0 * PI * turn), dev, is_gpu)?;
+            vec![chk("backward whirl of a bar turning about its axis", fi(&out, "rotating_frequencies", 0), f0 - turn, 2e-4, "Hz"), chk("forward whirl", fi(&out, "rotating_frequencies", 1), f0 + turn, 2e-4, "Hz")]
+        }
+        "heat-radiation" | "melting-front" | "self-heating" => {
+            let (lb, wb, kap, cp, rho_b, sig) = (100e-6, 4e-6, 30.0, 700.0, 2320.0, 5e4);
+            let bar = |n: usize, more: &str| {
+                format!(
+                    r#"{{"grid": {{"min": [0,0,0], "max": [{lb},{wb},{wb}], "cell": [{h}, {wb}, {wb}]}},
+                        "materials": {{"m0": {{"density": {rho_b}, "conductivity": {sig}, "thermal_conductivity": {kap}, "heat_capacity": {cp}{more},
+                                              "stiffness": [[1.6e11,0,0,0,0,0],[0,1.6e11,0,0,0,0],[0,0,1.6e11,0,0,0],[0,0,0,8e10,0,0],[0,0,0,0,8e10,0],[0,0,0,0,0,8e10]]}}}},
+                        "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lb},{wb},{wb}], "material": "m0"}}]}}"#,
+                    h = lb / n as f64
+                )
+            };
+            let (x0, x1) = (r#"{"min": [0,-1,-1], "max": [0,1,1]}"#.to_string(), format!(r#"{{"min": [{lb},-1,-1], "max": [{lb},1,1]}}"#));
+            match name {
+                "heat-radiation" => {
+                    // a flux into one end leaves the other by radiation into surroundings at 300 K (temperatures in kelvin)
+                    let (q, eps, amb) = (1e4f64, 0.8f64, 300.0f64);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "thermal", "reference": 0, "bcs": [{{"type": "flux", "region": {x0}, "face": "x-", "flux": {q}}},
+                                {{"type": "radiation", "region": {x1}, "face": "x+", "ambient": {amb}}}]}}}}"#,
+                            m = bar(10, &format!(r#", "emissivity": {eps}"#))
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let end: f64 = (q / (eps * crate::material::SIGMA_SB) + amb.powi(4)).powf(0.25);
+                    vec![chk("temperature of an end that radiates a heat flux away", f(&out, "max_temperature"), end + q * lb / kap, 1e-6, "K")]
+                }
+                "melting-front" => {
+                    // a solid at its melting point, one wall suddenly 10 K hotter (Stefan's problem)
+                    let (wall, latent, half, n, steps) = (10.0, 14000.0, 0.05, 100usize, 400usize);
+                    let erf = |x: f64| {
+                        let m = 2000;
+                        let h = x / m as f64;
+                        2.0 / PI.sqrt() * h / 3.0 * (0..=m).map(|i| (-(i as f64 * h).powi(2)).exp() * if i == 0 || i == m { 1.0 } else if i % 2 == 1 { 4.0 } else { 2.0 }).sum::<f64>()
+                    };
+                    let (mut lo, mut hi) = (0.0f64, 2.0f64);
+                    for _ in 0..80 {
+                        let mid = 0.5 * (lo + hi);
+                        if mid * (mid * mid).exp() * erf(mid) < cp * wall / latent / PI.sqrt() { lo = mid } else { hi = mid }
+                    }
+                    let lambda = 0.5 * (lo + hi);
+                    let alpha = kap / (rho_b * cp);
+                    let time = (0.4 * lb / (2.0 * lambda)).powi(2) / alpha;
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "thermal", "dt": {dt}, "steps": {steps}, "initial": {start}, "bcs": [{{"type": "temperature", "region": {x0}, "value": {wall}}}]}}}}"#,
+                            m = bar(n, &format!(r#", "phase_change": [{}, {latent}, {half}]"#, crate::material::T_REF)),
+                            dt = time / steps as f64,
+                            start = -half
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    // molten length: half a cell at the wall and a cell for every node behind it (four nodes to a section)
+                    let molten = (out.arrays["liquid_fraction"].data.iter().sum::<f64>() / 4.0 - 0.5) * lb / n as f64;
+                    vec![chk("position of a melting front (Stefan)", molten, 2.0 * lambda * (alpha * time).sqrt(), 0.02, "m")]
+                }
+                _ => {
+                    // a bar between cold ends and 1 V whose resistance rises by 0.39 % per kelvin
+                    let (v, a) = (1.0f64, 3.9e-3f64);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {m}, "study": {{"type": "joule",
+                                "terminals": [{{"name": "a", "region": {x0}, "voltage": {v}}}, {{"name": "b", "region": {x1}, "voltage": 0}}],
+                                "bcs": [{{"type": "temperature", "region": {x0}, "value": 0}}, {{"type": "temperature", "region": {x1}, "value": 0}}]}}}}"#,
+                            m = bar(40, &format!(r#", "tc_resistivity": {a}"#))
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let mm = 2.0 / lb * (v / (2.0 * (kap / (sig * a)).sqrt())).atan();
+                    vec![
+                        chk("peak temperature of a resistor that heats itself", f(&out, "max_temperature"), (1.0 / (mm * lb / 2.0).cos() - 1.0) / a, 1e-3, "K"),
+                        chk("its current", fi(&out, "currents", 0).abs(), mm * (kap * sig / a).sqrt() * wb * wb, 1e-3, "A"),
+                    ]
+                }
+            }
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -285,6 +401,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 18);
+        assert_eq!(checks, 26);
     }
 }

@@ -511,6 +511,64 @@ impl<'m> Mech<'m> {
         g
     }
 
+    /// Frequencies (Hz, ascending) of the modes in a frame that turns at the
+    /// constant rate `omega` (rad/s): the modes at rest coupled by the
+    /// Coriolis force `-2 rho omega x v` and softened by the centrifugal one
+    /// `-rho omega x (omega x u)`, within the space the modes span. Two
+    /// degenerate modes at `f0` that move one mass along two axes across
+    /// `omega` become `f0 - |omega| / 2 pi` and `f0 + |omega| / 2 pi`. A mode
+    /// that the rotation makes unstable is reported at zero. (The stress of
+    /// the steady centrifugal load is a prestress like any other: give the
+    /// modal study that load to include its stiffening.)
+    pub fn rotating(&self, modes: &ModalResult, omega: [f64; 3]) -> Result<Vec<f64>> {
+        let n = modes.shapes.len();
+        let dot3 = |c: &[f64]| omega[0] * c[0] + omega[1] * c[1] + omega[2] * c[2];
+        let w2 = dot3(&omega);
+        // the component of each mode along omega, in the x slot of a lattice vector (the mass operator is the same for every component)
+        let along: Vec<Vec<f64>> = modes
+            .shapes
+            .iter()
+            .map(|s| {
+                let mut v = vec![0.0; s.len()];
+                for (d, c) in v.chunks_mut(3).zip(s.chunks(3)) {
+                    d[0] = dot3(c);
+                }
+                v
+            })
+            .collect();
+        let m_along: Vec<Vec<f64>> = along.iter().map(|v| self.m.apply_vec(v)).collect();
+        // q'' + 2 G q' + K q = 0 with G_ij = integral rho phi_i . (omega x phi_j) = -omega . g_ij
+        // and K_ij = lambda_i delta_ij - integral rho (omega x phi_i) . (omega x phi_j)
+        let (mut g, mut k) = (vec![0.0; n * n], vec![0.0; n * n]);
+        for i in 0..n {
+            for j in 0..n {
+                if i != j {
+                    g[i * n + j] = -dot3(&self.coriolis(&modes.shapes[i], &modes.shapes[j]));
+                }
+                let both: f64 = along[i].iter().zip(&m_along[j]).map(|(a, b)| a * b).sum();
+                k[i * n + j] = if i == j { modes.lambda[i] - w2 } else { 0.0 } + both;
+            }
+        }
+        // first order: d/dt (q, q') = [0 I; -K -2G] (q, q'), with the time in units of 1 / scale
+        // (unscaled, the entries span fourteen orders of magnitude and the eigenvalues lose their digits)
+        let scale = modes.lambda.iter().fold(w2, |m, l| m.max(l.abs())).sqrt().max(1e-300);
+        let a = faer::Mat::<f64>::from_fn(2 * n, 2 * n, |r, c| match (r < n, c < n) {
+            (true, true) => 0.0,
+            (true, false) => (r == c - n) as u8 as f64,
+            (false, true) => -k[(r - n) * n + c] / (scale * scale),
+            (false, false) => -2.0 * g[(r - n) * n + (c - n)] / scale,
+        });
+        let ev = a.eigenvalues().map_err(|e| anyhow::anyhow!("the eigenvalues of the rotating modes: {e:?}"))?;
+        // pairs +- i w; a real pair is a mode the rotation has made unstable
+        let mut f: Vec<f64> = ev.iter().filter(|e| e.im > 1e-9).map(|e| e.im * scale / (2.0 * std::f64::consts::PI)).collect();
+        f.sort_by(|a, b| a.total_cmp(b));
+        while f.len() < n {
+            f.insert(0, 0.0);
+        }
+        f.truncate(n);
+        Ok(f)
+    }
+
     /// Participation of a displacement field in a rigid translation along
     /// each axis, `integral rho a . e dV`: an acceleration `acc` of the frame
     /// puts the force `-(participation . acc)` on a mode of unit modal mass.
@@ -807,6 +865,7 @@ mod tests {
             materials,
             bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [l, w, t] }, material: "m".into() }],
             min_fill: 1e-3,
+            temperature: None,
         })
         .unwrap()
     }
@@ -871,6 +930,33 @@ mod tests {
         // participation: the mass along the direction of a unit translation
         let px = mech.participation(&ux);
         assert!((px[0] - mass).abs() < 1e-12 * mass && px[1].abs() < 1e-24 && px[2].abs() < 1e-24, "{px:?}");
+    }
+
+    #[test]
+    fn modes_in_a_rotating_frame() {
+        // A square bar clamped at one end, turning about its own axis: its two first bending modes, degenerate at f0,
+        // become f0 - W / 2 pi and f0 + W / 2 pi (each moves the bar across the axis: the Coriolis force couples them
+        // with unit gain and the centrifugal force softens both by W^2).
+        let (l, a) = (40e-6, 2e-6);
+        let model = beam_model(l, a, a, [20, 2, 2], Material::isotropic("m", 160e9, 0.2, 2320.0));
+        let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
+        let modes = mech.modal(2, None, None).unwrap();
+        let f0 = modes.freqs[0];
+        assert!((modes.freqs[1] - f0).abs() < 1e-6 * f0, "{:?}", modes.freqs);
+        let w = 0.05 * 2.0 * std::f64::consts::PI * f0;
+        let f = mech.rotating(&modes, [w, 0.0, 0.0]).unwrap();
+        let df = w / (2.0 * std::f64::consts::PI);
+        // (to 1e-4: a bending mode also turns the cross-sections, so its angular gain is 0.999, not 1)
+        assert!((f[0] - (f0 - df)).abs() < 1e-4 * f0 && (f[1] - (f0 + df)).abs() < 1e-4 * f0, "{f:?} against {} and {}", f0 - df, f0 + df);
+        // turning about an axis across the bar: the mode that moves along the axis keeps its frequency,
+        // the other is softened to sqrt(f0^2 - (W / 2 pi)^2) (no Coriolis coupling between them: both lie in the plane across... of one normal)
+        let across = mech.rotating(&modes, [0.0, w, 0.0]).unwrap();
+        let soft = (f0 * f0 - df * df).sqrt();
+        // (the bending modes also move the bar slightly along its axis, to second order: a looser comparison)
+        assert!((across[0] - soft).abs() < 1e-3 * f0 && (across[1] - f0).abs() < 1e-3 * f0, "{across:?} against {soft} and {f0}");
+        // no rotation, no change
+        let still = mech.rotating(&modes, [0.0; 3]).unwrap();
+        assert!((still[0] - f0).abs() < 1e-9 * f0 && (still[1] - f0).abs() < 1e-6 * f0);
     }
 
     #[test]

@@ -149,6 +149,10 @@ pub enum Study {
         pml: Option<Pml>,
         #[serde(default = "yes")]
         incompatible: bool,
+        /// Rotation rate of the frame (rad/s, a vector): the frequencies with
+        /// the Coriolis and centrifugal terms are returned beside the modes.
+        #[serde(default)]
+        rotation: Option<[f64; 3]>,
     },
     /// Frequency response to harmonic loads.
     Harmonic {
@@ -314,7 +318,8 @@ pub enum Study {
         #[serde(default)]
         snapshots: Vec<usize>,
     },
-    /// Steady or transient heat conduction.
+    /// Steady or transient heat conduction, with convection, radiation,
+    /// conductivities that follow the temperature and melting.
     Thermal {
         bcs: Vec<ThermalBc>,
         /// Transient: time step (s) and number of steps from a uniform start.
@@ -324,9 +329,18 @@ pub enum Study {
         steps: usize,
         #[serde(default)]
         probes: Vec<Probe>,
+        /// Transient: the uniform temperature at the start.
+        #[serde(default)]
+        initial: f64,
+        /// The absolute temperature (K) that the zero of the study's
+        /// temperatures stands for. Without it 293.15: the temperatures are
+        /// rises above the reference of the materials. 0: they are kelvin.
+        #[serde(default)]
+        reference: Option<f64>,
     },
     /// Electro-thermo-mechanical chain: current flow, Joule heat,
-    /// temperature, thermal expansion.
+    /// temperature, thermal expansion. With a temperature coefficient of
+    /// the resistivity, current and temperature are solved together.
     Joule {
         terminals: Vec<Terminal>,
         bcs: Vec<ThermalBc>,
@@ -334,6 +348,9 @@ pub enum Study {
         fixed: Vec<Fixed>,
         #[serde(default = "yes")]
         incompatible: bool,
+        /// As in the thermal study.
+        #[serde(default)]
+        reference: Option<f64>,
     },
     /// Acoustics: `modal` or `harmonic`, alone or coupled to the structure.
     Acoustic {
@@ -502,7 +519,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.nodal("displacement", &r.u, 3);
             out.nodal("reactions", &r.reactions, 3);
         }
-        Study::Modal { fixed, n_modes, shift_hz, prestress, method, tol, max_iter, thermoelastic, temperature, film, pml, incompatible } => {
+        Study::Modal { fixed, n_modes, shift_hz, prestress, method, tol, max_iter, thermoelastic, temperature, film, pml, incompatible, rotation } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let stress = if prestress.is_empty() {
                 None
@@ -518,6 +535,9 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             let modes = if on_device && stress.is_none() && shift_hz.is_none() { mech.modal_on(dev, *n_modes, tol.max(1e-9), *max_iter)? } else { mech.modal(*n_modes, *shift_hz, stress.as_deref())? };
             modal_meta(&mut out, &modes);
             out.set("lambda", json!(modes.lambda));
+            if let Some(w) = rotation {
+                out.set("rotating_frequencies", json!(mech.rotating(&modes, *w)?));
+            }
             if let Some(info) = &modes.info {
                 // the block eigen-solver: how far it went
                 out.set("iterations", json!(info.iterations));
@@ -916,19 +936,22 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 other => bail!("piezo analysis {other:?}: use static, modal, admittance or transient"),
             }
         }
-        Study::Thermal { bcs, dt, steps, probes } => {
-            let th = Thermal::new(&model)?;
+        Study::Thermal { bcs, dt, steps, probes, initial, reference } => {
+            let mut th = Thermal::new(&model)?;
+            if let Some(r) = reference {
+                th.reference = *r;
+            }
             match dt {
                 None => {
                     let t = th.solve_steady(bcs, None)?;
-                    out.set("max_temperature", json!(t.iter().fold(f64::NEG_INFINITY, |m, v| m.max(*v))));
+                    out.set("max_temperature", json!(t.iter().zip(&th.active).filter(|(_, a)| **a).fold(f64::NEG_INFINITY, |m, (v, _)| m.max(*v))));
                     out.nodal("temperature", &t, 1);
                 }
                 Some(dt) => {
                     let pn = probe_nodes(&model, probes, Some(&th.active))?;
                     let mut series = vec![vec![]; probes.len()];
                     let mut last = vec![];
-                    th.solve_transient(bcs, None, &vec![0.0; model.grid.n_nodes()], *dt, *steps, 1.0, &mut |s, _, f| {
+                    th.solve_transient(bcs, None, &vec![*initial; model.grid.n_nodes()], *dt, *steps, 1.0, &mut |s, _, f| {
                         for (p, nodes) in pn.iter().enumerate() {
                             series[p].push(nodes.iter().map(|n| f[*n]).sum::<f64>() / nodes.len() as f64);
                         }
@@ -940,13 +963,21 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                         out.arrays.insert(format!("probe_{}", p.name), Array { shape: vec![*steps], data: s });
                     }
                     out.arrays.insert("time".into(), Array { shape: vec![*steps], data: (1..=*steps).map(|s| s as f64 * dt).collect() });
+                    out.set("max_temperature", json!(last.iter().zip(&th.active).filter(|(_, a)| **a).fold(f64::NEG_INFINITY, |m, (v, _)| m.max(*v))));
+                    if th.melts() {
+                        out.nodal("liquid_fraction", &th.liquid_fraction(&last), 1);
+                    }
                     out.nodal("temperature", &last, 1);
                 }
             }
         }
-        Study::Joule { terminals, bcs, fixed, incompatible } => {
+        Study::Joule { terminals, bcs, fixed, incompatible, reference } => {
             let cond = Conduction::new(&model, terminals)?;
-            let cs = cond.solve()?;
+            let mut th = Thermal::new(&model)?;
+            if let Some(r) = reference {
+                th.reference = *r;
+            }
+            let (cs, t) = crate::thermal::joule_steady(&cond, &th, bcs)?;
             out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
             out.set("currents", json!(cs.currents));
             out.set("power", json!(cs.power));
@@ -955,9 +986,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             if imax > 0.0 {
                 out.set("resistance", json!(dv / imax));
             }
-            let th = Thermal::new(&model)?;
-            let t = th.solve_steady(bcs, Some(&cs.heat))?;
-            out.set("max_temperature", json!(t.iter().fold(f64::NEG_INFINITY, |m, v| m.max(*v))));
+            out.set("max_temperature", json!(t.iter().zip(&th.active).filter(|(_, a)| **a).fold(f64::NEG_INFINITY, |m, (v, _)| m.max(*v))));
             out.nodal("potential", &cs.v, 1);
             out.elem_scalar("heat", &cs.heat);
             out.nodal("temperature", &t, 1);

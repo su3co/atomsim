@@ -31,6 +31,9 @@ pub struct Piezo<'a, 'm> {
     pub active: Vec<bool>,
     /// Terminal of each node (-1: none).
     pub term: Vec<i32>,
+    /// The coupling and the dielectric stiffness times the loss tangents of
+    /// their materials (when a material has one).
+    losses: Option<(BlockOp<f64>, BlockOp<f64>, BlockOp<f64>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -81,6 +84,20 @@ impl<'a, 'm> Piezo<'a, 'm> {
             bail!("the model has no piezoelectric material");
         }
         let (_, kpp_t) = build_table(grid, &mech.classes, key, |h, m| brick(h, m).kpp);
+        // the same blocks times the loss tangents of each material: the imaginary parts of the permittivity and of the coupling
+        let (_, kpp_loss_t) = build_table(grid, &mech.classes, key, |h, m| brick(h, m).kpp.iter().map(|v| v * model.materials[m as usize - 1].dielectric_loss).collect());
+        let (_, kup_loss_t) = build_table(grid, &mech.classes, key, |h, m| brick(h, m).kup.iter().map(|v| v * model.materials[m as usize - 1].piezo_loss).collect());
+        let (_, kpu_loss_t) = build_table(grid, &mech.classes, key, |h, m| {
+            let k = brick(h, m).kup;
+            let tan = model.materials[m as usize - 1].piezo_loss;
+            let mut t = vec![0.0; 8 * 24];
+            for r in 0..24 {
+                for c in 0..8 {
+                    t[c * 24 + r] = k[r * 8 + c] * tan;
+                }
+            }
+            t
+        });
         let (_, kpu_t) = build_table(grid, &mech.classes, key, |h, m| {
             let k = brick(h, m).kup;
             let mut t = vec![0.0; 8 * 24];
@@ -95,6 +112,10 @@ impl<'a, 'm> Piezo<'a, 'm> {
         let nn = grid.nn();
         let kup = BlockOp { nn, dr: 3, dc: 1, kron: false, eidx: eidx.clone(), escale: escale.clone(), table: kup_t };
         let kpu = BlockOp { nn, dr: 1, dc: 3, kron: false, eidx: eidx.clone(), escale: escale.clone(), table: kpu_t };
+        let lossy = model.materials.iter().any(|m| m.piezo.is_some() && (m.dielectric_loss != 0.0 || m.piezo_loss != 0.0));
+        let kpp_loss = BlockOp { nn, dr: 1, dc: 1, kron: false, eidx: eidx.clone(), escale: escale.clone(), table: kpp_loss_t };
+        let kup_loss = BlockOp { nn, dr: 3, dc: 1, kron: false, eidx: eidx.clone(), escale: escale.clone(), table: kup_loss_t };
+        let kpu_loss = BlockOp { nn, dr: 1, dc: 3, kron: false, eidx: eidx.clone(), escale: escale.clone(), table: kpu_loss_t };
         let kpp = BlockOp { nn, dr: 1, dc: 1, kron: false, eidx, escale, table: kpp_t };
         let active = active_nodes(grid, &kpp.eidx);
         let mut term = vec![-1i32; grid.n_nodes()];
@@ -107,7 +128,7 @@ impl<'a, 'm> Piezo<'a, 'm> {
                 term[n] = t as i32;
             }
         }
-        Ok(Piezo { mech, terminals: terminals.to_vec(), kup, kpu, kpp, active, term })
+        Ok(Piezo { mech, terminals: terminals.to_vec(), kup, kpu, kpp, active, term, losses: lossy.then_some((kup_loss, kpu_loss, kpp_loss)) })
     }
 
     fn layout(&self, floating: &[bool]) -> Layout {
@@ -216,6 +237,24 @@ impl<'a, 'm> Piezo<'a, 'm> {
         self.terminals.iter().map(|t| t.floating).collect()
     }
 
+    /// The charge on terminal `port` that the fields `(u, phi)` give through
+    /// the blocks times the loss tangents (as `charges` does through the
+    /// blocks themselves).
+    fn loss_charge(&self, u: &[f64], phi: &[f64], port: usize) -> f64 {
+        let Some((_, kpu_l, kpp_l)) = &self.losses else { return 0.0 };
+        // residual of the potential equation through the primed blocks: Kpu' u - Kpp' phi
+        let mut rp = kpu_l.apply_vec(u);
+        let c = kpp_l.apply_vec(phi);
+        let mut q = 0.0;
+        for i in 0..rp.len() {
+            rp[i] -= c[i];
+            if self.term[i] == port as i32 {
+                q -= rp[i];
+            }
+        }
+        q
+    }
+
     /// Static solution under the mechanical load `f` (lattice vector) with
     /// the terminals at their voltages (floating ones follow).
     pub fn solve_static(&self, f: &[f64]) -> Result<PiezoSolution> {
@@ -303,7 +342,7 @@ impl<'a, 'm> Piezo<'a, 'm> {
             let zero = Csr::<f64>::zeros(lay.np, lay.np);
             bmat(&[vec![Some(m), None], vec![None, Some(&zero)]], &[lay.nu, lay.np], &[lay.nu, lay.np])
         };
-        let (kloss, kreal) = (pad(&kloss), pad(&kreal));
+        let (mut kloss, kreal) = (pad(&kloss), pad(&kreal));
         let n = self.active.len();
         let mut phi0 = vec![0.0; n];
         for i in 0..n {
@@ -313,7 +352,25 @@ impl<'a, 'm> Piezo<'a, 'm> {
         }
         let u0 = vec![0.0; mech.n_lattice()];
         let (ru, rp) = self.residual(&u0, &phi0);
-        let rhs: Vec<Complex64> = self.gather(&lay, &ru.iter().map(|v| -v).collect::<Vec<_>>(), &rp.iter().map(|v| -v).collect::<Vec<_>>()).iter().map(|v| Complex64::new(*v, 0.0)).collect();
+        let mut rhs: Vec<Complex64> = self.gather(&lay, &ru.iter().map(|v| -v).collect::<Vec<_>>(), &rp.iter().map(|v| -v).collect::<Vec<_>>()).iter().map(|v| Complex64::new(*v, 0.0)).collect();
+        // Dielectric and piezoelectric loss: eps (1 - i tan_e) and e (1 - i tan_p). The coupled matrix
+        // [Kuu Kup; Kpu -Kpp] gains the imaginary part [0 -Kup'; -Kpu' +Kpp'] (primes: times the tangents),
+        // and so does the load of the volt on the port.
+        if let Some((kup_l, kpu_l, kpp_l)) = &self.losses {
+            let kup = kup_l.assemble(&mech.map, &lay.sep, lay.nu, lay.nsep).scaled(-1.0);
+            let kpu = kpu_l.assemble(&lay.sep, &mech.map, lay.nsep, lay.nu).scaled(-1.0);
+            let kpp = kpp_l.assemble(&lay.sep, &lay.sep, lay.nsep, lay.nsep);
+            let zero = Csr::<f64>::zeros(lay.nu, lay.nu);
+            let im = bmat(&[vec![Some(&zero), Some(&kup)], vec![Some(&kpu), Some(&kpp)]], &[lay.nu, lay.nsep], &[lay.nu, lay.nsep]);
+            let map: Vec<usize> = (0..lay.nu).chain(lay.merge.iter().copied()).collect();
+            kloss = kloss.add_scaled(1.0, &im.merged(&map, nt), 1.0);
+            // imaginary part of the residual of (u0 = 0, phi0): (-Kup' phi0, +Kpp' phi0); the load is minus the residual
+            let fu: Vec<f64> = kup_l.apply_vec(&phi0);
+            let fp: Vec<f64> = kpp_l.apply_vec(&phi0).iter().map(|v| -v).collect();
+            for (r, im) in rhs.iter_mut().zip(self.gather(&lay, &fu, &fp)) {
+                r.im = im;
+            }
+        }
         let one = Complex64::new(1.0, 0.0);
         let mut y = vec![];
         for (i, fr) in freqs.iter().enumerate() {
@@ -329,7 +386,12 @@ impl<'a, 'm> Piezo<'a, 'm> {
             let mut ui = vec![0.0; ur.len()];
             let mut pi = vec![0.0; n];
             self.scatter(&lay, &xi, &mut ui, &mut pi);
-            let q = Complex64::new(self.charges(&ur, &pr)[port], self.charges(&ui, &pi)[port]);
+            let mut q = Complex64::new(self.charges(&ur, &pr)[port], self.charges(&ui, &pi)[port]);
+            if self.losses.is_some() {
+                // the lossy part of the charge: minus i times the charge of the fields through the primed blocks
+                let (lr, li) = (self.loss_charge(&ur, &pr, port), self.loss_charge(&ui, &pi, port));
+                q += Complex64::new(li, -lr);
+            }
             y.push(Complex64::new(0.0, w) * q);
             let uc: Vec<Complex64> = ur.iter().zip(&ui).map(|(a, b)| Complex64::new(*a, *b)).collect();
             visit(i, &uc);
@@ -440,6 +502,7 @@ mod tests {
             materials: BTreeMap::new(),
             bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [a, a, T] }, material: "pzt5h".into() }],
             min_fill: 1e-3,
+            temperature: None,
         })
         .unwrap()
     }
@@ -608,5 +671,42 @@ mod tests {
             // the current into the port is the admittance times the voltage
             assert!((current - y[0].norm()).abs() < 2.0 * tol * y[0].norm(), "f = {ratio} f1: current {current} against {}", y[0].norm());
         }
+    }
+
+    #[test]
+    fn dielectric_and_piezoelectric_loss_in_the_admittance() {
+        // A column in one-dimensional thickness strain, far below its resonance: a capacitor of
+        // (eps + e^2 / c) A / t with eps (1 - i tan_e), e (1 - i tan_p) and c (1 + i eta).
+        let (tan_e, tan_p, eta) = (0.02, 0.015, 0.01);
+        let mut pzt = library("pzt5h").unwrap();
+        pzt.dielectric_loss = tan_e;
+        pzt.piezo_loss = tan_p;
+        pzt.loss_factor = eta;
+        let (c33, e33, eps33) = (pzt.stiffness.unwrap()[2][2], pzt.piezo.unwrap()[2][2], pzt.permittivity[2][2] * EPS0);
+        let model = Model::build(&ModelSpec {
+            grid: GridSpec::Auto { min: [0.0; 3], max: [A, A, T], cell: CellSize::PerAxis([A / 2.0, A / 2.0, T / 4.0]), snap: true },
+            materials: BTreeMap::from([("lossy".to_string(), pzt)]),
+            bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [A, A, T] }, material: "lossy".into() }],
+            min_fill: 1e-3,
+            temperature: None,
+        })
+        .unwrap();
+        let fixed = [Fixed::along(Region::all(), "xy"), Fixed::along(Region::boxed([-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]), "z")];
+        let mech = Mech::new(&model, &fixed, true).unwrap();
+        let pz = Piezo::new(&mech, &electrodes(0.0)).unwrap();
+        let f = 1e3;
+        let w = 2.0 * std::f64::consts::PI * f;
+        let y = pz.admittance(1, &[f], Damping::default(), &mut |_, _| {}).unwrap()[0];
+        let one = Complex64::new(1.0, 0.0);
+        let i = Complex64::new(0.0, 1.0);
+        let e = e33 * (one - i * tan_p);
+        let cap = (eps33 * (one - i * tan_e) + e * e / (c33 * (one + i * eta))) * (A * A / T);
+        let want = i * w * cap;
+        assert!((y - want).norm() < 1e-9 * want.norm(), "{y} against {want}");
+        assert!(y.re > 0.0, "a lossy capacitor takes power: {y}");
+        // the loss angle: the dielectric one, and through the motion those of the coupling and of the stiffness, weighted by e^2 / (c eps)
+        let k2 = e33 * e33 / (c33 * eps33);
+        let expected = (tan_e + k2 * (2.0 * tan_p + eta)) / (1.0 + k2);
+        assert!((y.re / y.im - expected).abs() < 2e-3 * expected, "loss angle {} against {expected}", y.re / y.im);
     }
 }

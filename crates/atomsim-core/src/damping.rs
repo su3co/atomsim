@@ -328,7 +328,7 @@ mod tests {
         let mat = Material::isotropic("m", e, 0.0, rho).with_thermal(kappa, cp, alpha);
         let mut materials = BTreeMap::new();
         materials.insert("m".to_string(), mat);
-        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [l, w, t], cell: CellSize::PerAxis([l / 50.0, w, t / 12.0]), snap: true }, materials, bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [l, w, t] }, material: "m".into() }], min_fill: 1e-3 }).unwrap();
+        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [l, w, t], cell: CellSize::PerAxis([l / 50.0, w, t / 12.0]), snap: true }, materials, bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [l, w, t] }, material: "m".into() }], min_fill: 1e-3, temperature: None }).unwrap();
         // motion in the x-z plane only
         let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0)), Fixed::along(Region::all(), "y")], true).unwrap();
         let modes = mech.modal(1, None, None).unwrap();
@@ -343,7 +343,7 @@ mod tests {
         let (l, w, t, gap) = (200e-6, 100e-6, 2e-6, 2e-6);
         let mut materials = BTreeMap::new();
         materials.insert("m".to_string(), Material::isotropic("m", 160e9, 0.22, 2320.0));
-        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [l, w, t], cell: CellSize::PerAxis([l / 48.0, w / 24.0, t]), snap: true }, materials, bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [l, w, t] }, material: "m".into() }], min_fill: 1e-3 }).unwrap();
+        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [l, w, t], cell: CellSize::PerAxis([l / 48.0, w / 24.0, t]), snap: true }, materials, bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [l, w, t] }, material: "m".into() }], min_fill: 1e-3, temperature: None }).unwrap();
         let mech = Mech::new(&model, &[], true).unwrap();
         // rigid translation along z with unit amplitude
         let mut shape = vec![0.0; mech.n_lattice()];
@@ -375,7 +375,7 @@ mod tests {
         materials.insert("a".to_string(), Material::isotropic("a", e1, 0.0, r1));
         materials.insert("b".to_string(), Material::isotropic("b", e2, 0.0, r2));
         let bodies = vec![Body { shape: Shape::Box { min: [0.0; 3], max: [l1, w, w] }, material: "a".into() }, Body { shape: Shape::Box { min: [l1, 0.0, 0.0], max: [l1 + l2, w, w] }, material: "b".into() }];
-        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [l1 + l2, w, w], cell: CellSize::PerAxis([1e-6, w, w]), snap: true }, materials, bodies, min_fill: 1e-3 }).unwrap();
+        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [l1 + l2, w, w], cell: CellSize::PerAxis([1e-6, w, w]), snap: true }, materials, bodies, min_fill: 1e-3, temperature: None }).unwrap();
         // longitudinal motion only
         let mech = Mech::new(&model, &[Fixed::along(Region::all(), "yz")], true).unwrap();
         let (z1, z2) = ((e1 * r1).sqrt(), (e2 * r2).sqrt());

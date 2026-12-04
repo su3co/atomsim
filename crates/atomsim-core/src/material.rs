@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 
 /// Vacuum permittivity (F/m).
 pub const EPS0: f64 = 8.854_187_812_8e-12;
+/// The temperature (K) at which the properties of a material are given.
+pub const T_REF: f64 = 293.15;
+/// Stefan-Boltzmann constant (W/m^2/K^4).
+pub const SIGMA_SB: f64 = 5.670_374_419e-8;
 
 fn one() -> f64 {
     1.0
@@ -62,6 +66,32 @@ pub struct Material {
     /// Dynamic viscosity (Pa s).
     #[serde(default)]
     pub viscosity: f64,
+    /// Dielectric loss tangent: the permittivity is multiplied by `1 - i tan`.
+    #[serde(default)]
+    pub dielectric_loss: f64,
+    /// Piezoelectric loss tangent: the coupling coefficients are multiplied
+    /// by `1 - i tan`.
+    #[serde(default)]
+    pub piezo_loss: f64,
+    /// Temperature coefficients of the stiffness, first and second order
+    /// (1/K, 1/K^2): `c (1 + a dT + b dT^2)` with `dT` from 293.15 K.
+    #[serde(default)]
+    pub tc_stiffness: [f64; 2],
+    /// Temperature coefficient of the electrical resistivity (1/K):
+    /// `rho (1 + a dT)`.
+    #[serde(default)]
+    pub tc_resistivity: f64,
+    /// Temperature coefficient of the thermal conductivity (1/K).
+    #[serde(default)]
+    pub tc_thermal_conductivity: f64,
+    /// Emissivity of its surfaces (thermal radiation).
+    #[serde(default)]
+    pub emissivity: f64,
+    /// Melting: the temperature (K, on the scale of the thermal study), the
+    /// latent heat (J/kg) and the half width of the range over which it is
+    /// taken up (K).
+    #[serde(default)]
+    pub phase_change: Option<[f64; 3]>,
     /// Scale of the permittivity entries (kept at 1; reserved).
     #[serde(default = "one", skip_serializing)]
     pub(crate) _unit: f64,
@@ -84,6 +114,13 @@ impl Default for Material {
             residual_stress: [0.0; 6],
             sound_speed: None,
             viscosity: 0.0,
+            dielectric_loss: 0.0,
+            piezo_loss: 0.0,
+            tc_stiffness: [0.0; 2],
+            tc_resistivity: 0.0,
+            tc_thermal_conductivity: 0.0,
+            emissivity: 0.0,
+            phase_change: None,
             _unit: 1.0,
         }
     }
@@ -157,6 +194,28 @@ impl Material {
         m.expansion = [ar[0][0], ar[1][1], ar[2][2]];
         m.residual_stress = self.residual_stress;
         m
+    }
+    /// The material at the temperature `t` (K): its stiffness, electrical
+    /// conductivity and thermal conductivity with their temperature
+    /// coefficients, from the values given at 293.15 K.
+    pub fn at_temperature(&self, t: f64) -> Material {
+        let dt = t - T_REF;
+        let mut m = self.clone();
+        if let Some(c) = m.stiffness.as_mut() {
+            let f = 1.0 + self.tc_stiffness[0] * dt + self.tc_stiffness[1] * dt * dt;
+            for row in c.iter_mut() {
+                for v in row.iter_mut() {
+                    *v *= f;
+                }
+            }
+        }
+        m.conductivity = self.conductivity / (1.0 + self.tc_resistivity * dt);
+        m.thermal_conductivity = self.thermal_conductivity * (1.0 + self.tc_thermal_conductivity * dt);
+        m
+    }
+    /// Whether the electrical or the thermal conductivity depends on the temperature.
+    pub fn conducts_by_temperature(&self) -> bool {
+        self.tc_resistivity != 0.0 || self.tc_thermal_conductivity != 0.0
     }
     /// Validate the entries.
     pub fn check(&self) -> Result<()> {

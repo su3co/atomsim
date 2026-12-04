@@ -25,6 +25,7 @@ fn block(size: [f64; 3], n: [usize; 3]) -> Model {
         materials,
         bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: size }, material: "m".into() }],
         min_fill: 1e-3,
+        temperature: None,
     })
     .unwrap()
 }

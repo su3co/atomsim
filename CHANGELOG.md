@@ -2,6 +2,19 @@
 
 ## 0.1.1
 
+- Heat: radiating faces (`am.Radiation`), thermal conductivities that follow
+  the temperature and materials that melt and freeze with latent heat
+  (`phase_change`), solved by Newton's method; `reference` sets the absolute
+  temperature of a study's zero. Boundary conditions have constructors
+  (`am.FixedTemperature`, `am.HeatFlux`, `am.Convection`, `am.HeatSource`).
+- Temperature coefficients of stiffness, resistivity and thermal
+  conductivity; `am.Model(..., temperature=T)` builds a model at a
+  temperature; `joule` solves current and temperature together when the
+  resistivity follows the temperature.
+- Piezoelectric frequency response with the loss tangents of the
+  permittivity (`dielectric_loss`) and of the coupling (`piezo_loss`).
+- `am.modal(..., rotation=[wx, wy, wz])`: the frequencies in a turning
+  frame, with Coriolis coupling and centrifugal softening.
 - Piezoelectric devices in time: `piezo_transient` steps the coupled
   equations under a voltage waveform on a terminal (Newmark, any time step)
   and returns the motion, the fields and the charge. `piezo_harmonic` returns

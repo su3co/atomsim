@@ -53,6 +53,14 @@ Three loss mechanisms add quality factors to the result (`q_thermoelastic`,
   absorbing layers at the outer faces of the grid; the complex frequency of
   the mode with the layers in place gives the anchor loss.
 
+`rotation=[wx, wy, wz]` (rad/s) adds `rotating_frequencies`: the
+frequencies seen from a frame that turns at that rate, as a gyroscope's
+resonator does. The Coriolis force couples the modes and splits a degenerate
+pair (a ring, a disc, a square bar about its axis) by the turning rate times
+the pair's angular gain; the centrifugal force softens every mode that moves
+away from the axis. The modes of the study are the basis, so ask for all
+that take part.
+
 ### Harmonic
 
 ```python
@@ -166,6 +174,14 @@ frequency indices (`displacement_<i>`); the admittance comes with them.
 `alpha` and `beta` are the Rayleigh damping of the structure, on top of the
 loss factors of the materials.
 
+Three loss tangents of a material enter the frequency-domain studies:
+`loss_factor` (the stiffness is `c (1 + i eta)`), `dielectric_loss` (the
+permittivity is `eps (1 - i tan)`) and `piezo_loss` (the coupling is
+`e (1 - i tan)`). The real part of the admittance is the power they take.
+A clamped column far below its resonance has the loss tangent
+`(tan_e + k^2 (2 tan_p + eta)) / (1 + k^2)` with `k^2 = e^2 / (c eps)`: a
+validation case.
+
 `piezo_transient` steps the coupled equations in time under a voltage on
 `port`: `volts` times a signal of the transient study (`step`, `sine`,
 `tone_burst`, `gaussian`, `ricker`, or `samples` for any waveform). The
@@ -185,16 +201,45 @@ excited too, and the rule leaves them ringing otherwise. The
 ## Heat and currents
 
 ```python
+bcs = [am.FixedTemperature(anchor, 0.0), am.HeatFlux(spot, "z+", 2e5), am.Convection(top, "z+", h=50.0),
+       am.Radiation(top, "z+", ambient=0.0), am.HeatSource(heater, 1e12)]
 t = am.thermal(model, bcs)                             # steady; dt= and steps= for transient
 res = am.joule(model, terminals, bcs, fixed)           # current, heat, temperature, expansion
 ```
 
-Thermal conditions are dicts: `{"type": "temperature", "region": r, "value":
-0}`, `{"type": "flux", "region": r, "face": "z+", "flux": q}`, `{"type":
-"convection", "region": r, "face": "z-", "h": h, "ambient": 0}`, `{"type":
-"source", "region": r, "power_density": q}`. `joule` returns the potential,
-the currents, the resistance, the dissipated power, the temperature and, when
-constraints are given, the displacement and stress of the thermal expansion.
+The conditions: a fixed temperature on the nodes of a region, a heat flux
+(W/m^2) into free faces, convection `h (T - ambient)`, radiation
+`emissivity sigma (T^4 - T_ambient^4)` to the surroundings (the emissivity
+of the face's material unless one is given), and a heat source in a volume
+(W/m^3). `joule` returns the potential, the currents, the resistance, the
+dissipated power, the temperature and, when constraints are given, the
+displacement and stress of the thermal expansion.
+
+Temperatures are rises above 293.15 K, the temperature at which material
+properties are given. `reference=0` makes them kelvin: `reference` is the
+absolute temperature that the study's zero stands for, which radiation and
+temperature coefficients need.
+
+What depends on the temperature:
+
+- Radiation, a thermal conductivity with a coefficient
+  (`tc_thermal_conductivity`, `k (1 + a dT)`) and a material that melts make
+  the heat problem nonlinear. It is then solved by Newton's method with a
+  line search, in time by backward Euler steps.
+- A material with `phase_change=[T_melt, latent_heat, half_width]` takes up
+  its latent heat as it crosses the melting range (the liquid fraction rises
+  linearly over `T_melt -/+ half_width`). A transient result then has the
+  `liquid_fraction` at each node. The front of a melting half-space follows
+  Stefan's solution within 0.2 % (validation).
+- A resistivity with a coefficient (`tc_resistivity`, `rho (1 + a dT)`)
+  makes `joule` solve current and temperature together: a resistor that
+  heats itself carries less current than its cold resistance says. With a
+  negative coefficient and a fixed voltage the heating can run away; the
+  study then stops and says so.
+- `am.Model(..., temperature=T)` builds the whole model at a temperature:
+  stiffness (`tc_stiffness`, first and second order), resistivity and
+  thermal conductivity take their values at `T`. The frequency of a silicon
+  resonator against temperature is one modal study per temperature.
 
 ![A thermal actuator: temperature on the deformed shape](../img/thermal_actuator.png)
 

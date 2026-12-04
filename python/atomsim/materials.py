@@ -19,14 +19,26 @@ class Material(dict):
 
     def __init__(self, name, density=0.0, young=None, poisson=0.0, stiffness=None, permittivity=1.0, piezo=None,
                  conductor=False, conductivity=0.0, thermal_conductivity=0.0, heat_capacity=0.0, expansion=0.0,
-                 loss_factor=0.0, residual_stress=None, sound_speed=None, viscosity=0.0):
+                 loss_factor=0.0, residual_stress=None, sound_speed=None, viscosity=0.0, **more):
         """`young` and `poisson` define an isotropic solid; `stiffness` is the
         6 x 6 Voigt matrix (Pa, order xx yy zz yz xz xy) of an anisotropic one.
         `permittivity` is relative (a number or a 3 x 3 matrix), `piezo` the
         3 x 6 e-matrix (C/m^2), `expansion` in 1/K (a number or three),
         `residual_stress` six Voigt components (Pa) or a number (equi-biaxial
-        in the x-y plane). A `sound_speed` without stiffness makes a fluid."""
+        in the x-y plane). A `sound_speed` without stiffness makes a fluid.
+
+        Further properties by keyword (see the materials page of the guide):
+        `dielectric_loss` and `piezo_loss` (loss tangents), `tc_stiffness`
+        (first and second temperature coefficient, 1/K and 1/K^2),
+        `tc_resistivity` and `tc_thermal_conductivity` (1/K), `emissivity`,
+        `phase_change` (melting temperature in K, latent heat in J/kg, half
+        width of the melting range in K)."""
         super().__init__()
+        dict.update(self, json.loads(_core.library_material("vacuum")))
+        for k, v in more.items():
+            if k not in self:
+                raise TypeError(f"materials have no property {k!r}")
+            self[k] = v
         self["name"] = name
         self["density"] = float(density)
         if stiffness is None and young is not None:

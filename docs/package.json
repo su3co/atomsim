@@ -19,7 +19,7 @@
       {"file": "docs/guide/gpu.md", "title": "GPU backend", "summary": "What runs on a GPU, the CUDA, Vulkan and Metal backends, their kernels, and what has been run on which GPU."}
     ]},
     {"id": "evidence", "title": "Evidence", "pages": [
-      {"file": "docs/validation.md", "title": "Validation", "summary": "Twenty checks against closed-form results."},
+      {"file": "docs/validation.md", "title": "Validation", "summary": "Checks against closed-form results, run by one command."},
       {"file": "docs/features.md", "title": "Features and roadmap", "summary": "Coverage against the modules of a commercial multiphysics package."}
     ]},
     {"id": "reference", "title": "Reference", "pages": [

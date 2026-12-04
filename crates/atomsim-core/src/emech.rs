@@ -291,7 +291,7 @@ mod tests {
             Body { shape: Shape::Box { min: [0.0, 0.0, T + GAP], max: [A, A, 2.0 * T + GAP] }, material: "metal".into() },
             Body { shape: Shape::Box { min: [0.0, 0.0, 2.0 * T + GAP], max: [A, A, 2.0 * T + GAP + LS] }, material: "soft".into() },
         ];
-        Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [A, A, 2.0 * T + GAP + LS], cell: CellSize::PerAxis([A / 2.0, A / 2.0, GAP / 8.0]), snap: true }, materials, bodies, min_fill: 1e-3 }).unwrap()
+        Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [A, A, 2.0 * T + GAP + LS], cell: CellSize::PerAxis([A / 2.0, A / 2.0, GAP / 8.0]), snap: true }, materials, bodies, min_fill: 1e-3, temperature: None }).unwrap()
     }
 
     fn setup(model: &Model) -> (Mech<'_>, Estat<'_>) {

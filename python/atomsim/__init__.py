@@ -18,41 +18,10 @@ from . import circuits, materials, optics, plot  # noqa: F401
 from .materials import Material  # noqa: F401
 from .model import Box, Cylinder, Model, Prism, Region, Sphere, where  # noqa: F401
 from .result import Result  # noqa: F401
-from .studies import (  # noqa: F401
-    Acceleration,
-    Fixed,
-    Force,
-    Pressure,
-    ResidualStress,
-    Spec,
-    SqueezeFilm,
-    Terminal,
-    Thermal,
-    acoustic_harmonic,
-    acoustic_modal,
-    bias,
-    rom,
-    electrostatics,
-    harmonic,
-    joule,
-    modal,
-    piezo_admittance,
-    piezo_harmonic,
-    piezo_modal,
-    piezo_static,
-    piezo_transient,
-    pull_in,
-    run,
-    static,
-    thermal,
-    transient,
-    validate,
-)
+from . import studies as _studies
+from .studies import *  # noqa: F401,F403  (every study, load and boundary condition: `studies.__all__`)
 
 __all__ = [
     "Model", "Box", "Prism", "Cylinder", "Sphere", "Region", "where", "Material", "Result",
-    "Fixed", "Force", "Pressure", "Acceleration", "Thermal", "ResidualStress", "Terminal", "SqueezeFilm", "Spec",
-    "static", "modal", "harmonic", "transient", "electrostatics", "pull_in", "bias", "rom",
-    "piezo_static", "piezo_modal", "piezo_admittance", "piezo_harmonic", "piezo_transient", "thermal", "joule",
-    "acoustic_modal", "acoustic_harmonic", "run", "validate", "devices", "materials", "circuits", "optics", "plot", "__version__",
-]
+    "devices", "materials", "circuits", "optics", "plot", "__version__",
+] + _studies.__all__

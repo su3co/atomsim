@@ -331,7 +331,7 @@ mod tests {
     const W: f64 = 2e-6;
 
     fn tube(l: f64, n: usize) -> Model {
-        Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [W, W, l], cell: CellSize::PerAxis([W, W, l / n as f64]), snap: true }, materials: BTreeMap::new(), bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [W, W, l] }, material: "air".into() }], min_fill: 1e-3 }).unwrap()
+        Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [W, W, l], cell: CellSize::PerAxis([W, W, l / n as f64]), snap: true }, materials: BTreeMap::new(), bodies: vec![Body { shape: Shape::Box { min: [0.0; 3], max: [W, W, l] }, material: "air".into() }], min_fill: 1e-3, temperature: None }).unwrap()
     }
 
     fn plane(z: f64) -> Region {
@@ -388,7 +388,7 @@ mod tests {
             Body { shape: Shape::Box { min: [0.0, 0.0, ls], max: [W, W, ls + tp] }, material: "plate".into() },
             Body { shape: Shape::Box { min: [0.0, 0.0, ls + tp], max: [W, W, ls + tp + lf] }, material: "air".into() },
         ];
-        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [W, W, ls + tp + lf], cell: CellSize::PerAxis([W, W, 0.5e-6]), snap: true }, materials, bodies, min_fill: 1e-3 }).unwrap();
+        let model = Model::build(&ModelSpec { grid: GridSpec::Auto { min: [0.0; 3], max: [W, W, ls + tp + lf], cell: CellSize::PerAxis([W, W, 0.5e-6]), snap: true }, materials, bodies, min_fill: 1e-3, temperature: None }).unwrap();
         let mech = Mech::new(&model, &[Fixed::clamp(plane(0.0)), Fixed::along(Region::all(), "xy")], true).unwrap();
         let ac = Acoustic::new(&model).unwrap();
         let force = 1e-9;
