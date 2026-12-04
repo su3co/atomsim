@@ -19,11 +19,12 @@ What is in atomsim is validated against closed-form results: `atomsim
 validate` runs 102 checks, all within tolerance, 85 of them within 0.02 %
 ([validation](https://developer.su3labs.com/atomsim/docs/validation/)). The
 GPU backends agree with the CPU: their tests and the same checks pass on an
+NVIDIA RTX PRO 6000 (CUDA and Vulkan, one card and two as one device), an
 AMD Radeon 8065S (Vulkan) and an Apple M4 Pro (Metal) with this version, as
-they did on an NVIDIA RTX PRO 6000 and a GB10 (CUDA and Vulkan) with 0.1.0.
-An explicit run advances 900 million nodes per second on the RTX card,
-eight times the rate of 128 CPU threads, and 200 million on the integrated
-Radeon and on the M4 Pro. The static solution and the modes of a large
+they did on an NVIDIA GB10 (CUDA and Vulkan) with 0.1.0. An explicit run
+advances 900 million nodes per second on the RTX card, eight times the rate
+of 128 CPU threads, 1.7 billion on two of them, and 200 million on the
+integrated Radeon and on the M4 Pro. The static solution and the modes of a large
 model are found without a factorisation of its stiffness, in tens of
 iterations whatever its slenderness: a plate 500 times wider than thick,
 with 1.45 million unknowns, takes 32, and an accelerometer on a grid of

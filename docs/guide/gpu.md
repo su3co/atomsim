@@ -170,23 +170,29 @@ read that finds the count short fails instead of returning such numbers.
 | Apple M4 Pro (macOS) | `metal:0`, single precision | this version, from source | pass | 98 of 98 checks (the four of the block eigen-solver do not apply) | 98 of 98 |
 | the Radeon and the M4 Pro, each behind a worker on its machine, joined | `HOST:vulkan:0+HOST:metal:0` | this version, from source | | 98 of 98 | |
 | the CPU of a third machine and the Radeon behind its worker | `cpu+HOST:vulkan:0` | this version, from source | | 102 of 102 | |
-| NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | 0.1.0, wheel | pass | 20 of 20 checks (the suite of 0.1.0) | |
-| the same card | `vulkan:0` | 0.1.0, wheel | pass | 20 of 20 | |
-| NVIDIA GB10 (arm64, Linux) | `cuda:0` | 0.1.0, wheel | | 20 of 20 | |
+| NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | this version, from source | pass | 102 of 102 | |
+| the same card | `vulkan:0` | this version, from source | pass | 102 of 102 | |
+| two RTX PRO 6000 cards as one device | `cuda:0+cuda:1` | this version, from source | pass | 102 of 102 | |
+| the two cards through Vulkan | `vulkan:0+vulkan:1` | this version, from source | pass | 102 of 102 | |
+| one card through CUDA with the other through Vulkan | `cuda:0+vulkan:1` | this version, from source | | 102 of 102 | |
+| NVIDIA GB10 (arm64, Linux) | `cuda:0` | 0.1.0, wheel | | 20 of 20 checks (the suite of 0.1.0) | |
 | the same GPU | `vulkan:0` | 0.1.0, wheel | | 20 of 20 | |
 
 A row "from source" is a build on that machine with what the release
 workflow runs (the Rust and Python tests, the smoke test, the validation on
 the CPU) and, on its GPU, the tests of the backend, the validation suite on
 the device alone, on two slabs of it (the device opened twice and joined
-with `+`), joined with the CPU, and behind a worker process. A row "wheel"
-is a wheel of the release workflow installed in a clean environment. The
-Metal row's arithmetic, single precision, is also run on the CPU by the
-tests of `atomsim-core` on every platform, and on any Vulkan device with
-`ATOMSIM_WGPU_SINGLE=1`.
+with `+`), joined with the CPU, and behind a worker process. The machine
+with the RTX cards has two of them: there the pair is joined, in place of
+two slabs of one card and of a card with the CPU, and the tests of each
+backend also run on the pair. A row "wheel" is a wheel of the release
+workflow installed in a clean environment. The Metal row's arithmetic,
+single precision, is also run on the CPU by the tests of `atomsim-core` on
+every platform, and on any Vulkan device with `ATOMSIM_WGPU_SINGLE=1`.
 
-Static studies with the multigrid cycle on these two GPUs, against their
-CPUs (the whole run of `atomsim run`, model and output included; seconds):
+Static studies with the multigrid cycle on the Radeon and on the M4 Pro,
+against their CPUs (the whole run of `atomsim run`, model and output
+included; seconds):
 
 | Study | Unknowns | Iterations | Radeon 8065S | its CPU, 32 threads | M4 Pro (mixed precision) | its CPU, 12 threads |
 |---|---|---|---|---|---|---|
@@ -294,6 +300,10 @@ million degrees of freedom; million node updates per second):
 | the same GPU as two slabs | 197 | the planes between the slabs through the host |
 | the same GPU behind a worker on another machine | 208 | every operation through ssh |
 | the same GPU as two slabs behind two workers | 157 | the planes through the driving machine, 10 Gbit/s |
+| RTX PRO 6000 through CUDA, in the program's own process | 907 | |
+| two RTX PRO 6000 cards of one machine, `cuda:0+cuda:1` | 1735 | |
+| RTX PRO 6000 through Vulkan | 832 | |
+| the two cards through Vulkan, `vulkan:0+vulkan:1` | 739 | |
 | M4 Pro, in the program's own process | 229 | |
 | the same GPU as two slabs | 215 | |
 | the M4 Pro behind a worker on another machine | 228 | |
@@ -301,7 +311,12 @@ million degrees of freedom; million node updates per second):
 
 A device behind a worker steps as fast as in its own program: a step is
 one message. Two slabs cost the planes between them, 6 % on one machine and
-a quarter through another one at 10 Gbit/s. The pair of machines with the
+a quarter through another one at 10 Gbit/s. Two RTX cards through CUDA step
+1.9 times as fast as one on this grid, and as much on larger ones (1767
+against 905 with 49.8 million degrees of freedom, 1862 with 97 million); on
+a grid of 1.6 million degrees of freedom the pair reaches 1404 against 999.
+Through Vulkan the pair is slower than one card: there the planes that
+cross cost more than the second card saves. The pair of machines with the
 slow link is slower than either GPU alone: a step moves four planes of half
 a megabyte each through the driving machine, and at 1 Gbit/s that takes
 longer than the step itself. The validation suite passes on that pair (98
