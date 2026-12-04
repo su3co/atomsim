@@ -26,7 +26,9 @@ Change it there only, then refresh the lock file with `cargo update --workspace`
    The GPU path, which CI cannot run: on a machine with an NVIDIA GPU,
    install the Linux wheel from that run's artifacts in a fresh virtual
    environment and run `atomsim validate --device cuda:0`.
-3. The version in `Cargo.toml` is the one to release and has never been
+3. `docs/guide/install.md` no longer says that PyPI has an older version
+   than the pages describe (the note stands between two releases).
+4. The version in `Cargo.toml` is the one to release and has never been
    uploaded to PyPI before. A file name cannot be uploaded twice, also not
    after deleting it.
 
