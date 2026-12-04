@@ -176,18 +176,25 @@ CPUs (the whole run of `atomsim run`, model and output included; seconds):
 
 | Study | Unknowns | Iterations | Radeon 8065S | its CPU, 32 threads | M4 Pro (mixed precision) | its CPU, 12 threads |
 |---|---|---|---|---|---|---|
-| Plate, 200 x 200 x 2 elements, 250 times wider than thick | 364 000 | 31 | 1.01 | 1.31 | 0.93 | 1.43 |
-| Plate, 400 x 400 x 2, 500 times wider than thick | 1 450 000 | 32 | 4.33 | 5.30 | 4.35 | 5.79 |
-| Block, 64 x 64 x 64 | 811 000 | 27 | 0.97 | 1.79 | 1.42 | 2.74 |
+| Plate, 200 x 200 x 2 elements, 250 times wider than thick | 364 000 | 31 | 1.00 | 1.30 | 0.93 | 1.44 |
+| Plate, 400 x 400 x 2, 500 times wider than thick | 1 450 000 | 32 | 4.35 | 5.30 | 4.18 | 6.12 |
+| Block, 64 x 64 x 64 | 811 000 | 27 | 0.98 | 1.80 | 1.48 | 3.08 |
 
-The same block with the diagonal takes 515 iterations on the Radeon (1.02
-s) and, refined in double precision, 1199 on the M4 Pro (2.93 s); the
-smaller plate takes the sparse direct solver 3.3 s and 4.6 s on the two
+The same block with the diagonal takes 515 iterations on the Radeon (1.04
+s) and, refined in double precision, 1199 on the M4 Pro (3.09 s); the
+smaller plate takes the sparse direct solver 3.3 s and 4.4 s on the two
 CPUs. The six lowest modes of the smaller plate take the block eigen-solver
-26 iterations and 11.9 s on the Radeon. On a thin plate the coarse model is
-large (a quarter of a million unknowns for the larger one), and its
-factorisation and solves on the CPU are most of the time: the GPU gains
-little there, and more on the block.
+26 iterations and 11.8 s on the Radeon.
+
+A run reports what its preconditioner was and what it cost: the set-up of
+the coarse model, which is the CPU's work on any device, and the iteration.
+For the larger plate the set-up takes 1.3 s on the first machine and 1.6 s
+on the second, and the iteration 2.9 s on the Radeon against 3.9 s on its
+CPU, and 2.4 s on the M4 Pro against 4.4 s; for the block the iteration
+takes 0.60 s against 1.42 s, and 0.94 s against 2.60 s. On a thin plate the
+coarse model is large (a quarter of a million unknowns for the larger one),
+and its solves on the CPU are much of every iteration: the GPU gains less
+there than on the block.
 
 The tests of a backend (`cargo test -p atomsim-cuda`, `cargo test -p
 atomsim-wgpu`) compare it with the CPU: the operator on the GPU equals the
