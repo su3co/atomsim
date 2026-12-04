@@ -149,6 +149,8 @@ read that finds the count short fails instead of returning such numbers.
 |---|---|---|---|---|---|
 | AMD Radeon 8065S, integrated (x86-64, Linux, RADV) | `vulkan:0` | this version, from source | pass | 102 of 102 checks | 102 of 102 |
 | Apple M4 Pro (macOS) | `metal:0`, single precision | this version, from source | pass | 98 of 98 checks (the four of the block eigen-solver do not apply) | 98 of 98 |
+| the Radeon and the M4 Pro, each behind a worker on its machine, joined | `HOST:vulkan:0+HOST:metal:0` | this version, from source | | 98 of 98 | |
+| the CPU of a third machine and the Radeon behind its worker | `cpu+HOST:vulkan:0` | this version, from source | | 102 of 102 | |
 | NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | 0.1.0, wheel | pass | 20 of 20 checks (the suite of 0.1.0) | |
 | the same card | `vulkan:0` | 0.1.0, wheel | pass | 20 of 20 | |
 | NVIDIA GB10 (arm64, Linux) | `cuda:0` | 0.1.0, wheel | | 20 of 20 | |
@@ -256,9 +258,31 @@ its command when it is not `atomsim` on the path, `ATOMSIM_SSH` the command
 that reaches the machine when it is not `ssh -o BatchMode=yes`).
 `local:DEVICE` is a worker process on this machine.
 
+What a second device brings depends on what the planes cost. Run so far,
+with the explicit solver on a grid of 200 x 200 x 100 elements (12.2
+million degrees of freedom; million node updates per second):
+
+| Devices | Rate | |
+|---|---|---|
+| Radeon 8065S, in the program's own process | 210 | the fused step |
+| the same GPU as two slabs | 168 | planes through the host, the step in two kernels |
+| the same GPU behind a worker on another machine | 175 | every operation through ssh |
+| M4 Pro, in the program's own process | 229 | |
+| the M4 Pro behind a worker on another machine | 205 | |
+| the Radeon and the M4 Pro, two machines, driven from a third | 90 | the Mac on a link of 1 Gbit/s |
+
+The pair of machines is slower than either GPU alone: a step moves four
+planes of half a megabyte each through the driving machine, and on a link
+of 1 Gbit/s that takes longer than the step itself. The validation suite
+passes on that pair (98 of 98 checks, single precision on the Mac's side),
+so a model too large for one machine can be shared between two; for speed
+the devices want a fast link between them, or to sit in one machine.
+
 For many studies rather than one large one (a sweep of a dimension, of a
 load, of a frequency band), `am.run_many(specs, hosts=[...])` hands each
-machine one study at a time and returns the results in order.
+machine one study at a time and returns the results in order: there the
+machines do not talk to each other, and the sweep is as many times faster
+as there are machines.
 
 ## Building the kernels
 
