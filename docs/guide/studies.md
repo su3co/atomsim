@@ -546,6 +546,41 @@ What depends on the temperature:
 
 ![A thermal actuator: temperature on the deformed shape](../img/thermal_actuator.png)
 
+## Flow
+
+```python
+bcs = [am.Opening(am.where(x=0.0), "x-", 2000.0), am.Opening(am.where(x=length), "x+", 0.0)]
+r = am.flow(model, bcs)                                              # velocity, pressure, flow rates, wall forces
+r = am.flow(model, bcs, fixed=fixed, two_way=True)                   # with the structure it deforms
+r = am.flow(model, bcs, heat=[am.FixedTemperature(inlet, 0.0), am.HeatFlux(heater, "z-", 1e4)])
+```
+
+Slow viscous flow through the fluid of the model, where inertia does not
+count (Stokes flow, the regime of microchannels: a Reynolds number far
+below one). Velocity and pressure live on the nodes of the fluid cells, both
+trilinear, the pressure stabilised by a term in its gradient scaled with
+the smallest edge of each cell. Walls are wherever the fluid meets anything
+else, or the edge of the grid. Conditions: `am.Opening(region, face,
+pressure)`, `am.WallVelocity(region, velocity)` (a wall that slides, a
+given inflow) and `am.SlipWall(region, face)` (a plane of symmetry).
+
+The result has the `velocity` and `pressure`, the volume flow out of each
+opening (`flow_rates`), and the `force` of the fluid on every wall node,
+which the momentum balance yields without a stress integral; `wall_force`
+is its sum over the structure.
+
+With `fixed`, the structure is solved under those forces. With `two_way`
+the fluid mesh then follows the deformed structure and the flow is solved
+again, to and fro until the displacement settles: a slit whose wall the
+pressure lifts by a third of its height carries `(h / h0)^3` as much, within
+1 % (validation).
+
+With `heat`, the temperature is solved with the heat that the flow carries,
+in the fluid and in the solids around it (conduction there), with
+streamline upwinding sized so that the temperature along the stream is
+exact at the nodes at any strength of flow. A material that moves bodily
+through the grid is `am.thermal(..., velocity=[vx, vy, vz])`.
+
 ## Acoustics
 
 ```python
@@ -628,6 +663,24 @@ wool = am.materials.library("air").copy(name="wool", porous={"resistivity": 1e4}
 With the characteristic lengths it is the model of Johnson, Champoux and
 Allard; with the flow resistivity alone, the empirical one of Delany and
 Bazley in Miki's form. Both studies of such fluids are frequency-domain.
+
+### Viscosity and heat conduction in full
+
+```python
+r = am.thermoviscous(model, freqs, [am.Opening(mouth, "x-", 1.0)], probes={"end": region}, fields=[0])
+```
+
+Where a cavity is not a gap of even section, the equations of a viscous,
+heat-conducting gas are solved as they stand: the linearised Navier-Stokes
+equations for velocity, pressure and temperature at each frequency. Walls
+hold the gas still and at their own temperature, so the viscous and thermal
+boundary layers form on them as they do, whatever the shape. Conditions are
+those of the flow study (the sound pressure at an opening, the velocity of
+a piston, planes of symmetry); the result has the volume velocity through
+each opening (`rates`, complex) and the fields. The grid has to resolve the
+boundary layers, `sqrt(2 mu / (rho w))` thick, where they matter. In a slit
+the result agrees with the equivalent fluid of the slit within 2 % from
+1 kHz to 2 MHz, admittance and temperature (validation and unit test).
 
 ### Sound in a flow
 

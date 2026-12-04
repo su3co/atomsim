@@ -424,6 +424,72 @@ impl<'m> Thermal<'m> {
         self.balance(&s, first, None)
     }
 
+    /// Steady temperature with heat carried by a flow: `velocity` is the
+    /// velocity of the fluid at every node (lattice vector, 3 per node; zero
+    /// in the solids, which only conduct). The flow adds
+    /// `rho c v . grad T` in every cell that it crosses, at the mean
+    /// velocity of the cell, with streamline upwinding (Brooks and Hughes)
+    /// sized so that a strong flow does not make the temperature wiggle.
+    pub fn solve_steady_in_flow(&self, bcs: &[ThermalBc], source: Option<&[f64]>, velocity: &[f64]) -> Result<Vec<f64>> {
+        let s = self.setup(bcs, source)?;
+        if !s.radiation.is_empty() || self.conductivity_varies() {
+            bail!("heat carried by a flow goes with constant conductivities and without radiation");
+        }
+        let model = self.model;
+        let g = &model.grid;
+        let n = self.active.len();
+        // one matrix per cell that the flow crosses
+        let mut eidx = vec![0u32; g.n_elems()];
+        let mut table = vec![];
+        let mut q = 0u32;
+        for e in 0..g.n_elems() {
+            if self.k.eidx[e] == 0 {
+                continue;
+            }
+            let nodes = g.elem_nodes(e);
+            let v: [f64; 3] = std::array::from_fn(|c| nodes.iter().map(|i| velocity[3 * i + c]).sum::<f64>() / 8.0);
+            let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if speed == 0.0 {
+                continue;
+            }
+            let mat = model.material(e).unwrap();
+            let (h, capacity) = (g.elem_size(e), mat.density * mat.heat_capacity);
+            // length of the cell along the flow, and its Peclet number
+            let along = speed / (v[0].abs() / h[0] + v[1].abs() / h[1] + v[2].abs() / h[2]);
+            let peclet = capacity * speed * along / (2.0 * mat.thermal_conductivity);
+            // the upwinding that makes a row of such cells exact along the flow: coth(Pe) - 1 / Pe
+            let share = if peclet > 1e-4 { 1.0 / peclet.tanh() - 1.0 / peclet } else { peclet / 3.0 };
+            let tau = share * along / (2.0 * speed);
+            let advect = crate::element::advect_brick::<f64>(h, v);
+            let vv = [[v[0] * v[0], v[0] * v[1], v[0] * v[2]], [v[1] * v[0], v[1] * v[1], v[1] * v[2]], [v[2] * v[0], v[2] * v[1], v[2] * v[2]]];
+            let upwind = scalar_brick::<f64>(h, &vv);
+            table.extend((0..64).map(|i| capacity * (advect[i] + tau * upwind[i])));
+            q += 1;
+            eidx[e] = q;
+        }
+        let mut a = self.k.assemble(&s.map, &s.map, s.nfree, s.nfree);
+        a.add_diagonal(&(0..n).filter(|i| s.free[*i]).map(|i| s.hdiag[i]).collect::<Vec<_>>());
+        let mut carried = self.k.apply_vec(&s.prescribed);
+        if q > 0 {
+            let flow = BlockOp { nn: g.nn(), dr: 1, dc: 1, kron: false, eidx, escale: self.k.escale.clone(), table };
+            a = a.add_scaled(1.0, &flow.assemble(&s.map, &s.map, s.nfree, s.nfree), 1.0);
+            for (x, y) in carried.iter_mut().zip(flow.apply_vec(&s.prescribed)) {
+                *x += y;
+            }
+        }
+        let rhs: Vec<f64> = (0..n).filter(|i| s.free[*i]).map(|i| s.q[i] - carried[i]).collect();
+        let x = Direct::lu_scaled(&a)?.solve(&rhs);
+        let mut t = s.prescribed.clone();
+        let mut at = 0;
+        for i in 0..n {
+            if s.free[i] {
+                t[i] = x[at];
+                at += 1;
+            }
+        }
+        Ok(t)
+    }
+
     /// Transient temperature from the field `t0` with the implicit theta
     /// scheme (`theta = 1`: backward Euler, `0.5`: Crank-Nicolson) and a
     /// fixed step. `visit` receives each step index, time and field.
@@ -921,6 +987,43 @@ mod tests {
         let exact = dt_wall * (1.0 - erf(x / (2.0 * (alpha * time).sqrt())) / erf(lambda));
         let got = field[g.node(n / 5, 0, 0)];
         assert!((got - exact).abs() < 0.02 * dt_wall, "{got} vs {exact}");
+    }
+
+    #[test]
+    fn heat_carried_by_a_flow() {
+        // a bar between a cold and a warm end, crossed by a flow along it: T = (exp(P x / L) - 1) / (exp(P) - 1),
+        // P = rho c v L / k, exact at the nodes of an even grid at any strength of the flow
+        let model = bar(20);
+        let th = Thermal::new(&model).unwrap();
+        let g = &model.grid;
+        let bcs = [ThermalBc::Temperature { region: end(0.0), value: 0.0 }, ThermalBc::Temperature { region: end(L), value: 1.0 }];
+        for peclet in [0.5f64, 5.0, 50.0] {
+            let speed = peclet * 30.0 / (2320.0 * 700.0 * L);
+            let velocity: Vec<f64> = (0..g.n_nodes()).flat_map(|_| [speed, 0.0, 0.0]).collect();
+            let t = th.solve_steady_in_flow(&bcs, None, &velocity).unwrap();
+            for n in 0..g.n_nodes() {
+                let x = g.node_pos(n)[0];
+                let exact = ((peclet * x / L).exp() - 1.0) / (peclet.exp() - 1.0);
+                assert!((t[n] - exact).abs() < 1e-9, "{} vs {exact} at {x} with Peclet {peclet}", t[n]);
+            }
+            // against the flow the warmth reaches further
+            let back: Vec<f64> = velocity.iter().map(|v| -v).collect();
+            let tb = th.solve_steady_in_flow(&bcs, None, &back).unwrap();
+            let mid = g.node(10, 0, 0);
+            assert!(tb[mid] > 0.5 && t[mid] < 0.5 && (tb[mid] + t[mid] - 1.0).abs() < 1e-9);
+        }
+        // no flow: plain conduction
+        let still = th.solve_steady_in_flow(&bcs, None, &vec![0.0; 3 * g.n_nodes()]).unwrap();
+        assert!((still[g.node(10, 0, 0)] - 0.5).abs() < 1e-12);
+        // a heater in a stream fast enough that no heat finds its way back to the inlet (the Peclet number of the
+        // bar is 100): all its power leaves with the fluid, rho c v A dT
+        let power = 1e9;
+        let speed = 100.0 * 30.0 / (2320.0 * 700.0 * L);
+        let velocity: Vec<f64> = (0..g.n_nodes()).flat_map(|_| [speed, 0.0, 0.0]).collect();
+        let bcs = [ThermalBc::Temperature { region: end(0.0), value: 0.0 }, ThermalBc::Source { region: Region::boxed([0.3 * L, -1.0, -1.0], [0.5 * L, 1.0, 1.0]), power_density: power }];
+        let t = th.solve_steady_in_flow(&bcs, None, &velocity).unwrap();
+        let rise = power * 0.2 * L / (2320.0 * 700.0 * speed);
+        assert!((t[g.node(g.nn()[0] - 1, 0, 0)] - rise).abs() < 1e-6 * rise, "{} vs {rise}", t[g.node(g.nn()[0] - 1, 0, 0)]);
     }
 
     #[test]

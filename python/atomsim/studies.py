@@ -440,7 +440,63 @@ def HeatSource(region, power_density):
     return {"type": "source", "region": region, "power_density": power_density}
 
 
-def thermal(model, bcs, dt=None, steps=0, probes=None, initial=0.0, reference=None, device="auto"):
+def Opening(region, face, pressure=0.0):
+    """Flow condition: an opening at the edge of the grid, the faces of the
+    fluid that face `face`, at a pressure (Pa)."""
+    return {"type": "pressure", "region": region, "face": face, "value": float(pressure)}
+
+
+def WallVelocity(region, velocity):
+    """Flow condition: the velocity (m/s) of the fluid on the nodes of a
+    region: a wall that slides, an inlet with a given flow."""
+    return {"type": "velocity", "region": region, "value": [float(v) for v in velocity]}
+
+
+def SlipWall(region, face):
+    """Flow condition: a plane of symmetry at the edge of the grid, which
+    the fluid slides along."""
+    return {"type": "slip", "region": region, "face": face}
+
+
+def flow(model, bcs, fixed=(), loads=(), two_way=False, heat=(), device="auto"):
+    """Slow viscous flow through the fluid of the model (Stokes flow, the
+    regime of microchannels), the forces it puts on the structure, and the
+    heat it carries.
+
+    Walls are wherever the fluid meets anything else, or the edge of the
+    grid; `bcs` are `Opening`, `WallVelocity` and `SlipWall`. Returns the
+    `velocity` and `pressure`, the `flow_rates` out of each opening, the
+    `force` on every wall node and its sum on the structure (`wall_force`).
+
+    With `fixed` the structure is solved under those forces (`displacement`,
+    stress); with `two_way` the deformed channel changes the flow, to and
+    fro until they agree. With `heat` (thermal conditions) the temperature
+    is solved with the heat that the flow carries, in the fluid and in the
+    solids around it."""
+    study = {"type": "flow", "bcs": list(bcs), "fixed": list(fixed), "loads": list(loads), "two_way": two_way, "heat": list(heat)}
+    return run(model, study, device)
+
+
+def thermoviscous(model, freqs, bcs, probes=None, fields=(), device="auto"):
+    """Sound in the gas of the model with its viscosity and heat conduction
+    in full: the linearised Navier-Stokes equations for velocity, pressure
+    and temperature at each frequency. Walls hold the gas still and at
+    their own temperature, so the viscous and thermal boundary layers form
+    on them as they do, in a cavity of any shape.
+
+    `bcs` are those of `flow`: `Opening` (the sound pressure there),
+    `WallVelocity` (a piston), `SlipWall` (a plane of symmetry). Returns the
+    volume velocity out of each opening (`rates`, complex, one row per
+    frequency), the pressure of each probe, and at the frequency indices in
+    `fields` the `pressure_<i>`, `temperature_<i>` and `velocity_<i>`. The
+    grid must resolve the boundary layers, `sqrt(2 mu / (rho w))` thick,
+    where they matter; in a gap of even section the `narrow` fluid of
+    `acoustic_harmonic` gives the same without a grid across it."""
+    study = {"type": "thermoviscous", "freqs": [float(f) for f in freqs], "bcs": list(bcs), "probes": _probes(probes), "fields": list(fields)}
+    return run(model, study, device)
+
+
+def thermal(model, bcs, dt=None, steps=0, probes=None, initial=0.0, reference=None, velocity=None, device="auto"):
     """Temperature field: steady, or transient from the uniform temperature
     `initial` with time step `dt`.
 
@@ -454,8 +510,13 @@ def thermal(model, bcs, dt=None, steps=0, probes=None, initial=0.0, reference=No
     a temperature coefficient and a material with a `phase_change` make the
     problem nonlinear: it is solved by Newton's method, in time by backward
     Euler steps. With a material that melts the result has the
-    `liquid_fraction` at the end."""
-    return run(model, {"type": "thermal", "bcs": bcs, "dt": dt, "steps": steps, "probes": _probes(probes), "initial": initial, "reference": reference}, device)
+    `liquid_fraction` at the end.
+
+    `velocity` (steady state): the material moves through the grid at that
+    velocity and carries its heat along; for the heat carried by a flow in
+    channels see `flow`."""
+    return run(model, {"type": "thermal", "bcs": bcs, "dt": dt, "steps": steps, "probes": _probes(probes), "initial": initial, "reference": reference,
+                       "velocity": None if velocity is None else [float(v) for v in velocity]}, device)
 
 
 def joule(model, terminals, bcs, fixed=(), reference=None, device="auto"):

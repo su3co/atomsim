@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit"]
 }
 
 /// Run one case (see [`names`]).
@@ -1203,6 +1203,101 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let motion = &out.arrays["connector_motion"].data;
             vec![chk("rigid connector: turn of a beam's end under a moment", motion[4], moment * lb / (young * inertia), 1e-6, "rad"), chk("its drop", -motion[2], moment * lb * lb / (2.0 * young * inertia), 1e-6, "m")]
         }
+        "channel-flow" | "compliant-channel" | "heat-in-a-stream" | "thermoviscous-slit" => {
+            let sides = r#"{"type": "slip", "region": {}, "face": "y-"}, {"type": "slip", "region": {}, "face": "y+"}"#;
+            match name {
+                "channel-flow" => {
+                    // water between two plates 10 um apart, driven by 1 kPa over 100 um (Poiseuille)
+                    let (length, gap, dp, mu) = (100e-6f64, 10e-6f64, 1000.0f64, 1.0e-3f64);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{length},{gap},{gap}], "cell": [{hx}, {gap}, {hz}]}}, "bodies": [{{"type": "box", "min": [0,0,0], "max": [{length},{gap},{gap}], "material": "water"}}]}},
+                                "study": {{"type": "flow", "bcs": [{sides}, {{"type": "pressure", "region": {{}}, "face": "x-", "value": {dp}}}, {{"type": "pressure", "region": {{}}, "face": "x+", "value": 0}}]}}}}"#,
+                            hx = length / 10.0,
+                            hz = gap / 16.0
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    vec![chk("flow between two plates (Poiseuille)", fi(&out, "flow_rates", 1), gap.powi(4) * dp / (12.0 * mu * length), 5e-3, "m^3/s"), chk("its largest velocity", f(&out, "max_velocity"), gap * gap * dp / (8.0 * mu * length), 5e-3, "m/s")]
+                }
+                "compliant-channel" => {
+                    // the upper wall is a stiff plate on a soft layer, guided: the flow lifts it and the wider slit carries (h / h0)^3 as much
+                    let (length, gap, dp, soft, tp, ts) = (100e-6f64, 10e-6f64, 4000.0f64, 3e3f64, 5e-6f64, 5e-6f64);
+                    let run_one = |two_way: bool| -> Result<(f64, f64)> {
+                        let out = run_json(
+                            &format!(
+                                r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{length},{gap},{top}], "cell": [{hx}, {gap}, {hz}]}},
+                                    "materials": {{"plate0": {{"density": 2320, "stiffness": [[1e12,0,0,0,0,0],[0,1e12,0,0,0,0],[0,0,1e12,0,0,0],[0,0,0,5e11,0,0],[0,0,0,0,5e11,0],[0,0,0,0,0,5e11]]}},
+                                                   "soft0": {{"density": 1000, "stiffness": [[{soft},0,0,0,0,0],[0,{soft},0,0,0,0],[0,0,{soft},0,0,0],[0,0,0,{gs},0,0],[0,0,0,0,{gs},0],[0,0,0,0,0,{gs}]]}}}},
+                                    "bodies": [{{"type": "box", "min": [0,0,0], "max": [{length},{gap},{gap}], "material": "water"}},
+                                               {{"type": "box", "min": [0,0,{gap}], "max": [{length},{gap},{z1}], "material": "plate0"}},
+                                               {{"type": "box", "min": [0,0,{z1}], "max": [{length},{gap},{top}], "material": "soft0"}}]}},
+                                    "study": {{"type": "flow", "two_way": {two_way}, "fixed": [{{"region": {{"min": [-1,-1,{top}], "max": [1,1,1]}}}}, {{"dofs": "xy"}}],
+                                        "bcs": [{sides}, {{"type": "pressure", "region": {{}}, "face": "x-", "value": {dp}}}, {{"type": "pressure", "region": {{}}, "face": "x+", "value": 0}}]}}}}"#,
+                                top = gap + tp + ts,
+                                z1 = gap + tp,
+                                gs = soft / 2.0,
+                                hx = length / 10.0,
+                                hz = gap / 8.0
+                            ),
+                            dev,
+                            is_gpu,
+                        )?;
+                        Ok((fi(&out, "flow_rates", 1), f(&out, "max_displacement")))
+                    };
+                    let (rigid, lift) = run_one(false)?;
+                    let (open, _) = run_one(true)?;
+                    let want = 0.5 * dp * ts / soft;
+                    vec![chk("flow and structure: lift of a channel wall on a soft layer", lift, want, 5e-3, "m"), chk("flow through the channel it widens, against the closed one", open / rigid, (1.0 + want / gap).powi(3), 1e-2, "")]
+                }
+                "heat-in-a-stream" => {
+                    // a bar between a cold and a warm end that moves through the grid: Peclet number 5
+                    let (lb, wb, kap, cp, rho_b, peclet) = (100e-6f64, 4e-6f64, 30.0f64, 700.0f64, 2320.0f64, 5.0f64);
+                    let speed = peclet * kap / (rho_b * cp * lb);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{lb},{wb},{wb}], "cell": [{h}, {wb}, {wb}]}},
+                                "materials": {{"m0": {{"density": {rho_b}, "thermal_conductivity": {kap}, "heat_capacity": {cp},
+                                                      "stiffness": [[1.6e11,0,0,0,0,0],[0,1.6e11,0,0,0,0],[0,0,1.6e11,0,0,0],[0,0,0,8e10,0,0],[0,0,0,0,8e10,0],[0,0,0,0,0,8e10]]}}}},
+                                "bodies": [{{"type": "box", "min": [0,0,0], "max": [{lb},{wb},{wb}], "material": "m0"}}]}},
+                                "study": {{"type": "thermal", "velocity": [{speed}, 0, 0], "bcs": [{{"type": "temperature", "region": {{"min": [0,-1,-1], "max": [0,1,1]}}, "value": 0}},
+                                    {{"type": "temperature", "region": {{"min": [{lb},-1,-1], "max": [{lb},1,1]}}, "value": 1}}]}}}}"#,
+                            h = lb / 20.0
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    // the node in the middle: (exp(P / 2) - 1) / (exp(P) - 1)
+                    let mid = out.arrays["temperature"].data[10 * 4];
+                    vec![chk("heat carried by a flow: temperature half way along a stream (Peclet 5)", mid, ((0.5 * peclet).exp() - 1.0) / (peclet.exp() - 1.0), 1e-8, "K")]
+                }
+                _ => {
+                    // sound in a slit 1 um high and 200 long, closed at its end: the full gas equations against the equivalent fluid
+                    let (length, gap, fr) = (200e-6f64, 1e-6f64, 1e5f64);
+                    let out = run_json(
+                        &format!(
+                            r#"{{"model": {{"grid": {{"min": [0,0,0], "max": [{length},{gap},{gap}], "cell": [{hx}, {gap}, {hz}]}}, "bodies": [{{"type": "box", "min": [0,0,0], "max": [{length},{gap},{gap}], "material": "air"}}]}},
+                                "study": {{"type": "thermoviscous", "freqs": [{fr}], "bcs": [{sides}, {{"type": "pressure", "region": {{}}, "face": "x-", "value": 1}}]}}}}"#,
+                            hx = length / 40.0,
+                            hz = gap / 12.0
+                        ),
+                        dev,
+                        is_gpu,
+                    )?;
+                    let mut slit = library("air").unwrap();
+                    slit.narrow = Some(crate::material::Narrow::Slit { height: gap });
+                    let w = 2.0 * PI * fr;
+                    let (rho, bulk) = slit.acoustic_constants(w);
+                    let want = num_complex::Complex64::new(0.0, 1.0) * (w * (rho / bulk).sqrt() * length).tan() / (rho * bulk).sqrt();
+                    let d = &out.arrays["rates"].data;
+                    vec![
+                        chk("sound in a slit by the full gas equations: flow in phase with the pressure", -d[0] / (gap * gap), want.re, 2e-2, "m/s/Pa"),
+                        chk("and a quarter period ahead of it", -d[1] / (gap * gap), want.im, 2e-2, "m/s/Pa"),
+                    ]
+                }
+            }
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -1231,6 +1326,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 86);
+        assert_eq!(checks, 93);
     }
 }

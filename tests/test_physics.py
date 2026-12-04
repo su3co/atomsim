@@ -612,3 +612,80 @@ def test_rigid_bodies_in_time():
     assert abs(x[-1, 0] - length / 2) < 1e-6 * length and abs(x[2, 0] + length / 2) < 1e-6 * length      # back, and at the far side half way
     assert abs(x[1, 2] + length / 2) < 1e-6 * length                                                      # at the bottom a quarter of the way
     assert np.ptp(r.energy.sum(axis=1)) < 1e-8 * mass * g * length and r.violation < 1e-10 * length
+
+
+def channel(length, gap, nx, nz, fluid="water"):
+    m = am.Model(cell=[length / nx, gap, gap / nz])
+    m.add(am.Box([0, 0, 0], [length, gap, gap]), fluid)
+    sides = [am.SlipWall(am.Region(), "y-"), am.SlipWall(am.Region(), "y+")]
+    return m, sides
+
+
+def test_flow_in_a_channel_and_on_a_structure():
+    length, gap, dp, mu = 100 * um, 10 * um, 1000.0, 1.0e-3
+    m, sides = channel(length, gap, 10, 16)
+    ends = [am.Opening(am.Region(), "x-", dp), am.Opening(am.Region(), "x+", 0.0)]
+    r = am.flow(m, sides + ends, device="cpu")
+    want = gap**4 * dp / (12 * mu * length)
+    assert abs(r.flow_rates[1] - want) < 5e-3 * want and abs(r.flow_rates[0] + r.flow_rates[1]) < 1e-9 * want
+    assert abs(r.max_velocity - gap**2 * dp / (8 * mu * length)) < 5e-3 * r.max_velocity
+    assert r.velocity.shape == r.pressure.shape + (3,)
+    # a wall that slides drags the fluid along: a straight profile
+    lid = am.WallVelocity(am.where(z=gap), [1e-3, 0, 0])
+    r = am.flow(m, sides + [am.Opening(am.Region(), "x-"), am.Opening(am.Region(), "x+"), lid], device="cpu")
+    assert abs(r.velocity[5, 0, 8, 0] - 0.5e-3) < 1e-9 and abs(r.flow_rates[1] - 0.5e-3 * gap * gap) < 1e-9 * r.flow_rates[1]
+    # the upper wall a stiff plate on a soft layer: the flow lifts it, and the wider slit carries more
+    soft, tp, ts = 3e3, 5 * um, 5 * um
+    m = am.Model(cell=[length / 10, gap, gap / 8])
+    m.add(am.Box([0, 0, 0], [length, gap, gap]), "water")
+    m.add(am.Box([0, 0, gap], [length, gap, gap + tp]), am.Material("plate0", density=2320.0, young=1e12, poisson=0.0))
+    m.add(am.Box([0, 0, gap + tp], [length, gap, gap + tp + ts]), am.Material("soft0", density=1000.0, young=soft, poisson=0.0))
+    fixed = [am.Fixed(am.where(z=gap + tp + ts)), am.Fixed(None, dofs="xy")]
+    ends = [am.Opening(am.Region(), "x-", 4000.0), am.Opening(am.Region(), "x+", 0.0)]
+    one = am.flow(m, sides + ends, fixed=fixed, device="cpu")
+    both = am.flow(m, sides + ends, fixed=fixed, two_way=True, device="cpu")
+    lift = 0.5 * 4000.0 * ts / soft
+    assert abs(one.max_displacement - lift) < 5e-3 * lift and one.rounds == 1 and both.rounds > 1
+    assert abs(both.flow_rates[1] / one.flow_rates[1] - (1 + lift / gap) ** 3) < 1e-2 * (1 + lift / gap) ** 3
+    # the fluid pushes the plate up with the mean pressure over its area
+    assert abs(one.wall_force[2] - 0.5 * 4000.0 * length * gap) < 5e-3 * one.wall_force[2]
+
+
+def test_heat_carried_along():
+    # a bar that moves through the grid between a cold and a warm end: T = (exp(P x / L) - 1) / (exp(P) - 1)
+    si = am.materials.library("silicon")
+    length, peclet = 100 * um, 5.0
+    speed = peclet * si["thermal_conductivity"] / (si["density"] * si["heat_capacity"] * length)
+    bcs = [am.FixedTemperature(am.where(x=0.0), 0.0), am.FixedTemperature(am.where(x=length), 1.0)]
+    r = am.thermal(bar(si, n=20), bcs, velocity=[speed, 0, 0], device="cpu")
+    x = r.x / length
+    assert np.allclose(r.temperature[:, 0, 0], (np.exp(peclet * x) - 1) / (math.exp(peclet) - 1), atol=1e-9)
+    # water through a channel with a warm patch of wall, fast enough that no heat finds its way back to the
+    # cold inlet (a Peclet number of 70 over the way from the inlet to the patch)
+    length, gap = 200 * um, 10 * um
+    m, sides = channel(length, gap, 20, 8)
+    ends = [am.Opening(am.Region(), "x-", 5000.0), am.Opening(am.Region(), "x+", 0.0)]
+    heat = [am.FixedTemperature(am.where(x=0.0), 0.0), am.HeatFlux(am.Region([50 * um, -1, 0], [100 * um, 1, 0]), "z-", 1e4)]
+    r = am.flow(m, sides + ends, heat=heat, device="cpu")
+    out = r.temperature[-1, 0, :]
+    # all the power of the patch leaves with the stream: rho c Q dT (the profile at the outlet weighted by the velocity)
+    carried = 998 * 4182 * np.trapezoid(r.velocity[-1, 0, :, 0] * out, r.z) * gap
+    assert abs(carried - 1e4 * 50 * um * gap) < 0.03 * carried and out.max() > out.min() > 0
+
+
+def test_sound_with_viscosity_and_heat_conduction():
+    # a slit one micrometre high, closed at its end: the full gas equations against the equivalent fluid of the slit
+    length, gap, f = 200 * um, 1 * um, 1e5
+    m, sides = channel(length, gap, 40, 12, fluid="air")
+    r = am.thermoviscous(m, [f], sides + [am.Opening(am.Region(), "x-", 1.0)], probes={"end": am.where(x=length)}, fields=[0], device="cpu")
+    air = am.materials.library("air")
+    w, rho0, c0, mu = 2 * math.pi * f, air["density"], air["sound_speed"], air["viscosity"]
+    share = lambda k2: 1 - np.tanh(np.sqrt(k2) * gap / 2) / (np.sqrt(k2) * gap / 2)
+    rho = rho0 / share(1j * w * rho0 / mu)
+    bulk = rho0 * c0**2 / (1.4 - 0.4 * share(1j * w * rho0 * air["heat_capacity"] / air["thermal_conductivity"]))
+    want = 1j * np.tan(w * np.sqrt(rho / bulk) * length) / np.sqrt(rho * bulk)
+    got = -r.rates[0, 0] / gap**2
+    assert abs(got - want) < 2e-2 * abs(want)
+    # the pressure at the closed end: 1 / cos(kc L)
+    assert abs(r.arrays["probe_end"][0] - 1 / np.cos(w * np.sqrt(rho / bulk) * length)) < 2e-2
+    assert np.iscomplexobj(r.arrays["temperature_0"]) and abs(r.arrays["temperature_0"][20, 0, 0]) < 1e-12

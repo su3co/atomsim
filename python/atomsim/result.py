@@ -130,6 +130,8 @@ def _complex_keys(study):
         return ("probe_", "displacement_", "connector_motion")
     if t == "bias_response":
         return ("admittance", "probe_")
+    if t == "thermoviscous":
+        return ("rates", "probe_", "pressure_", "temperature_", "velocity_")
     if t == "frame":
         return ("displacement",) if (study or {}).get("analysis") == "harmonic" else ()
     if t == "acoustic":

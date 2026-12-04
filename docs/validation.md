@@ -99,8 +99,15 @@ Output of `atomsim validate` on the CPU:
 | Rigid bodies: a pendulum swung from the horizontal, at the far side after half its period | 1.000000 | 1.000000 | 0.000 % |
 | And at the bottom after a quarter | 1.000000 | 1.000000 | 0.000 % |
 | Its energy at the end against the start | 1.000000 | 1.000000 | 0.000 % |
+| Flow between two plates (Poiseuille) | 8.300781 pl/s | 8.333333 pl/s | 0.391 % |
+| Its largest velocity | 0.1250000 m/s | 0.1250000 m/s | 0.000 % |
+| Flow and structure: lift of a channel wall on a soft layer | 3.333337 um | 3.333333 um | 0.000 % |
+| Flow through the channel it widens, against the closed one | 2.370372 | 2.370370 | 0.000 % |
+| Heat carried by a flow: temperature half way along a stream (Peclet 5) | 0.07585818 K | 0.07585818 K | 0.000 % |
+| Sound in a slit by the full gas equations: flow in phase with the pressure | 119.4471 um/s/Pa | 119.7959 um/s/Pa | 0.291 % |
+| And a quarter period ahead of it | 117.2497 um/s/Pa | 119.1998 um/s/Pa | 1.636 % |
 
-88 of 88 checks pass their tolerance (three are not listed: that the
+95 of 95 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
@@ -256,6 +263,23 @@ in the mode of the stretched film).
   stays; a mass on a rail with a spring and a damper; a crank, a rod and a
   piston, whose position is `r cos t + sqrt(l^2 - r^2 sin^2 t)` at every
   angle.
+- **Channel flow**: water between two plates under a pressure drop:
+  `h^3 w dp / (12 mu L)`, with the parabola's peak `h^2 dp / (8 mu L)` to six
+  digits. Unit tests: the drag `h w dp / 2` and the push of the pressure on
+  each wall; a wall that slides (Couette, exact); a square duct at 0.4217 of
+  the two plates; a closed box with a sliding lid, through whose middle as
+  much goes one way as the other.
+- **Compliant channel**: the upper wall of a slit is a stiff plate on a soft
+  layer. The mean pressure lifts it by a third of the gap; the flow through
+  the widened slit is `(h / h0)^3` of that through the closed one.
+- **Heat in a stream**: a bar between a cold and a warm end that moves
+  through the grid: `(exp(P x / L) - 1) / (exp(P) - 1)`, exact at the nodes
+  at Peclet numbers of 0.5, 5 and 50 (unit test).
+- **Thermoviscous slit**: sound at 100 kHz in a slit 1 um high and 200 um
+  long, closed at its end. The velocity through its mouth by the linearised
+  Navier-Stokes equations against `i tan(kc L) / Zc` of the equivalent fluid
+  of the slit. Unit test: the same at 1 kHz and 2 MHz, and the temperature
+  half way up the slit, `(1 - 1 / cosh(k h / 2)) p / (rho cp)`.
 - **Radiating inclusion**: a ball that swells and shrinks in an elastic
   space, one eighth of it between three symmetry planes and three absorbing
   layers. Outside the ball the displacement is

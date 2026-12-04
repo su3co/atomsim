@@ -88,7 +88,9 @@ optional.
 | `ferroelectric` | `terminals`, `domain`, `scales`, `fixed`, `probes` |
 | `piezoresistive` | `fixed`, `loads`, `terminals`, `probes` |
 | `piezo` | `analysis` (`static`, `modal`, `admittance`, `transient`), `fixed`, `terminals`, `loads`, `n_modes`, `port`, `shift_hz`, `freqs`, `damping`, `probes`, `fields`; for `transient`: `signal`, `volts`, `dt`, `steps` or `duration`, `snapshots` |
-| `thermal` | `bcs`, `dt`, `steps`, `probes`, `initial` (0), `reference` (293.15: the absolute temperature of the study's zero) |
+| `thermal` | `bcs`, `dt`, `steps`, `probes`, `initial` (0), `reference` (293.15: the absolute temperature of the study's zero), `velocity` (three components: the material moves through the grid) |
+| `flow` | `bcs` (`type`: `pressure` (`region`, `face`, `value`), `velocity` (`region`, `value`), `slip` (`region`, `face`)), `fixed`, `loads`, `two_way` (false), `heat` (thermal conditions) |
+| `thermoviscous` | `bcs` (as for `flow`), `freqs`, `probes`, `fields` |
 | `joule` | `terminals`, `bcs`, `fixed`, `reference` |
 | `acoustic` | `analysis` (`modal`, `harmonic`, `transient`), `bcs`, `n_modes`, `freqs`, `structure`, `fixed`, `loads`, `damping`, `probes`, `fields`; for `harmonic`: `pml` (`{"thickness": [[lo, hi]] * 3, "strength": 6}`), `flow` (three components), `far_field` (`{"surface": region, "points": [...], "baffle": ["z", 0]}`); for `transient`: `signal`, `dt`, `steps` or `duration`, `snapshots` |
 | `rays` | `sources` (`{"origin", "count", "directions", "axis", "half_angle"}`), `receivers` (`{"center", "radius"}`), `max_time`, `absorption` (0), `speed_gradient`, `min_power` (1e-6), `paths` (false) |

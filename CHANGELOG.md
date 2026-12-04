@@ -50,6 +50,13 @@
   `am.Joint` joins two of them (hinge, slider, ball, weld), in the static,
   modal and frequency-response studies; `am.Multibody` steps rigid bodies
   with joints, springs and gravity in time, at any rotation.
+- Flow: `am.flow` solves slow viscous flow in the channels of a model
+  (`am.Opening`, `am.WallVelocity`, `am.SlipWall`), its forces on the
+  structure, the structure's deformation back into the flow (`two_way`), and
+  the heat it carries (`heat`); `am.thermal(..., velocity=...)` for a
+  material that moves through the grid.
+- `am.thermoviscous`: sound in a gas with viscosity and heat conduction in
+  full (the linearised Navier-Stokes equations).
 - Piezoelectric devices in time: `piezo_transient` steps the coupled
   equations under a voltage waveform on a terminal (Newmark, any time step)
   and returns the motion, the fields and the charge. `piezo_harmonic` returns

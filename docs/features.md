@@ -58,7 +58,7 @@ map of the gaps as much as of the coverage.
 | Optics of a structure that moves | through lightsim: its shapes are read as bodies, and a deformed structure is written as an index grid |
 | Rotating frame: Coriolis coupling of modes (gyroscopes) | yes: in the reduced-order model, and as frequencies in the turning frame with centrifugal softening in the modal study |
 | Electrostriction, ferroelectric hysteresis | yes: strain quadratic in the field; polarization loops with their charge, energy loss and butterfly strain |
-| Fluid-structure interaction with flow | no |
+| Fluid-structure interaction with flow | yes for slow flow (Stokes): velocity and pressure in the channels, their forces on the structure, and the deformed channel back into the flow until both agree |
 
 ## Acoustics
 
@@ -70,7 +70,7 @@ map of the gaps as much as of the coverage.
 | Radiation and impedance boundaries | yes, plane-wave |
 | Perfectly matched layers for acoustics | yes, also around a radiating structure |
 | Time-domain acoustics | yes: Newmark, direct solver on the CPU; the fluid alone |
-| Thermoviscous acoustics | partly: gaps and ducts with their viscous and thermal boundary layers (the low-reduced-frequency solution); the linearised Navier-Stokes equations are not solved |
+| Thermoviscous acoustics | yes: the linearised Navier-Stokes equations for velocity, pressure and temperature in the frequency domain; and gaps and ducts as equivalent fluids (the low-reduced-frequency solution) |
 | Far-field evaluation | yes: Helmholtz-Kirchhoff integral, in open space or in front of a baffle |
 | Porous absorbers | yes with a rigid frame (Johnson-Champoux-Allard; Delany-Bazley-Miki); no elastic frame (Biot) |
 | Sound in a flow | yes: the convected wave equation with a uniform mean flow |
@@ -84,7 +84,7 @@ map of the gaps as much as of the coverage.
 | Convection and flux boundaries, volumetric sources | yes |
 | Stationary electric currents, resistance | yes |
 | Radiation, phase change | yes: radiating faces; melting and freezing with latent heat; Newton's method |
-| Heat carried by a flow | no |
+| Heat carried by a flow | yes: by the computed flow, in the fluid and the solids around it, or by a material that moves through the grid; steady state |
 
 ## Performance
 

@@ -370,6 +370,44 @@ pub enum Study {
         /// rises above the reference of the materials. 0: they are kelvin.
         #[serde(default)]
         reference: Option<f64>,
+        /// Steady state: the material moves through the grid at this
+        /// velocity (m/s) and carries its heat along.
+        #[serde(default)]
+        velocity: Option<[f64; 3]>,
+    },
+    /// Slow viscous flow through the fluid of the model (Stokes flow), the
+    /// forces it puts on the structure and the heat it carries.
+    Flow {
+        bcs: Vec<crate::flow::FlowBc>,
+        /// With constraints the structure is solved under the forces of
+        /// the flow (and under `loads`).
+        #[serde(default)]
+        fixed: Vec<Fixed>,
+        #[serde(default)]
+        loads: Vec<Load>,
+        /// The deformed structure changes the channel, and the flow is
+        /// solved again until the two agree.
+        #[serde(default)]
+        two_way: bool,
+        /// Conditions for the temperature: with them the heat carried by
+        /// the flow is solved, in the fluid and in the solids around it.
+        #[serde(default)]
+        heat: Vec<ThermalBc>,
+        #[serde(default = "yes")]
+        incompatible: bool,
+    },
+    /// Sound in a gas with its viscosity and heat conduction in full (the
+    /// linearised Navier-Stokes equations), at each frequency.
+    Thermoviscous {
+        /// As for the flow: `pressure` is the sound pressure at an opening,
+        /// `velocity` the motion of a wall, `slip` a plane of symmetry.
+        bcs: Vec<crate::flow::FlowBc>,
+        freqs: Vec<f64>,
+        #[serde(default)]
+        probes: Vec<Probe>,
+        /// Indices of the frequencies whose fields are returned.
+        #[serde(default)]
+        fields: Vec<usize>,
     },
     /// Electro-thermo-mechanical chain: current flow, Joule heat,
     /// temperature, thermal expansion. With a temperature coefficient of
@@ -1301,12 +1339,87 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 other => bail!("piezo analysis {other:?}: use static, modal, admittance or transient"),
             }
         }
-        Study::Thermal { bcs, dt, steps, probes, initial, reference } => {
+        Study::Thermoviscous { bcs, freqs, probes, fields } => {
+            let flow = crate::flow::Flow::new(&model)?;
+            let pn = probe_nodes(&model, probes, Some(&flow.active))?;
+            let sols = flow.thermoviscous(bcs, freqs)?;
+            let openings = sols.first().map_or(0, |s| s.rates.len());
+            out.set("freqs", json!(freqs));
+            out.arrays.insert("rates".into(), complex_array(&[freqs.len(), openings], &sols.iter().flat_map(|s| s.rates.iter().copied()).collect::<Vec<_>>()));
+            for (p, nodes) in probes.iter().zip(&pn) {
+                let series: Vec<Complex64> = sols.iter().map(|s| nodes.iter().map(|n| s.p[*n]).sum::<Complex64>() / nodes.len() as f64).collect();
+                out.arrays.insert(format!("probe_{}", p.name), complex_array(&[freqs.len()], &series));
+            }
+            for (i, s) in sols.iter().enumerate() {
+                if fields.contains(&i) {
+                    out.nodal_complex(&format!("pressure_{i}"), &s.p, 1);
+                    out.nodal_complex(&format!("temperature_{i}"), &s.t, 1);
+                    out.nodal_complex(&format!("velocity_{i}"), &s.v, 3);
+                }
+            }
+        }
+        Study::Flow { bcs, fixed, loads, two_way, heat, incompatible } => {
+            let flow = crate::flow::Flow::new(&model)?;
+            let (sol, moved) = if fixed.is_empty() {
+                (flow.solve(bcs, None)?, None)
+            } else {
+                let mech = Mech::new(&model, fixed, *incompatible)?;
+                let extra = if loads.is_empty() { None } else { Some(mech.load_vector(loads, None)?) };
+                let (sol, u, rounds) = flow.with_structure(&mech, bcs, extra.as_deref(), *two_way)?;
+                out.set("rounds", json!(rounds));
+                out.set("max_displacement", json!(u.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+                stress_outputs(&mut out, &mech, &u, None, false);
+                (sol, Some(u))
+            };
+            out.set("flow_rates", json!(sol.rates));
+            out.set("max_velocity", json!(sol.v.chunks(3).map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt()).fold(0.0f64, f64::max)));
+            // the force of the fluid on the walls of the structure (not on the edge of the grid)
+            let mut share = vec![0u8; model.grid.n_nodes()];
+            for e in 0..model.grid.n_elems() {
+                if model.material(e).is_some_and(|m| m.is_solid()) {
+                    for nd in model.grid.elem_nodes(e) {
+                        share[nd] += 1;
+                    }
+                }
+            }
+            let mut on_structure = [0.0; 3];
+            for nd in 0..model.grid.n_nodes() {
+                if share[nd] > 0 {
+                    for c in 0..3 {
+                        on_structure[c] += sol.force[3 * nd + c];
+                    }
+                }
+            }
+            out.set("wall_force", json!(on_structure));
+            if !heat.is_empty() {
+                let th = Thermal::new(&model)?;
+                let t = th.solve_steady_in_flow(heat, None, &sol.v)?;
+                out.set("max_temperature", json!(t.iter().zip(&th.active).filter(|(_, a)| **a).fold(f64::NEG_INFINITY, |m, (v, _)| m.max(*v))));
+                out.nodal("temperature", &t, 1);
+            }
+            out.nodal("velocity", &sol.v, 3);
+            out.nodal("pressure", &sol.p, 1);
+            out.nodal("force", &sol.force, 3);
+            if let Some(u) = moved {
+                out.nodal("displacement", &u, 3);
+            }
+        }
+        Study::Thermal { bcs, dt, steps, probes, initial, reference, velocity } => {
             let mut th = Thermal::new(&model)?;
             if let Some(r) = reference {
                 th.reference = *r;
             }
+            if velocity.is_some() && dt.is_some() {
+                bail!("a material that moves through the grid goes with the steady thermal study");
+            }
             match dt {
+                None if velocity.is_some() => {
+                    let v = velocity.unwrap();
+                    let field: Vec<f64> = (0..model.grid.n_nodes()).flat_map(|_| v).collect();
+                    let t = th.solve_steady_in_flow(bcs, None, &field)?;
+                    out.set("max_temperature", json!(t.iter().zip(&th.active).filter(|(_, a)| **a).fold(f64::NEG_INFINITY, |m, (v, _)| m.max(*v))));
+                    out.nodal("temperature", &t, 1);
+                }
                 None => {
                     let t = th.solve_steady(bcs, None)?;
                     out.set("max_temperature", json!(t.iter().zip(&th.active).filter(|(_, a)| **a).fold(f64::NEG_INFINITY, |m, (v, _)| m.max(*v))));
