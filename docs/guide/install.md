@@ -66,6 +66,20 @@ kernels are committed as PTX in `crates/atomsim-cuda/ptx`, so a build does not
 need the kernel compiler. To change the kernels, see
 [GPU backend](gpu.md#building-the-kernels).
 
+### Devices of other machines
+
+A device string may name a GPU of another machine (`"lab-b:cuda:0"`), alone
+or sharing a grid with others. That machine needs atomsim installed in the
+same version, the `atomsim` command on the path of a non-interactive ssh
+session (or its location in `ATOMSIM_WORKER` on the machine that runs the
+study), and an ssh key that logs in without a prompt. Check it with
+
+```bash
+atomsim validate --device lab-b:cuda:0 --case thin-plate-multigrid
+```
+
+See [several devices](gpu.md#several-devices).
+
 ## Optional Python packages
 
 | Package | For |

@@ -51,9 +51,11 @@ ways:
 
 - **Applied**: each node gathers the contributions of its eight bricks. This
   is one GPU kernel, and the only operation the iterative solvers and the
-  explicit time stepping need.
-- **Assembled** into a sparse matrix and factorised: the robust route for
-  thin, stiff structures, on the CPU.
+  explicit time stepping need. A multigrid cycle preconditions the
+  iterations, so that thin, stiff structures take tens of them as compact
+  ones do ([GPU backend](gpu.md)).
+- **Assembled** into a sparse matrix and factorised on the CPU: the faster
+  route for a small model, and the one of the coupled studies.
 
 `method="direct"` and `method="iterative"` choose between them where a study
 offers both; `"auto"` takes the direct route on a CPU and the iterative one
@@ -82,5 +84,7 @@ Temperatures are differences from the stress-free reference.
   check a curved device at two resolutions.
 - **Explicit time stepping**: sixteen cells per wavelength give a wave speed
   within 1.5 %.
-- **Linear mechanics**: deflections must stay small against the thickness;
-  the stiffening of a prestress is included, large rotations are not.
+- **Linear studies**: deflections must stay small against the thickness
+  (the stiffening of a prestress is included). The nonlinear study follows
+  large deflections and rotations, materials that yield or creep, and
+  contact.
