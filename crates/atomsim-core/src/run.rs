@@ -828,8 +828,9 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
         Study::Static { fixed, loads, connectors, joints, method, preconditioner, tol, max_iter, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;
-            // (a GPU in single precision leaves the solution to the direct method unless the study asks for the iterative one)
-            let on_device = connectors.is_empty() && iterative(*method) && (dev.double() || *method == Method::Iterative);
+            // (a GPU in single precision takes the solution with the multigrid cycle, which it computes while the host
+            // keeps the residual in double precision; with the diagonal only when the study asks for the iterative method)
+            let on_device = connectors.is_empty() && iterative(*method) && (dev.double() || *method == Method::Iterative || *preconditioner == Preconditioner::Multigrid);
             let r = if !connectors.is_empty() {
                 // rigid bodies: the reduced structure, factorised on the CPU
                 let red = crate::connect::Reduction::new(&mech, connectors, joints)?;

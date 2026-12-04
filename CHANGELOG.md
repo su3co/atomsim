@@ -87,6 +87,10 @@
 - Porous absorbers with an elastic frame (Biot's model): a `frame` in
   `porous` makes the skeleton of a foam part of the structure, with its
   wave, its resonance and its coupling to the sound in the pores.
+- On a GPU in single precision (Apple's) the conjugate gradients with the
+  multigrid cycle solve thin structures too: the GPU computes the cycle, the
+  host keeps the residual and the search directions in double precision.
+  0.1.0 ended such a solve with an error that named the direct solver.
 - Several devices as one: `device="cuda:0+cuda:1"` cuts the grid into
   slabs, one per device, and every solver of the device (conjugate
   gradients, the block eigen-solver, explicit time stepping) runs on all of

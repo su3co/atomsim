@@ -1298,8 +1298,6 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 }
             }
         }
-        // (a structure this thin is beyond single precision: a device without doubles has no such case)
-        "thin-plate-multigrid" if !dev.double() => vec![],
         "thin-plate-multigrid" => {
             // a cantilever plate 150 times longer than thick on the device: the conjugate gradients and the
             // block eigen-solver with the multigrid preconditioner, against the direct solvers
@@ -1312,13 +1310,16 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let load = r#"[{"type": "force", "region": {"min": [3e-4,-1,-1], "max": [3e-4,1,1]}, "force": [0,0,1e-7]}]"#;
             let a = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "static", "method": "direct", "fixed": {clamp}, "loads": {load}}}}}"#), dev, is_gpu)?;
             let b = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "static", "method": "iterative", "tol": 1e-11, "max_iter": 200, "fixed": {clamp}, "loads": {load}}}}}"#), dev, is_gpu)?;
-            let c = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "modal", "method": "direct", "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
-            let d = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "modal", "method": "iterative", "tol": 1e-7, "max_iter": 200, "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
-            vec![
-                chk("thin plate: conjugate gradients with multigrid", f(&b, "max_displacement"), f(&a, "max_displacement"), 1e-6, "m"),
-                chk("thin plate: block eigen-solver with multigrid, mode 1", fi(&d, "frequencies", 0), fi(&c, "frequencies", 0), 1e-6, "Hz"),
-                chk("thin plate: block eigen-solver with multigrid, mode 3", fi(&d, "frequencies", 2), fi(&c, "frequencies", 2), 1e-6, "Hz"),
-            ]
+            let mut checks = vec![chk("thin plate: conjugate gradients with multigrid", f(&b, "max_displacement"), f(&a, "max_displacement"), 1e-6, "m")];
+            // (the block eigen-solver needs double precision; the conjugate gradients take a device without it
+            // for the cycle and keep the residual in double precision on the host)
+            if dev.double() {
+                let c = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "modal", "method": "direct", "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+                let d = run_json(&format!(r#"{{"model": {plate}, "study": {{"type": "modal", "method": "iterative", "tol": 1e-7, "max_iter": 200, "n_modes": 3, "fixed": {clamp}}}}}"#), dev, is_gpu)?;
+                checks.push(chk("thin plate: block eigen-solver with multigrid, mode 1", fi(&d, "frequencies", 0), fi(&c, "frequencies", 0), 1e-6, "Hz"));
+                checks.push(chk("thin plate: block eigen-solver with multigrid, mode 3", fi(&d, "frequencies", 2), fi(&c, "frequencies", 2), 1e-6, "Hz"));
+            }
+            checks
         }
         "poroelastic-layer" => {
             // 5 cm of air, then 5 cm of a soft foam on the rigid end of a tube, driven by a piston: the frame of
@@ -1387,6 +1388,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 97);
+        assert_eq!(checks, 98);
     }
 }

@@ -185,10 +185,76 @@ pub fn pcg<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv:
 /// diagonal). `pre` must have been built for `op` on the unknowns of `mask`.
 #[allow(clippy::too_many_arguments)]
 pub fn pcg_with<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], dinv: &[f64], pre: Option<&Multigrid>, tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
-    if !dev.double() {
-        return pcg_refined(dev, op, b, mask, dinv, pre, tol, maxit);
+    match (dev.double(), pre) {
+        (true, _) => pcg_on(dev, op, b, mask, dinv, pre, tol, maxit),
+        (false, Some(mg)) => pcg_mixed(dev, op, b, mask, mg, tol, maxit),
+        (false, None) => pcg_refined(dev, op, b, mask, dinv, pre, tol, maxit),
     }
-    pcg_on(dev, op, b, mask, dinv, pre, tol, maxit)
+}
+
+/// Conjugate gradients in double precision on the host, preconditioned by
+/// the multigrid cycle on a device in single precision.
+///
+/// A thin structure is beyond conjugate gradients in single precision,
+/// whatever the preconditioner: the operator applied to a smooth vector is
+/// the small difference of large numbers, and single precision leaves
+/// nothing of it once the condition number passes 10^7. The cycle has no
+/// such difficulty. Its smoothing acts on what changes from node to node,
+/// which single precision holds; its coarse solve is in double precision on
+/// the CPU as on any device. So the iteration (the operator, the residual,
+/// the search directions) runs on the host in double precision, and the
+/// device computes the cycle for each residual, given at unit size. What
+/// rounding adds to a cycle differs from one to the next, which the
+/// flexible form of the iteration allows for (the new direction is made
+/// conjugate with the change of the residual, not with its size).
+fn pcg_mixed<D: Device>(dev: &D, op: &BlockOp<f64>, b: &[f64], mask: &[f64], mg: &Multigrid, tol: f64, maxit: usize) -> Result<(Vec<f64>, IterInfo)> {
+    let n = b.len();
+    dev.lattice(op.nn)?;
+    let a = dev.operator(op)?;
+    let mut cycle = Cycle::new(mg, dev, vec![(&a, 1.0)])?;
+    let (mut rd, mut zd) = (dev.zeros(n)?, dev.zeros(n)?);
+    let norm = |v: &[f64]| crate::sparse::dot(v, v).sqrt();
+    let mut r: Vec<f64> = b.iter().zip(mask).map(|(v, m)| v * m).collect();
+    let bn = norm(&r).max(1e-300);
+    let (mut x, mut p, mut ap) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+    let (mut z_old, mut r_old): (Vec<f64>, Vec<f64>) = (vec![], vec![]);
+    let (mut res, mut it) = (1.0, 0usize);
+    while it < maxit {
+        res = norm(&r) / bn;
+        if res <= tol {
+            break;
+        }
+        // z = M^-1 r: the cycle of the residual at unit size
+        let size = norm(&r);
+        dev.write(&r.iter().map(|v| v / size).collect::<Vec<_>>(), &mut rd)?;
+        cycle.apply(&rd, &mut zd)?;
+        let z: Vec<f64> = dev.download(&zd)?.iter().zip(mask).map(|(v, m)| v * m * size).collect();
+        let rz = crate::sparse::dot(&r, &z);
+        if !(rz > 0.0) {
+            bail!("the multigrid cycle on {} returned no descent direction", dev.name());
+        }
+        if z_old.is_empty() {
+            p.copy_from_slice(&z);
+        } else {
+            let beta = (rz - crate::sparse::dot(&r_old, &z)) / crate::sparse::dot(&r_old, &z_old);
+            for i in 0..n {
+                p[i] = z[i] + beta * p[i];
+            }
+        }
+        op.apply(&p, &mut ap);
+        for i in 0..n {
+            ap[i] *= mask[i];
+        }
+        let alpha = crate::sparse::dot(&r, &p) / crate::sparse::dot(&p, &ap);
+        r_old.clone_from(&r);
+        for i in 0..n {
+            x[i] += alpha * p[i];
+            r[i] -= alpha * ap[i];
+        }
+        z_old = z;
+        it += 1;
+    }
+    Ok((x, IterInfo { iterations: it, residual: res, converged: res <= tol }))
 }
 
 /// What a solve in single precision is asked for: the digits it can give.

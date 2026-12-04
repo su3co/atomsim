@@ -1315,12 +1315,19 @@ pub(crate) mod tests {
         let model = beam_model(200e-6, w, t, [40, 2, 4], Material::isotropic("m", e, 0.0, rho));
         let mech = Mech::new(&model, &[Fixed::clamp(face(0, 0.0))], true).unwrap();
         let f = mech.load_vector(&[Load::Force { region: face(0, 200e-6), force: [0.0, 0.0, 1e-9] }], None).unwrap();
-        for pre in [Preconditioner::Jacobi, Preconditioner::Multigrid] {
-            let err = mech.solve_static_pre(&Single, &f, 1e-9, 200_000, pre).err().expect("a thin beam in single precision").to_string();
-            assert!(err.contains("single precision does not reach the tolerance"), "{err}");
-            let spent: usize = err.split(" after ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).expect("iterations in the message");
-            assert!(spent < 20_000, "{pre:?}: {err}");
-        }
+        let err = mech.solve_static_pre(&Single, &f, 1e-9, 200_000, Preconditioner::Jacobi).err().expect("a thin beam in single precision").to_string();
+        assert!(err.contains("single precision does not reach the tolerance"), "{err}");
+        let spent: usize = err.split(" after ").nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).expect("iterations in the message");
+        assert!(spent < 20_000, "{err}");
+        // With the multigrid cycle it is not: the device computes the cycle in single precision, the host
+        // keeps the residual in double, and the beam is solved as on a device with doubles.
+        let direct = mech.solve_static(&f, Solver::Direct).unwrap();
+        let (mixed, what) = mech.solve_static_pre(&Single, &f, 1e-9, 500, Preconditioner::Multigrid).unwrap();
+        let info = mixed.info.clone().unwrap();
+        assert!(what.starts_with("multigrid") && info.converged && info.iterations < 100, "{what}: {info:?}");
+        let scale = direct.u.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let off = direct.u.iter().zip(&mixed.u).fold(0.0f64, |m, (a, b)| m.max((a - b).abs())) / scale;
+        assert!(off < 1e-5, "the solution in mixed precision differs from the direct one by {off:.1e}");
     }
 
     #[test]
