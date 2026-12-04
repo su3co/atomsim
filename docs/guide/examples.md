@@ -125,6 +125,21 @@ thick, given as layout polygons.
 The model is 4 % softer than the formula, which takes the ends of the beams
 as rigidly held.
 
+`accelerometer.py --fine` solves the same layout on three grids without a
+factorisation of the stiffness, by conjugate gradients with the multigrid
+preconditioner (the whole study, seconds):
+
+| Nodes | Iterations | Displacement per g | Radeon 8065S | M4 Pro (mixed precision) | CPU, 64 threads |
+|---|---|---|---|---|---|
+| 19 866 | 36 | 0.3956 nm | 0.1 | 0.2 | 0.3 |
+| 126 990 | 35 | 0.3982 nm | 0.4 | 0.5 | 0.8 |
+| 897 615 | 44 | 0.4002 nm | 2.1 | 2.7 | 3.9 |
+
+The beams are 4 um wide and 200 um long, one to four cells across: the
+kind of structure that takes conjugate gradients with the diagonal tens of
+thousands of iterations. (On the M4 Pro, in single precision, the three
+grids take 52, 39 and 46 iterations.)
+
 ## Gyroscope
 
 `gyroscope.py`: a vibratory rate gyroscope. A 300 um silicon proof mass,

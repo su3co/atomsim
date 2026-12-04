@@ -39,6 +39,17 @@ def test_example(name):
     assert checked > 0
 
 
+def test_accelerometer_on_finer_grids_without_a_factorisation():
+    """The iterative solver with its multigrid cycle on the layout of the
+    accelerometer: tens of iterations on both grids, and one answer."""
+    rows = importlib.import_module("accelerometer").refine("cpu", cells=((4e-6, 10e-6, 10e-6), (2e-6, 5e-6, 5e-6)))
+    assert [r[0] for r in rows] == [19866, 126990]
+    assert all(r[1] < 60 for r in rows), rows
+    assert abs(rows[1][3] - rows[0][3]) < 0.01 * rows[0][3]
+    direct = importlib.import_module("accelerometer").run("cpu")[1][0][1]
+    assert abs(rows[0][3] - direct) < 1e-6 * direct
+
+
 def test_phase_shifter_structure_drive_and_light():
     """The MEMS phase shifter: the beam against beam theory, its circuit model
     against the full solution, and (with electronsim and lightsim installed)

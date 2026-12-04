@@ -14,7 +14,7 @@
       {"file": "docs/guide/concepts.md", "title": "Concepts", "summary": "One grid for every physics, the element, the lattice operator, regions."},
       {"file": "docs/guide/studies.md", "title": "Studies", "summary": "Mechanics, electromechanics, piezoelectricity in frequency and in time, heat, acoustics and damping, one by one."},
       {"file": "docs/guide/light.md", "title": "Structures and light", "summary": "A lightsim simulation's structures as a model, and a deformed structure back as an index grid."},
-      {"file": "docs/guide/examples.md", "title": "Examples", "summary": "Fourteen devices with their results against closed forms: a loudspeaker, a gyroscope and a scanning mirror in motion, a grating light valve with its light in lightsim's FDTD, three carried into circuits."},
+      {"file": "docs/guide/examples.md", "title": "Examples", "summary": "Fourteen devices with their results against closed forms: a loudspeaker, a gyroscope and a scanning mirror in motion, a grating light valve with its light in lightsim's FDTD, three carried into circuits, one on a grid of a million nodes."},
       {"file": "docs/guide/circuits.md", "title": "Circuits and RF", "summary": "Equivalent circuits for electronsim, and the link to lightsim."},
       {"file": "docs/guide/gpu.md", "title": "GPU backend", "summary": "What runs on a GPU, the CUDA, Vulkan and Metal backends, their kernels, and what has been run on which GPU."}
     ]},

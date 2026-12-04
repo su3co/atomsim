@@ -100,6 +100,8 @@
 - Explicit studies step with the kernel that fuses the operator and the
   update (one pass over the grid per step), which only the benchmark used
   in 0.1.0: 8 to 10 % faster on a GPU.
+- `examples/accelerometer.py --fine`: the layout on three grids up to
+  900 000 nodes, solved without a factorisation.
 - A device string (`vulkan:0`, `metal:0`) names the same GPU for as long as
   the program runs: the driver is asked for its devices once. 0.1.0 asked at
   every call. On an NVIDIA GB10 (arm64 Linux, driver 580) the Vulkan driver

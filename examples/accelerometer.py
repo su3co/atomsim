@@ -6,12 +6,19 @@ guided beams, the resonance, and the squeeze-film damping of the mass over
 the substrate.
 
     python examples/accelerometer.py
+    python examples/accelerometer.py --fine [--device cuda:0]
+
+With `--fine` the structure is solved on three grids, the finest of nearly
+a million nodes, without a factorisation of its stiffness: conjugate
+gradients with the multigrid preconditioner, on the device.
 """
 
 import math
+import sys
+import time
 
 import atomsim as am
-from _common import device, table
+from _common import table
 
 T = 20e-6                         # device layer
 MASS, BEAM_L, BEAM_W, ANCHOR = 300e-6, 200e-6, 4e-6, 30e-6
@@ -61,6 +68,33 @@ def run(device="auto"):
     return res, rows
 
 
+def refine(device="auto", cells=((4e-6, 10e-6, 10e-6), (2e-6, 5e-6, 5e-6), (1e-6, 2.5e-6, 2.5e-6))):
+    """The displacement per g on finer and finer grids, with the iterative
+    solver: rows of (nodes, iterations, seconds, displacement)."""
+    polys, anchors = layout()
+    si = am.Material("si", young=E, poisson=0.0, density=RHO)
+    fixed = [am.Fixed(am.where(x=(min(p[0] for p in a), max(p[0] for p in a)), y=(min(p[1] for p in a), max(p[1] for p in a)))) for a in anchors]
+    rows = []
+    for cell in cells:
+        model = am.Model.from_layout({"device": polys}, [("device", si, 0.0, T)], cell=list(cell))
+        t0 = time.time()
+        res = am.static(model, fixed, [am.Acceleration([9.80665, 0.0, 0.0])], method="iterative", tol=1e-9, device=device)
+        nodes = len(res.x) * len(res.y) * len(res.z)
+        rows.append((nodes, res.iterations, time.time() - t0, res.at("displacement", [0.0, 0.0, T / 2])[0]))
+    return rows
+
+
 if __name__ == "__main__":
-    res, rows = run(device())
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--device", default="auto", help="cpu, cuda:N, vulkan:N, metal:N, several joined by +, or auto")
+    ap.add_argument("--fine", action="store_true", help="three grids up to a million nodes, with the iterative solver")
+    args = ap.parse_args()
+    if args.fine:
+        print("accelerometer on three grids: conjugate gradients with multigrid")
+        for nodes, iterations, seconds, x in refine(args.device if args.device != "auto" else "cpu"):
+            print(f"  {nodes:>8} nodes  {iterations:>3} iterations  {seconds:6.1f} s  displacement per g {x * 1e9:.4f} nm")
+        sys.exit(0)
+    res, rows = run(args.device)
     table("accelerometer: 300 um proof mass on four 200 x 4 um beams, 20 um thick", rows)
