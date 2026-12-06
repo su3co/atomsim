@@ -175,8 +175,8 @@ read that finds the count short fails instead of returning such numbers.
 | two RTX PRO 6000 cards as one device | `cuda:0+cuda:1` | 0.1.1, from source | pass | 102 of 102 | |
 | the two cards through Vulkan | `vulkan:0+vulkan:1` | 0.1.1, from source | pass | 102 of 102 | |
 | one card through CUDA with the other through Vulkan | `cuda:0+vulkan:1` | 0.1.1, from source | | 102 of 102 | |
-| NVIDIA GB10 (arm64, Linux) | `cuda:0` | 0.1.0, wheel | | 20 of 20 checks (the suite of 0.1.0) | |
-| the same GPU | `vulkan:0` | 0.1.0, wheel | | 20 of 20 | |
+| NVIDIA GB10 (arm64, Linux) | `cuda:0` | 0.1.1, from source | pass | 102 of 102 | 102 of 102 |
+| the same GPU | `vulkan:0` | 0.1.1, from source | pass | 102 of 102 | 102 of 102 |
 
 A row "from source" is a build on that machine with what the release
 workflow runs (the Rust and Python tests, the smoke test, the validation on
