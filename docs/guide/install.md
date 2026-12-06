@@ -4,7 +4,7 @@
 pip install atomsim
 ```
 
-PyPI has version 0.1.0. These pages describe 0.2.0, which is in the
+PyPI has version 0.1.0. These pages describe 0.1.1, which is in the
 repository until its release: install it [from source](#from-source) for
 what 0.1.0 does not have yet ([changes](https://github.com/su3co/atomsim/blob/main/CHANGELOG.md)).
 

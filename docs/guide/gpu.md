@@ -166,15 +166,15 @@ read that finds the count short fails instead of returning such numbers.
 
 | GPU | Backend | atomsim | Tests of the backend | `atomsim validate` on the device | On two slabs of the device |
 |---|---|---|---|---|---|
-| AMD Radeon 8065S, integrated (x86-64, Linux, RADV) | `vulkan:0` | this version, from source | pass | 102 of 102 checks | 102 of 102 |
-| Apple M4 Pro (macOS) | `metal:0`, single precision | this version, from source | pass | 98 of 98 checks (the four of the block eigen-solver do not apply) | 98 of 98 |
-| the Radeon and the M4 Pro, each behind a worker on its machine, joined | `HOST:vulkan:0+HOST:metal:0` | this version, from source | | 98 of 98 | |
-| the CPU of a third machine and the Radeon behind its worker | `cpu+HOST:vulkan:0` | this version, from source | | 102 of 102 | |
-| NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | this version, from source | pass | 102 of 102 | |
-| the same card | `vulkan:0` | this version, from source | pass | 102 of 102 | |
-| two RTX PRO 6000 cards as one device | `cuda:0+cuda:1` | this version, from source | pass | 102 of 102 | |
-| the two cards through Vulkan | `vulkan:0+vulkan:1` | this version, from source | pass | 102 of 102 | |
-| one card through CUDA with the other through Vulkan | `cuda:0+vulkan:1` | this version, from source | | 102 of 102 | |
+| AMD Radeon 8065S, integrated (x86-64, Linux, RADV) | `vulkan:0` | 0.1.1, from source | pass | 102 of 102 checks | 102 of 102 |
+| Apple M4 Pro (macOS) | `metal:0`, single precision | 0.1.1, from source | pass | 98 of 98 checks (the four of the block eigen-solver do not apply) | 98 of 98 |
+| the Radeon and the M4 Pro, each behind a worker on its machine, joined | `HOST:vulkan:0+HOST:metal:0` | 0.1.1, from source | | 98 of 98 | |
+| the CPU of a third machine and the Radeon behind its worker | `cpu+HOST:vulkan:0` | 0.1.1, from source | | 102 of 102 | |
+| NVIDIA RTX PRO 6000 Blackwell (x86-64, Linux) | `cuda:0` | 0.1.1, from source | pass | 102 of 102 | |
+| the same card | `vulkan:0` | 0.1.1, from source | pass | 102 of 102 | |
+| two RTX PRO 6000 cards as one device | `cuda:0+cuda:1` | 0.1.1, from source | pass | 102 of 102 | |
+| the two cards through Vulkan | `vulkan:0+vulkan:1` | 0.1.1, from source | pass | 102 of 102 | |
+| one card through CUDA with the other through Vulkan | `cuda:0+vulkan:1` | 0.1.1, from source | | 102 of 102 | |
 | NVIDIA GB10 (arm64, Linux) | `cuda:0` | 0.1.0, wheel | | 20 of 20 checks (the suite of 0.1.0) | |
 | the same GPU | `vulkan:0` | 0.1.0, wheel | | 20 of 20 | |
 
