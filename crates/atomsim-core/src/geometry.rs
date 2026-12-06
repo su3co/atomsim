@@ -477,7 +477,10 @@ impl Shape {
                     // where the line of constant y crosses the outline of the triangle: twice, or not at all
                     let mut ends: Vec<(f64, f64)> = Vec::with_capacity(2);
                     for e in 0..3 {
-                        let (a, b) = (p[e], p[(e + 1) % 3]);
+                        // an edge is taken from its end of smaller y: the two triangles that
+                        // share it, which run it in opposite directions, find the same crossing
+                        // to the last bit, and a line through it goes to exactly one of them
+                        let (a, b) = if p[e][1] <= p[(e + 1) % 3][1] { (p[e], p[(e + 1) % 3]) } else { (p[(e + 1) % 3], p[e]) };
                         if (a[1] <= y) != (b[1] <= y) {
                             let u = (y - a[1]) / (b[1] - a[1]);
                             ends.push((a[0] + u * (b[0] - a[0]), a[2] + u * (b[2] - a[2])));
@@ -670,6 +673,33 @@ mod tests {
         let exact = Shape::mesh_volume(&v[..shift as usize], &t[..t.len() - ti.len()]) - Shape::mesh_volume(&vi, &ti);
         let got = volume(&Shape::Mesh { vertices: v, triangles: t }, &grid);
         assert!((got - exact).abs() < 5e-3 * exact, "shell: {got} against {exact}");
+    }
+
+    #[test]
+    fn a_line_through_an_edge_is_filled_once_whatever_the_last_bit_of_a_corner() {
+        // a disc of 96 sides on a grid whose sample lines run along its diagonals, through
+        // its edges at 45 degrees (C libraries round some sines and cosines differently)
+        let n = 16;
+        let grid = Grid::uniform([-1.0, -1.0, 0.0], [1.0, 1.0, 0.5], [n, n, 2]).unwrap();
+        let (v, t) = lathe(|_| 0.9, [0.1, 0.4], 1, 96);
+        let fill = |v: &[[f64; 3]]| {
+            let mut f = vec![0.0; grid.n_elems()];
+            Shape::Mesh { vertices: v.to_vec(), triangles: t.clone() }.coverage(&grid, |e, c| f[e] += c);
+            f
+        };
+        let f = fill(&v);
+        let total: f64 = f.iter().enumerate().map(|(e, c)| c * grid.elem_volume(e)).sum();
+        // the same after a quarter turn, (x, y) to (-y, x)
+        for e in 0..grid.n_elems() {
+            let [i, j, k] = grid.elem_ijk(e);
+            assert!((f[e] - f[grid.elem(n - 1 - j, i, k)]).abs() < 1e-9, "cell {i} {j} {k}: {} against {}", f[e], f[grid.elem(n - 1 - j, i, k)]);
+        }
+        // and the same volume when the corners move by the last bit, up, down, or one way and the other
+        for (name, step) in [("up", Box::new(|_: usize, x: f64| x.next_up()) as Box<dyn Fn(usize, f64) -> f64>), ("down", Box::new(|_, x: f64| x.next_down())), ("mixed", Box::new(|i, x: f64| if i % 3 == 0 { x.next_up() } else if i % 3 == 1 { x.next_down() } else { x }))] {
+            let moved: Vec<[f64; 3]> = v.iter().enumerate().map(|(i, p)| [step(i, p[0]), step(i + 1, p[1]), p[2]]).collect();
+            let got: f64 = fill(&moved).iter().enumerate().map(|(e, c)| c * grid.elem_volume(e)).sum();
+            assert!((got - total).abs() < 1e-12 * total, "{name}: {got} against {total}");
+        }
     }
 
     #[test]

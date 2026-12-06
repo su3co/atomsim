@@ -313,13 +313,13 @@ in the mode of the stretched film).
 
 ## Further checks in the unit tests
 
-`cargo test -p atomsim-core` runs 146 tests. Beyond the cases above they cover:
+`cargo test -p atomsim-core` runs 147 tests. Beyond the cases above they cover:
 
 | Subject | Check |
 |---|---|
 | Element | six rigid-body modes without force; exact energy of constant strain; exact energy of pure bending with the incompatible modes; the nonlinear element at rest is the linear one to nine digits; its tangent is the slope of its forces for every material law, at finite strain |
 | Materials | Young's modulus of silicon along <100>, <110>, <111>: 130, 169, 188 GPa; invariance of isotropic and hexagonal tensors under rotation |
-| Geometry | exact volumes of boxes and (concave) prisms; cylinders, rings and spheres within 1e-6 and 5e-3; a cone, a barrel and a hollow shell given as surfaces of triangles within 5e-3 of the volume they enclose; STL files, text and binary |
+| Geometry | exact volumes of boxes and (concave) prisms; cylinders, rings and spheres within 1e-6 and 5e-3; a cone, a barrel and a hollow shell given as surfaces of triangles within 5e-3 of the volume they enclose; a line through an edge that two triangles share filled once, whatever the last bit of a corner; STL files, text and binary |
 | Lattice operator | the assembled matrix equals the matrix-free operator, entry for entry; the node loop of the GPU kernels, compiled for the host, equals it to 13 digits |
 | Multigrid | the aggregates reproduce rigid motion and the coarse matrix is the projected operator; a plate over its electrode makes two aggregates in one box; boxes of equal length on a graded grid, and a flat part cut along its length; a thin plate in tens of iterations where the diagonal takes thousands; the modes of thin and of free structures with the block eigen-solver, and those of a slender beam with the diagonal; a thin beam on a device in single precision |
 | Several devices | the operator, the conjugate gradients, the block eigen-solver and an explicit run on three slabs equal those on one device; a worker in another process returns the bits of its device, for a static solution, the modes and an explicit run, and two workers share a grid |
