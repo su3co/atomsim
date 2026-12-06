@@ -799,6 +799,7 @@ def test_a_part_given_as_a_surface_of_triangles(tmp_path):
 def test_studies_are_shared_out_among_machines(tmp_path, monkeypatch):
     import shutil
     import stat
+    from pathlib import Path
 
     def beam(thickness):
         m = am.Model(cell=[5 * um, 5 * um, thickness / 2])
@@ -821,7 +822,9 @@ def test_studies_are_shared_out_among_machines(tmp_path, monkeypatch):
     fake.write_text("#!/bin/sh\nshift\nexec sh -c \"$*\"\n")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("ATOMSIM_SSH", str(fake))
-    monkeypatch.setenv("ATOMSIM_WORKER", shutil.which("atomsim"))
+    # (the command of the package beside this Python, also when its environment is not activated)
+    worker = shutil.which("atomsim") or str(Path(sys.executable).with_name("atomsim"))
+    monkeypatch.setenv("ATOMSIM_WORKER", worker)
     away = am.run_many(specs, hosts=["lab-a", "local", "lab-b"], device="cpu")
     for a, b in zip(here, away):
         assert np.allclose(a.frequencies, b.frequencies, rtol=1e-12) and a.arrays["modes"].shape == b.arrays["modes"].shape
