@@ -166,7 +166,7 @@ def run_many(specs, hosts=("local",), device="auto"):
             raise RuntimeError(f"the study on {host} failed: {done.stderr.decode(errors='replace').strip()[-2000:]}")
         with tempfile.TemporaryDirectory() as folder:
             with tarfile.open(fileobj=io.BytesIO(done.stdout)) as tar:
-                tar.extractall(folder, filter="data")
+                _unpack_results(tar, folder)
             return Result.load(folder, spec["study"])
 
     def work(host):
@@ -188,6 +188,34 @@ def run_many(specs, hosts=("local",), device="auto"):
     if errors:
         raise errors[0]
     return results
+
+
+def _unpack_results(tar, folder):
+    """Unpack the tar stream of a folder of results (`meta.json` and `.npy`
+    files) into `folder`. Where tarfile has its filters (Python 3.12, and
+    3.8 to 3.11 from the patch releases of June 2023) the "data" filter
+    checks the members; before them only plain files and folders whose names
+    stay inside `folder` are written, their bytes copied, and anything else
+    (a link, a device, an absolute name, a name through "..") is refused."""
+    import os
+    import shutil
+    import tarfile
+
+    if hasattr(tarfile, "data_filter"):
+        tar.extractall(folder, filter="data")
+        return
+    for member in tar.getmembers():
+        name = os.path.normpath(member.name)
+        if (not (member.isfile() or member.isdir()) or os.path.isabs(name) or os.path.splitdrive(name)[0]
+                or name == os.pardir or name.startswith(os.pardir + os.sep)):
+            raise RuntimeError(f"the results hold {member.name!r}, which is not a plain file inside their folder")
+        target = os.path.join(folder, name)
+        if member.isdir():
+            os.makedirs(target, exist_ok=True)
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with tar.extractfile(member) as source, open(target, "wb") as out:
+            shutil.copyfileobj(source, out)
 
 
 def Connector(region, name="", point=None, fixed="", force=(0.0, 0.0, 0.0), moment=(0.0, 0.0, 0.0), mass=0.0, inertia=(0.0, 0.0, 0.0)):

@@ -832,3 +832,45 @@ def test_studies_are_shared_out_among_machines(tmp_path, monkeypatch):
         am.run_many(specs[:1], hosts=["lab-a"], device="cpu")
     with pytest.raises(ValueError):
         am.run_many([{"model": {}}], hosts=["local"])
+
+
+@pytest.mark.parametrize("filters", [True, False])
+def test_results_from_another_machine_stay_inside_their_folder(tmp_path, monkeypatch, filters):
+    # with tarfile's filters, and as on a Python without them (3.10 before 3.10.12)
+    import io
+    import tarfile
+
+    from atomsim.studies import _unpack_results
+
+    if not filters and hasattr(tarfile, "data_filter"):
+        monkeypatch.delattr(tarfile, "data_filter")
+
+    def unpack(folder, *members):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tar:
+            for name, kind, data in members:
+                info = tarfile.TarInfo(name)
+                info.type = kind
+                if kind == tarfile.SYMTYPE:
+                    info.linkname = data
+                    tar.addfile(info)
+                elif kind == tarfile.DIRTYPE:
+                    info.mode = 0o755
+                    tar.addfile(info)
+                else:
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+        folder.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(buf.getvalue())) as tar:
+            _unpack_results(tar, str(folder))
+
+    # what `tar -C out -cf - .` sends back
+    unpack(tmp_path / "good", ("./", tarfile.DIRTYPE, None), ("./meta.json", tarfile.REGTYPE, b"{}"), ("./modes.npy", tarfile.REGTYPE, b"\x93NUMPY"))
+    assert (tmp_path / "good" / "meta.json").read_bytes() == b"{}" and (tmp_path / "good" / "modes.npy").read_bytes() == b"\x93NUMPY"
+    # a name out of the folder and a link out of it are refused
+    with pytest.raises((RuntimeError, tarfile.TarError)):
+        unpack(tmp_path / "up", ("../escaped.json", tarfile.REGTYPE, b"{}"))
+    assert not (tmp_path / "escaped.json").exists()
+    with pytest.raises((RuntimeError, tarfile.TarError)):
+        unpack(tmp_path / "link", ("./meta.json", tarfile.SYMTYPE, str(tmp_path / "good" / "meta.json")))
+    assert not (tmp_path / "link" / "meta.json").exists()
