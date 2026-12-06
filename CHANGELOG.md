@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 - The Windows wheel carries the Vulkan backend (AMD, NVIDIA and Intel GPUs),
   as the Linux wheels do. It was CPU only.
