@@ -32,9 +32,12 @@ assert np.allclose(spec.run("cpu").frequencies, modes.frequencies, rtol=1e-12)
 load = [am.Force(am.where(x=200 * um), [0, 0, 1e-9])]
 burst = {"type": "tone_burst", "freq": 20e6, "cycles": 3}
 wave = am.transient(model, fixed, load, burst, steps=300, probes={"tip": am.where(x=200 * um)}, device="cpu")
+# (a software Vulkan device, Mesa's llvmpipe, is slow and left out, unless SMOKE_SOFTWARE_GPU=1 asks for it:
+# CI runners have no GPU, and there it is what runs the GPU kernels)
+software = __import__("os").environ.get("SMOKE_SOFTWARE_GPU") == "1"
 for name in am.devices()[1:]:
     dev = name.split()[0]
-    if not dev.startswith(("vulkan:", "metal:")) or "llvmpipe" in name:
+    if not dev.startswith(("vulkan:", "metal:")) or ("llvmpipe" in name and not software):
         continue
     on = am.transient(model, fixed, load, burst, steps=300, probes={"tip": am.where(x=200 * um)}, device=dev)
     a, b = wave.arrays["probe_tip"], on.arrays["probe_tip"]

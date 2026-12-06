@@ -105,7 +105,8 @@ that follow a step the same way.
 `atomsim.devices()` and `atomsim info` list what a machine has. `device="auto"`
 takes a CUDA GPU when there is one, else a Vulkan or Metal GPU, else the CPU
 (and stays on the CPU for small models, as above). The Linux wheels carry
-both backends and the macOS wheels the Metal one; the drivers are opened at
+both backends, the Windows wheel the Vulkan one and the macOS wheels the
+Metal one; the drivers are opened at
 run time, so a wheel also runs on a machine without any GPU. A driver is
 asked for its devices once, the first time they are needed: `vulkan:0` names
 the same GPU for as long as the program runs.
@@ -256,8 +257,10 @@ grid and 197 against 211 for the second; on the M4 Pro 165 against 215 and
 215 against 229): the planes that cross between the slabs, which weigh
 less on the larger grid. That is the cost a second GPU has to win back.
 
-Not run yet: Intel GPUs, and the Vulkan backend on Windows (the Windows
-wheel is CPU only).
+Not run yet on real hardware: Intel GPUs, and the Vulkan backend on Windows.
+The release workflow tests the Windows wheel on the CPU, and on Linux it runs
+the Vulkan kernels on Mesa's software driver (llvmpipe) and compares them
+with the CPU.
 
 ## Several devices
 

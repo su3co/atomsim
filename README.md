@@ -90,9 +90,9 @@ pip install atomsim
 
 Wheels for Linux (x86-64 and arm64), macOS (Apple silicon and Intel) and
 Windows (x86-64), for Python 3.10 and newer. The Linux wheels carry the CUDA
-and Vulkan backends and the macOS wheels the Metal backend; the drivers are
-opened at run time, so the same wheel runs on a machine without a GPU. The
-Windows wheel runs on the CPU. The package also installs the `atomsim`
+and Vulkan backends, the Windows wheel the Vulkan backend and the macOS
+wheels the Metal backend; the drivers are opened at run time, so the same
+wheel runs on a machine without a GPU. The package also installs the `atomsim`
 command (`atomsim info`, `atomsim run STUDY.json`, `atomsim validate`).
 
 ```bash

@@ -3,7 +3,9 @@ with the Python package."""
 
 import json
 import shutil
+import signal
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -144,3 +146,16 @@ def test_a_structure_as_an_index_grid_at_rest_and_displaced():
     with pytest.raises(ValueError, match="no material"):
         am.optics.index_grid(res, {"gold": 0.5}, 0.1 * um)
 
+
+@pytest.mark.skipif(not hasattr(signal, "SIGPIPE"), reason="no SIGPIPE on this platform")
+def test_the_command_stops_quietly_when_its_reader_does():
+    """`atomsim --help | head` used to end with a Rust panic and a Python
+    traceback: Python ignores SIGPIPE, so the write into the closed pipe
+    failed instead of ending the program. The reader here is gone before the
+    command writes anything."""
+    p = subprocess.Popen([sys.executable, "-m", "atomsim", "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p.stdout.close()
+    err = p.stderr.read().decode(errors="replace")
+    p.wait(timeout=120)
+    assert "Traceback" not in err and "panicked" not in err, err
+    assert p.returncode in (0, -signal.SIGPIPE), (p.returncode, err)

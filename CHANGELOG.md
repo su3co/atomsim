@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- The Windows wheel carries the Vulkan backend (AMD, NVIDIA and Intel GPUs),
+  as the Linux wheels do. It was CPU only.
+- CI runs the Vulkan kernels: the Linux test runners have Mesa's software
+  Vulkan driver, and the smoke test runs a wave and a static study on it and
+  compares them with the CPU (`SMOKE_SOFTWARE_GPU=1` includes software
+  devices, which it otherwise leaves out).
+- The command ends quietly when the program reading its output stops early
+  (`atomsim --help | head`), instead of with a panic and a Python traceback.
+
 ## 0.1.1
 
 - Heat: radiating faces (`am.Radiation`), thermal conductivities that follow

@@ -12,10 +12,14 @@ The package holds the Python API and the `atomsim` command.
 |---|---|
 | Linux | CUDA (NVIDIA, driver for CUDA 13) and Vulkan (AMD, NVIDIA, Intel) |
 | macOS | Metal (Apple GPUs; single precision, see [GPU backend](gpu.md)) |
-| Windows | none: the CPU |
+| Windows | Vulkan (AMD, NVIDIA, Intel) |
 
 The drivers are opened at run time: a wheel also runs on a machine without a
 GPU, and nothing has to be installed for a GPU beyond its own driver.
+CUDA needs an NVIDIA GPU of compute capability 8.0 or later (Ampere, Ada,
+Hopper, Blackwell) and the driver of CUDA 13 (version 580 or later). Vulkan
+computes in double precision, so it needs a GPU whose driver offers it; Metal
+computes in single precision ([GPU backend](gpu.md)).
 
 Check the installation:
 
