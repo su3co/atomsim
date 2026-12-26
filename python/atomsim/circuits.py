@@ -119,7 +119,17 @@ def _meta(rom):
     return m
 
 
-def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=False, drop=1e-9):
+def _pressure_curve(pressures, values):
+    """Linear interpolation in log pressure, constant outside the knots."""
+    result = f"{values[0]:.12e}"
+    for a, b, x, y in zip(pressures, pressures[1:], values, values[1:]):
+        if x != y:
+            slope = (y - x) / math.log(b / a)
+            result += f"+({slope:.12e})*ln(min({b:.12e},max({a:.12e},pressure))/{a:.12e})"
+    return result
+
+
+def rom_netlist(rom, name="mems", q=None, modes=None, rate=True, acceleration=False, drop=1e-9):
     """SPICE subcircuit of a reduced-order model: the result of
     `atomsim.rom`, or the `meta.json` that `atomsim run` wrote for a study of
     type `rom` (its path, its folder, or its content).
@@ -140,6 +150,12 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
     The model is nonlinear in the voltages, so the bias is applied in the
     circuit, not here.
 
+    With a loss budget, `pressure` (Pa) and `tdev` (K) on the instance
+    change the losses, frequencies and gaps. `tbath` is the simulator's
+    global noise temperature in K (300.15 for the default .temp 27).
+    Its ratio to tdev sets the modal resistor noise for both noise analyses.
+    Without a budget the default Q is 1000.
+
     `q` is the quality factor of every mode, or one per mode: the default of
     the subcircuit parameter `q<mode>` (an instance may set it, as in
     `X1 ... mems q0=5000`). `modes` keeps some modes (indices); the default
@@ -149,9 +165,15 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
     m = _meta(rom)
     lam = list(m["lambda"])
     keep = list(range(len(lam))) if modes is None else [int(i) for i in modes]
-    qs = [float(q)] * len(keep) if np.isscalar(q) else [float(x) for x in q]
+    env = m.get("loss_budget")
+    physical = q is None and env is not None
+    if q is None:
+        q = [env["modes"][i]["q"] for i in keep] if physical else 1000.0
+    qs = [float(q)] * len(keep) if np.isscalar(q) else [float(x) if x is not None else math.inf for x in q]
     if len(qs) != len(keep):
         raise ValueError(f"{len(keep)} modes are kept and {len(qs)} quality factors given")
+    if any(not (x > 0 and (physical or math.isfinite(x))) for x in qs):
+        raise ValueError("quality factors must be positive and finite")
     if any(lam[i] <= 0 for i in keep):
         raise ValueError("a kept mode has no restoring stiffness (zero or negative lambda): constrain the structure or leave the mode out")
     terms = [str(t).lower() for t in m["terminals"]]
@@ -167,12 +189,29 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
     big1 = max((abs(c1[i]).max() for i in keep), default=0.0)
     big2 = max((abs(c2[i]).max() for i in keep), default=0.0)
     bigg = max((abs(g[i][j]).max() for i in keep for j in keep), default=0.0)
+    params = [f"q{i}={0 if physical else qs[n]:g}" for n, i in enumerate(keep)]
+    if env:
+        params += [f"pressure={env['pressure']:.12g}", f"tdev={env['temperature']:.12g}", "tbath=300.15"]
     out = [f"* reduced-order model written by atomsim: {len(keep)} modes, terminals {', '.join(terms)}",
            f"* modal coordinates of unit modal mass; mode k: velocity i(V{{k}}q), displacement v(d{{k}})/lambda",
-           f".subckt {name} {' '.join(pins + extra)} {' '.join(f'q{i}={qs[n]:g}' for n, i in enumerate(keep))}"]
+           f".subckt {name} {' '.join(pins + extra)} {' '.join(params)}"]
     for p in extra:
         out.append(f"R{p} {p} 0 1g")
     disp = {i: f"(v(d{i})*{1.0 / lam[i]:.12e})" for i in keep}
+    if env:
+        out += [f".param dtmems={{tdev-{env['temperature']:.12g}}}", f".param dilation={{1+({env['expansion']:.12e})*dtmems}}"]
+        for i in keep:
+            mode = env["modes"][i]
+            out += [f".param w{i}={{{math.sqrt(lam[i]):.12e}*(1+({mode['tcf']:.12e})*dtmems)}}",
+                    f".param k{i}={{w{i}*w{i}}}"]
+            disp[i] = f"(v(d{i})/k{i})"
+            if physical and max(mode["damping"]) > 0:
+                damping = _pressure_curve(env["pressures"], np.log(mode["damping"]))
+                tc = _pressure_curve(env["pressures"], mode["tc_damping"])
+                fallback = f"exp(({damping})+({tc})*dtmems)"
+            else:
+                fallback = "0"
+            out.append(f".param damp{i}={{if(q{i}>0,w{i}/max(1e-300,q{i}),{fallback})}}")
     for n, i in enumerate(keep):
         w = math.sqrt(lam[i])
         force = []
@@ -183,7 +222,7 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
                 if abs(c1[i][k][l]) > drop * big1:
                     force.append((half * c1[i][k][l], vv))
                 if abs(c2[i][k][l]) > drop * big2:
-                    force.append((half * c2[i][k][l], f"{disp[i]}*{vv}"))
+                    force.append((half * c2[i][k][l], f"{disp[i]}*{vv}" + ("/dilation" if env else "")))
         if rate:
             for j in keep:
                 if j != i and abs(g[i][j]).max() > drop * bigg:
@@ -191,21 +230,28 @@ def rom_netlist(rom, name="mems", q=1000.0, modes=None, rate=True, acceleration=
                     force.append((1.0, f"({w3})*i(V{j}q)"))
         if acceleration:
             force.extend((-part[i][a], f"v({'ax ay az'.split()[a]})") for a in range(3))
+        if env:
+            # The resistor and the controlled force together give damping b.
+            # Only the resistor fluctuates, at 4 k T_bath R = 4 k T_dev b.
+            force.append((1.0, f"damp{i}*(tdev/tbath-1)*i(V{i}q)"))
         out += [f"* mode {i}: {freqs[i]:.6g} Hz, Q {qs[n]:g}",
                 f"B{i}f f{i} 0 V = {_terms(force)}",
                 f"V{i}q f{i} a{i} 0",
-                f"L{i} a{i} b{i} 1",
-                f"R{i} b{i} d{i} {{{w:.12e}/q{i}}}",
-                f"C{i} d{i} 0 {1.0 / lam[i]:.12e}"]
+                f"L{i} a{i} b{i} 1"]
+        if env:
+            out += [f".if (damp{i}>0)", f"R{i} b{i} d{i} {{damp{i}*tdev/tbath}}", ".else",
+                    f"V{i}lossless b{i} d{i} 0", ".endif", f"C{i} d{i} 0 {{1/k{i}}}"]
+        else:
+            out += [f"R{i} b{i} d{i} {{{w:.12e}/q{i}}}", f"C{i} d{i} 0 {1.0 / lam[i]:.12e}"]
     for k in range(nt):
         charge = []
         for l in range(nt):
-            coef = [(c0[k][l], "")]
+            coef = [(c0[k][l], "dilation" if env else "")]
             for i in keep:
                 if abs(c1[i][k][l]) > drop * big1:
                     coef.append((c1[i][k][l], disp[i]))
                 if abs(c2[i][k][l]) > drop * big2:
-                    coef.append((0.5 * c2[i][k][l], f"{disp[i]}*{disp[i]}"))
+                    coef.append((0.5 * c2[i][k][l], f"{disp[i]}*{disp[i]}" + ("/dilation" if env else "")))
             charge.append(f"({_terms(coef)})*v({pins[l]})")
         out.append(f"B{terms[k]}c {pins[k]} 0 Q = {' + '.join(charge)}")
     out.append(f".ends {name}")

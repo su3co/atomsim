@@ -269,6 +269,8 @@ pub enum Study {
     /// every mode (the terminal voltages are not used: the model holds for
     /// any).
     Rom {
+        #[serde(default)]
+        environment: Option<crate::rom_loss::Environment>,
         fixed: Vec<Fixed>,
         terminals: Vec<Terminal>,
         #[serde(default)]
@@ -819,7 +821,18 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
     if matches!(spec.study, Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
         return run_structure(&spec.study);
     }
-    let model = Model::build(&spec.model)?;
+    let mut thermal_reference = None;
+    let model = if let Study::Rom { environment: Some(env), .. } = &spec.study {
+        let mut raw = spec.model.clone();
+        raw.temperature = None;
+        let base = Model::build(&raw)?;
+        let alpha = crate::rom_loss::dilation(&base, env.expansion)?;
+        let (operating, scale) = crate::rom_loss::at_temperature(&base, env.temperature, alpha)?;
+        thermal_reference = Some((base, alpha, scale));
+        operating
+    } else {
+        Model::build(&spec.model)?
+    };
     let mut out = Out::new(&model);
     out.set("device", json!(dev.name()));
     out.materials_map();
@@ -1149,10 +1162,15 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.set("curve", json!(p.curve));
             out.set("control_position", json!(model.grid.node_pos(p.control / 3)));
         }
-        Study::Rom { fixed, terminals, domain, n_modes, step, incompatible } => {
-            let mech = Mech::new(&model, fixed, *incompatible)?;
-            let es = Estat::new(&model, terminals, domain)?;
+        Study::Rom { fixed, terminals, domain, n_modes, step, incompatible, environment } => {
+            let scale = thermal_reference.as_ref().map_or(1.0, |(_, _, s)| *s);
+            let mech = Mech::new(&model, &crate::rom_loss::supports(fixed, scale), *incompatible)?;
+            let electrodes: Vec<_> = terminals.iter().map(|t| Terminal { region: crate::rom_loss::scaled_region(&t.region, scale), ..t.clone() }).collect();
+            let es = Estat::new(&model, &electrodes, &crate::rom_loss::scaled_region(domain, scale))?;
             let modes = mech.modal(*n_modes, None, None)?;
+            if let (Some(env), Some((base, alpha, _))) = (environment, &thermal_reference) {
+                out.set("loss_budget", crate::rom_loss::budget(base, fixed, &mech, &modes, env, *alpha, scale)?);
+            }
             let h = model.grid.min_cell();
             let cap = |u: &[f64]| -> Result<Vec<Vec<f64>>> {
                 let d = es.mesh_displacement(&mech.active, u)?;

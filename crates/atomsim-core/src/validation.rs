@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
 }
 
 /// Run one case (see [`names`]).
@@ -230,6 +230,41 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             )?;
             let w1 = 2.0 * PI * fi(&out, "frequencies", 0);
             vec![chk("thermoelastic Q of a flexural beam (Lifshitz-Roukes)", fi(&out, "q_thermoelastic", 0), lifshitz_roukes_q(160e9, alpha, t0, 2330.0, cp, kap, tb, w1), 0.03, "")]
+        }
+        "rom-losses" => {
+            use serde_json::json;
+            let mut stiff = crate::Material::isotropic("plate", 1e12, 0.0, 2700.0);
+            let mut soft = crate::Material::isotropic("spring", 1e4, 0.0, 1000.0);
+            for mat in [&mut stiff, &mut soft] {
+                mat.loss_factor = 1e-3;
+                mat.tc_stiffness = [-60e-6, 0.0];
+                mat.expansion = [2.6e-6; 3];
+            }
+            let (length, width, gap) = (200e-6, 100e-6, 2e-6);
+            let pressures = [100.0, 1000.0, 10000.0, 100000.0];
+            let spec = json!({"model":{"grid":{"min":[0,0,-2e-6],"max":[length,width,4e-6],"cell":[length/32.0,width/16.0,1e-6]},
+                "materials":{"plate":stiff,"spring":soft},"bodies":[
+                    {"type":"box","min":[0,0,0],"max":[length,width,2e-6],"material":"plate"},
+                    {"type":"box","min":[0,0,2e-6],"max":[length,width,4e-6],"material":"spring"}]},
+                "study":{"type":"rom","n_modes":1,"fixed":[{"dofs":"xy"},{"region":{"min":[-1,-1,4e-6],"max":[1,1,1]}}],
+                    "terminals":[{"name":"plate","region":{"material":"plate"}},{"name":"wall","region":{"max":[1,1,-2e-6]}}],
+                    "environment":{"temperature":293.15,"pressure":1000.0,"pressures":pressures,
+                        "film":[{"gap":gap,"region":{"material":"plate"},"face":"z-"}]}}});
+            let out = run_json(&spec.to_string(), dev, is_gpu)?;
+            let mode = &out.meta["loss_budget"]["modes"][0];
+            let w = fi(&out, "lambda", 0).sqrt();
+            let phi = out.arrays["modes"].data[3*2+2]; // first node of the plate, above the two gap cells
+            let mut checks = vec![chk("material Q", mode["q_material"].as_f64().unwrap(), 1000.0, 0.001, ""),
+                chk("temperature coefficient of frequency", mode["tcf"].as_f64().unwrap()*1e6, (-60.0+2.6)/2.0, 0.005, "ppm/K")];
+            // Veijola et al. (1995), doi:10.1016/0924-4247(95)00995-7.
+            // Blech (1983), On Isothermal Squeeze Films, doi:10.1115/1.3254692.
+            for (j, p) in pressures.into_iter().enumerate() {
+                let kn: f64 = 68e-9 * 101325.0 / (p * gap);
+                let (c, _) = rigid_plate_film(length, width, gap, 1.81e-5/(1.0+9.638*kn.powf(1.159)), p, w);
+                let gas = mode["damping"][j].as_f64().unwrap() - w/mode["q_material"].as_f64().unwrap();
+                checks.push(chk(["film at 100 Pa", "film at 1 kPa", "film at 10 kPa", "film at 100 kPa"][j], gas/(phi*phi), c, 0.025, "N s/m"));
+            }
+            checks
         }
         "squeeze-film" => {
             // a stiff plate hanging from a soft layer bounces on the gas film

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Reduced models project material, thermoelastic, anchor and gas-film losses onto their circuit modes. Package pressure and temperature set damping, Brownian noise, resonance and electrode dilation.
+
 ## 0.1.2
 
 - The Windows wheel carries the Vulkan backend (AMD, NVIDIA and Intel GPUs),

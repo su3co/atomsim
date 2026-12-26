@@ -442,3 +442,10 @@ ladder filter.
 | Parallel resonance | 3.6107 GHz | 3.6106 GHz |
 | Ladder stage: insertion loss | 0.13 dB | |
 | Ladder stage: 3 dB bandwidth | 178 MHz around 3.500 GHz | |
+
+## Thermal motion of a resonator
+
+`python examples/resonator_noise.py --device cpu` compares the tip displacement
+noise with the damped-oscillator spectrum. Integration gives 0.99999 times
+the equipartition mean square. The same reduction gives the silicon beam's
+frequency drift. [Model, assumptions and references](../modules/resonator-losses.md).

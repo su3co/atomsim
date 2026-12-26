@@ -37,6 +37,7 @@ pub mod piezo;
 pub mod plate;
 pub mod rays;
 pub mod remote;
+pub mod rom_loss;
 pub mod run;
 pub mod scalar;
 pub mod sparse;

@@ -19,6 +19,7 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 
 | | |
 |---|---|
+| [Reduced-model losses](modules/resonator-losses.md) | Per-mode loss budget, pressure and temperature sweeps, thermal motion in circuit noise spectra and transients |
 | Linear elasticity | static, eigenfrequency and frequency-domain studies of isotropic and anisotropic solids |
 | Time domain | explicit (central differences, on the device); implicit (Newmark with Rayleigh damping) at any time step |
 | Prestress | residual stress, temperature and loads; stress stiffening, prestressed eigenfrequencies, linear buckling |

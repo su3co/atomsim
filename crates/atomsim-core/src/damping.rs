@@ -200,7 +200,8 @@ pub fn slide_film(mech: &Mech, film: &SlideFilm, shape: &[f64], omega: f64) -> R
     let dir = FaceDir::parse(&film.face)?;
     let (ua, va) = ((dir.axis + 1) % 3, (dir.axis + 2) % 3);
     let bx = film.region.aabb();
-    let faces: Vec<usize> = (0..g.n_elems()).filter(|&e| mech.k.eidx[e] != 0 && bx.contains(face_center(g, e, dir), g.tol()) && !neighbour(g, e, dir).is_some_and(|o| mech.k.eidx[o] != 0)).collect();
+    let material = film.region.material.as_ref().map(|name| model.material_id(name).ok_or_else(|| anyhow::anyhow!("unknown film material {name}"))).transpose()?;
+    let faces: Vec<usize> = (0..g.n_elems()).filter(|&e| mech.k.eidx[e] != 0 && material.is_none_or(|id| model.mat[e] == id) && bx.contains(face_center(g, e, dir), g.tol()) && !neighbour(g, e, dir).is_some_and(|o| mech.k.eidx[o] != 0)).collect();
     if faces.is_empty() {
         bail!("the slide film finds no free {} face of the structure in its region", film.face);
     }
@@ -250,8 +251,9 @@ pub fn squeeze_film(mech: &Mech, film: &SqueezeFilm, shape: &[f64], omega: f64) 
     let dir = FaceDir::parse(&film.face)?;
     let (ua, va) = ((dir.axis + 1) % 3, (dir.axis + 2) % 3);
     let bx = film.region.aabb();
+    let material = film.region.material.as_ref().map(|name| model.material_id(name).ok_or_else(|| anyhow::anyhow!("unknown film material {name}"))).transpose()?;
     // film faces: free faces of the solid in the footprint
-    let faces: Vec<usize> = (0..g.n_elems()).filter(|&e| mech.k.eidx[e] != 0 && bx.contains(face_center(g, e, dir), g.tol()) && !neighbour(g, e, dir).is_some_and(|o| mech.k.eidx[o] != 0)).collect();
+    let faces: Vec<usize> = (0..g.n_elems()).filter(|&e| mech.k.eidx[e] != 0 && material.is_none_or(|id| model.mat[e] == id) && bx.contains(face_center(g, e, dir), g.tol()) && !neighbour(g, e, dir).is_some_and(|o| mech.k.eidx[o] != 0)).collect();
     if faces.is_empty() {
         bail!("the squeeze film finds no free {} face of the structure in its region", film.face);
     }
@@ -548,6 +550,17 @@ mod tests {
             let (c, k) = rigid_plate_film(l, w, gap, 1.81e-5, 101_325.0, omega);
             assert!((r.c - c).abs() < 0.02 * c, "{fr} Hz: c {} vs {c}", r.c);
             assert!((r.k - k).abs() < 0.02 * k.abs().max(1e-3 * omega * c), "{fr} Hz: k {} vs {k}", r.k);
+        }
+        // Veijola et al., Equivalent-circuit model of the squeezed gas film in a silicon
+        // accelerometer (1995), doi:10.1016/0924-4247(95)00995-7. Blech, On Isothermal
+        // Squeeze Films (1983), doi:10.1115/1.3254692, rectangular plate series.
+        for pressure in [100.0, 1000.0, 10000.0, 100000.0] {
+            let rarefied = SqueezeFilm { pressure, mean_free_path: 68e-9, ..film.clone() };
+            let omega = std::f64::consts::TAU * 1000.0;
+            let kn = 68e-9 * 101325.0 / (pressure * gap);
+            let (reference, _) = rigid_plate_film(l, w, gap, 1.81e-5 / (1.0 + 9.638 * kn.powf(1.159)), pressure, omega);
+            let computed = squeeze_film(&mech, &rarefied, &shape, omega).unwrap().c;
+            assert!((computed/reference - 1.0).abs() < 0.02, "{pressure} Pa: {computed} vs {reference}");
         }
         // rarefaction lowers the damping
         let thin = SqueezeFilm { mean_free_path: 68e-9, ..film.clone() };

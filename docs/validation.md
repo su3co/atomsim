@@ -332,6 +332,7 @@ in the mode of the stretched film).
 | Confined fluids | slit and duct between Poiseuille flow with isothermal gas and the free fluid with wall losses; the absorber between Darcy's law and the tortuous fluid; Miki's fit in its two published forms |
 | Rays | Snell's law and the transmitted power between air and water; total reflection beyond 13.4 degrees |
 | Anchor loss | a rod radiating into a softer rod that ends in an absorbing layer: `Q = pi / ln(1/R)` within 3 % |
+| Reduced-model losses | Material Q and thermal frequency slope of a plate on a spring, with damping against the rectangular plate solution from 100 Pa to 100 kPa |
 | Films | a perforated plate far from its edges against the drainage of one cell; a long perforated strip against `(12 mu l^2 / h^3)(a - 2 l tanh(a / 2l))`; the gas carried along by a sliding plate, a third of the film; Stokes's depth at high frequency |
 | Materials | piezoresistive matrix turned to <110>: 71.8 and -66.3 for p-type silicon; the ferroelectric branches at zero and coercive field |
 

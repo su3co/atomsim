@@ -455,7 +455,8 @@ def piezoresistive(model, fixed, loads, terminals, probes=None, device="auto"):
     return run(model, {"type": "piezoresistive", "fixed": fixed, "loads": list(loads), "terminals": terminals, "probes": _probes(probes)}, device)
 
 
-def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto"):
+def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto", *,
+        temperature=None, pressure=None, film=(), slide=(), thermoelastic=False, pml=None, pressures=None, expansion=None, losses=False):
     """A reduced-order model for a circuit simulator: the first `n_modes`
     modes (`frequencies`, `lambda`), their Coriolis couplings
     (`coriolis[i][j]`, a vector: a rotation rate W adds the force
@@ -465,8 +466,40 @@ def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto
     its first and second derivatives along each mode (`capacitance`,
     `dcapacitance[mode]`, `d2capacitance[mode]`). The modal coordinates
     have unit modal mass. `atomsim.circuits.rom_netlist` turns the result
-    into a SPICE subcircuit."""
+    into a SPICE subcircuit.
+
+    Pass `losses=True` or supply an environment argument to project the
+    losses onto these same modes. The input layout is at 293.15 K. Specify
+    package temperature in K, pressure in Pa, squeeze and slide films on
+    selected faces, thermoelastic damping and an optional anchor PML.
+    `pressures` gives the knots of the circuit's pressure sweep. The default
+    spans three decades below the operating pressure to at least one atm.
+    `expansion` sets a common linear dilation for a heterogeneous stack.
+    Each entry of `loss_budget["modes"]` lists the individual and combined Q
+    (None for zero loss), fractional frequency slope per K, and damping
+    rates with their local temperature coefficients at the pressure knots."""
     study = {"type": "rom", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "n_modes": n_modes, "step": step}
+    films = [film] if isinstance(film, dict) else list(film or ())
+    slides = [slide] if isinstance(slide, dict) else list(slide or ())
+    if losses or films or slides or thermoelastic or pml or any(v is not None for v in (temperature, pressure, pressures, expansion)):
+        if pressure is None:
+            values = {f["pressure"] for f in films + slides}
+            if len(values) > 1:
+                raise ValueError("give a common package pressure for films at different pressures")
+            pressure = next(iter(values), 101325.0)
+        if temperature is None:
+            temperature = model.temperature if isinstance(model, Model) else model.get("temperature")
+        if pressures is None:
+            if films or slides:
+                import numpy as np
+                if pressure <= 0:
+                    raise ValueError("package pressure must be positive")
+                pressures = np.geomspace(pressure * 1e-3, max(pressure, 101325.0), 25)
+            else:
+                pressures = ()
+        study["environment"] = {"temperature": 293.15 if temperature is None else float(temperature),
+                                "pressure": float(pressure), "pressures": list(pressures), "expansion": expansion,
+                                "film": films, "slide": slides, "thermoelastic": thermoelastic, "pml": pml}
     return run(model, study, device)
 
 
