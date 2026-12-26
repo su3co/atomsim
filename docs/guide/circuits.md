@@ -112,3 +112,11 @@ a line with the switch across it, and the example `rf_switch.py` reports
 The two solvers also share a description of the layout: the structures
 of a lightsim simulation are read as a model, and a deformed structure
 goes back as an index grid ([structures and light](light.md)).
+
+## A circuit at package pressure and temperature
+
+A ROM with a loss budget supplies its modal quality factors to
+`rom_netlist`. Set `pressure` and `tdev` on the SPICE instance to sweep
+pressure in pascals and temperature in kelvin. The modal loop contributes
+thermal force noise in the noise spectrum and in a seeded noise transient.
+[Loss projection, noise equations and supported electronsim versions](../modules/resonator-losses.md).

@@ -63,3 +63,14 @@ def test_pressure_parameter_and_q_override():
         assert psd == pytest.approx(4*KB*298.15*omega**2/expected, rel=0.001, abs=0)
     sub = am.circuits.rom_netlist(r, q=[17])
     assert "q0=17" in sub and "damp0" in sub
+
+
+def test_multiple_losses_share_the_same_eigenvector():
+    r = resonator(device="cpu", thermoelastic=True, pressure=1000, pressures=[],
+                  film=am.SqueezeFilm(am.where(x=235e-6, material="si_110"), "x+", 2e-6),
+                  slide=am.SlideFilm(am.where(z=0, material="si_110"), "z-", 2e-6))
+    mode = r.loss_budget["modes"][0]
+    parts = [mode[k] for k in ("q_material", "q_thermoelastic", "q_squeeze", "q_slide")]
+    assert all(0 < q < np.inf for q in parts)
+    assert mode["q_anchor"] is None
+    assert 1/mode["q"] == pytest.approx(sum(1/q for q in parts), rel=1e-12)

@@ -84,7 +84,7 @@ optional.
 | `electrostatics` | `terminals`, `domain` |
 | `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
 | `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads`, `stops`, `contacts` |
-| `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells) |
+| `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells), optional `environment` with `temperature` (K), `pressure` (Pa), `pressures` (sweep grid), lists `film` and `slide`, `thermoelastic`, `pml` and common `expansion` (1/K). [Loss budget](../modules/resonator-losses.md) |
 | `bias_response` | `fixed`, `terminals`, `domain`, `scale` (1), `terminal` (index), `freqs`, `n_modes` (6), `q`, `loads`, `probes` |
 | `electrostriction` | `fixed`, `terminals`, `domain`, `loads` |
 | `ferroelectric` | `terminals`, `domain`, `scales`, `fixed`, `probes` |

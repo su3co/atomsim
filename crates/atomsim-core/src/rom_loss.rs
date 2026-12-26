@@ -63,21 +63,39 @@ pub fn at_temperature(base: &Model, temperature: f64, alpha: f64) -> Result<(Mod
     Ok((model, s))
 }
 
+// A translating proof mass can be many orders of magnitude stiffer than
+// its suspension. Remove the local rigid translation before evaluating
+// u^T K_e u, including the fill fraction of a cut cell.
+fn modal_stiffness(mech: &Mech, shape: &[f64]) -> (f64, f64) {
+    let k = &mech.k;
+    let mut stiffness = 0.0;
+    let mut lossy = 0.0;
+    for (e, &index) in k.eidx.iter().enumerate() {
+        if index == 0 { continue; }
+        let mut u = mech.elem_u(e, shape);
+        let origin = [u[0], u[1], u[2]];
+        for (i, v) in u.iter_mut().enumerate() { *v -= origin[i % 3]; }
+        let start = (index as usize - 1) * k.msize();
+        let matrix = &k.table[start..start+k.msize()];
+        let energy: f64 = matrix.chunks_exact(24).zip(&u).map(|(row, v)| v*dot(row, &u)).sum();
+        let term = energy * mech.model.fill[e] as f64;
+        stiffness += term;
+        lossy += term * mech.model.material(e).unwrap().loss_factor;
+    }
+    (stiffness, lossy)
+}
+
 // Inverse Q from each loss, in the order material, thermoelastic, anchor,
 // squeeze and slide. All projections use exactly the circuit's mode shapes.
 fn losses(mech: &Mech, modes: &ModalResult, env: &Environment, temperature: f64, scale: f64,
           frequencies: &[f64], pressures: &[f64]) -> Result<Vec<Vec<[f64; 5]>>> {
     let thermal = if env.thermoelastic { Some(Thermal::new(mech.model)?) } else { None };
-    let material_loss = mech.loss_matrix();
     let pml = env.pml.as_ref().map(|p| Pml { thickness: p.thickness.map(|v| v.map(|x| x * scale)), ..p.clone() });
     let mut result = Vec::new();
     for (i, shape) in modes.shapes.iter().enumerate() {
         let w = frequencies[i];
         let mut inv = [0.0; 5];
-        if let Some(k) = &material_loss {
-            let u = mech.gather(shape);
-            inv[0] = dot(&u, &k.matvec(&u)) / (w * w);
-        }
+        inv[0] = modal_stiffness(mech, shape).1 / (w * w);
         if let Some(th) = &thermal {
             inv[1] = 1.0 / thermoelastic_q(mech, th, shape, w*w, temperature)?;
         }
@@ -135,7 +153,7 @@ pub fn budget(base: &Model, fixed: &[Fixed], mech: &Mech, modes: &ModalResult, e
     let perturb = |t| -> Result<_> {
         let (model, s) = at_temperature(base, t, alpha)?;
         let other = Mech::new(&model, &supports(fixed, s), mech.incompatible)?;
-        let omega: Vec<_> = modes.shapes.iter().map(|u| dot(u, &other.k.apply_vec(u)).sqrt()).collect();
+        let omega: Vec<_> = modes.shapes.iter().map(|u| modal_stiffness(&other, u).0.sqrt()).collect();
         let loss = losses(&other, modes, env, t, s, &omega, &pressures)?;
         Ok((omega, loss))
     };

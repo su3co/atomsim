@@ -1423,6 +1423,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 98);
+        assert_eq!(checks, 104);
     }
 }
