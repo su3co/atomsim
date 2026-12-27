@@ -426,3 +426,48 @@ mod tests {
         assert!((((p[2][0] - p[1][0]) / (p[2][2] - p[1][2])).atan() - (b.sin() * 343.2 / 1481.0).asin()).abs() < 1e-9 && rays[0].reflections == 0);
     }
 }
+
+/// Mean band radiance in an axisymmetric circular field of view. The source
+/// profile is given against the tangent height above a spherical surface, in
+/// the same length unit as the radius. Angles (radians) are relative to nadir.
+/// Below the first height the profile holds its Earth-facing value. Above the
+/// last height and for outward-pointing rays the scene is dark.
+pub fn limb_radiance(radius: f64, altitude: f64, cant: f64, half_angle: f64, heights: &[f64], radiance: &[f64]) -> anyhow::Result<f64> {
+    anyhow::ensure!(radius.is_finite() && radius>0. && altitude.is_finite() && altitude>0. && cant.is_finite() &&
+                    (0.0..=std::f64::consts::FRAC_PI_2).contains(&half_angle), "invalid spherical view geometry");
+    anyhow::ensure!(heights.len()>=2 && heights.len()==radiance.len() && heights.iter().all(|h| h.is_finite()) &&
+                    heights.windows(2).all(|h| h[0]<h[1]) && radiance.iter().all(|r| r.is_finite() && *r>=0.),
+                    "give increasing heights and nonnegative band radiances");
+    let (s,c) = cant.sin_cos();
+    let mut sum = 0.;
+    // Midpoints are equally spaced in cos(theta) and phi, hence solid angle.
+    for i in 0..16 {
+        let mu = 1.-(i as f64+0.5)/16.*(1.-half_angle.cos());
+        let transverse = (1.-mu*mu).sqrt();
+        for j in 0..48 {
+            let phi = std::f64::consts::TAU*(j as f64+0.5)/48.;
+            let direction = c*mu+s*transverse*phi.cos();
+            if direction<=0. { continue; }
+            let h = (radius+altitude)*(1.-direction*direction).max(0.).sqrt()-radius;
+            let k = heights.partition_point(|v| *v<h);
+            sum += if k==0 { radiance[0] } else if k==heights.len() { 0. } else {
+                let t = (h-heights[k-1])/(heights[k]-heights[k-1]);
+                radiance[k-1]+t*(radiance[k]-radiance[k-1])
+            };
+        }
+    }
+    Ok(sum/(16.*48.))
+}
+
+#[cfg(test)]
+mod limb_tests {
+    use super::*;
+    #[test]
+    fn pencil_view_interpolates_and_outward_view_is_dark() {
+        let (r,h) = (6371.,600.);
+        let angle = f64::asin((r+25.)/(r+h));
+        let profile = [1.,0.];
+        assert!((limb_radiance(r,h,angle,0.,&[20.,40.],&profile).unwrap()-0.75).abs()<1e-9);
+        assert_eq!(limb_radiance(r,h,std::f64::consts::PI-angle,0.,&[20.,40.],&profile).unwrap(),0.);
+    }
+}

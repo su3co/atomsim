@@ -1,6 +1,6 @@
 # Examples
 
-Twenty-four scripts in `examples/`. Each prints its results next to a
+Twenty-eight scripts in `examples/`. Each prints its results next to a
 closed-form value where there is one; the test suite runs all of them. The
 numbers below are the output of the scripts on a CPU.
 
@@ -474,3 +474,5 @@ Run `python examples/measured_accelerometer_array.py --device cpu` for the [perf
 Run `python scripts/sensor_assumptions.py` for the one-at-a-time geometry, material and readout sweeps of all four published devices.
 
 `design_accelerometer.py` sizes a frame and checks the carrier electronics and fabrication spread for ±16 g. `design_pressure_bridge.py` exercises a one-bar temperature-compensated bridge. `spacecraft_gyro_budget.py` checks packaged gyro specifications and white rate statistics. Use `--device cpu` for each.
+
+Run `python examples/four_detector_horizon.py --device cpu` for the [four-detector Earth sensor](../modules/earth-horizon.md), including the seasonal bias and one-second noise at three altitudes.

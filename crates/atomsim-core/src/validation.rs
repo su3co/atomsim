@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "tensioned-diaphragm", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer", "harmonic-shell", "film-absorptance"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "tensioned-diaphragm", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer", "harmonic-shell", "film-absorptance", "limb-radiance"]
 }
 
 /// Run one case (see [`names`]).
@@ -784,12 +784,11 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             ]
         }
         "doped-bridge" => {
-            // Modified Richter model: parameters of Ma, Fahrbach and Peiner, Sensors 25, 332 (2025), Table A1,
-            // doi:10.3390/s25020332, who take it from Doll and Pruitt, Piezoresistor Design and Applications (2013).
-            // The reference is that fit evaluated by hand: it guards the coefficients, it is not a measurement.
-            let factor = crate::material::p_silicon_factor(1e18,300.)?;
-            vec![chk("shear piezoresistive coefficient of p-type silicon at 300 K with 1e18 acceptors per cm^3",factor*138.1e-11,
-                     1.127751271686591e-09,1e-5,"1/Pa")]
+            // J. Richter, Piezoresistivity in Microsystems (2008), experimentally
+            // measured silicon at 30 C, https://orbit.dtu.dk/en/publications/piezoresistivity-in-microsystems/
+            let factor = crate::material::p_silicon_factor(1.5e17,303.15)?;
+            vec![chk("doped bridge: silicon shear coefficient at 30 C, 1.5e17 acceptors/cm^3",
+                     factor*138.1e-11,118e-11,0.10,"1/Pa")]
         }
         "piezoresistor" => {
             // a p-type silicon resistor along <110>, pulled along its length and pressed from the side with 100 MPa
@@ -1501,6 +1500,14 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                      1.-r.norm_sqr()-t.norm_sqr(),1e-10,""),
                  chk("resistive sheet: matched free-standing absorber",absorptance(1e-6,&[],&[2.],1.,false)?,0.5,1e-10,"")]
         }
+        "limb-radiance" => {
+            // A nadir cone with L linear in impact parameter. Integrating
+            // sin(theta) over solid angle gives the reference without ray tracing.
+            let half: f64 = 0.3;
+            let radiance = crate::rays::limb_radiance(1.,1.,0.,half,&[-1.,1.],&[0.,2.])?;
+            let mean = (half-half.sin()*half.cos())/(1.-half.cos());
+            vec![chk("circular field: mean radiance of a linear impact-parameter profile",radiance,mean,0.002,"W/(m² sr)")]
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -1529,6 +1536,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 118);
+        assert_eq!(checks, 119);
     }
 }

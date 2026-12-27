@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Added a four-detector infrared Earth sensor with optical and seasonal atmospheric data. Validation covers a circular field of view and a measured doped-silicon shear coefficient.
 - Added a 16 g accelerometer design with a fabrication-tolerance study, a temperature-compensated one-bar pressure bridge and a packaged gyro performance comparison.
 - Added harmonic solid-of-revolution modes, angular gain and pair splitting. The birdbath example reads sixteen charge amplifiers.
 - Added coherent absorbing film stacks and resistive sheets. The vacuum strip example now solves coupled thermoelectric fields with radiation from both faces.

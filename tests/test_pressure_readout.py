@@ -41,3 +41,12 @@ def test_deposited_nitride_pressure_bridge():
     prediction = sensitivity(device="cpu")
     assert prediction == pytest.approx(49., rel=.20)
     assert sensitivity(stress=0., device="cpu") > prediction
+
+
+def test_measured_shear_coefficient():
+    """J. Richter (2008), Piezoresistivity in Microsystems, abstract and Ch. 5.
+    https://backend.orbit.dtu.dk/ws/portalfiles/portal/4982303/jacob_richter.pdf
+    """
+    row, = sensor.am.validate(device="cpu",case="doped-bridge",verbose=False)
+    assert row["reference"] == pytest.approx(118e-11,abs=1e-16)
+    assert 0 < row["error"] < .10

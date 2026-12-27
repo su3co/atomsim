@@ -133,10 +133,16 @@ fn film_absorptance(wavelength: Vec<f64>, indices: Vec<Vec<[f64;2]>>, thickness:
     }).collect()
 }
 
+#[pyfunction]
+fn limb_radiance(radius: f64, altitude: f64, cant: Vec<f64>, half_angle: f64, heights: Vec<f64>, radiance: Vec<f64>) -> PyResult<Vec<f64>> {
+    cant.into_iter().map(|angle| atomsim_core::rays::limb_radiance(radius,altitude,angle,half_angle,&heights,&radiance).map_err(err)).collect()
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("cuda", cfg!(feature = "cuda"))?;
+    m.add_function(wrap_pyfunction!(limb_radiance, m)?)?;
     m.add_function(wrap_pyfunction!(film_absorptance, m)?)?;
     m.add_function(wrap_pyfunction!(harmonic_shell, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;

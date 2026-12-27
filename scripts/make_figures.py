@@ -150,19 +150,40 @@ def draw(data, theme):
     ax.legend()
     save(fig, "elastic_pulse", theme)
 
-    # validation: error of every check against its closed-form reference
-    rows = data["validation"]
-    fig, ax = plt.subplots(figsize=(6.2, 5.0))
-    names = [r["name"] for r in rows][::-1]
-    err = np.maximum([r["error"] for r in rows][::-1], 1e-9)
-    ax.barh(range(len(rows)), err * 100, color=t["accent"], height=0.62)
-    ax.set_xscale("log")
-    ax.set_yticks(range(len(rows)))
-    ax.set_yticklabels(names, fontsize=8.5)
-    ax.set_xlabel("deviation from the closed-form value (%)")
-    ax.grid(axis="y", visible=False)
-    ax.set_xlim(1e-7, 10)
-    save(fig, "validation", theme)
+    draw_validation(data["validation"], theme)
+
+
+def draw_validation(rows, theme):
+    """Count all CPU checks in right-inclusive error intervals."""
+    t = THEMES[theme]
+    style(t)
+    percent = 100 * np.array([row["error"] for row in rows])
+    limits = [.001, .02, .1, 1., 5.]
+    counts = np.bincount(np.searchsorted(limits, percent, side="left"), minlength=6)
+    labels = ["≤ 0.001%", "0.001–0.02%", "0.02–0.1%", "0.1–1%", "1–5%", "> 5%"]
+    passed = sum(row["passed"] for row in rows)
+    with plt.rc_context({"font.family": "DejaVu Sans", "axes.formatter.use_mathtext": False,
+                         "svg.fonttype": "none", "svg.hashsalt": "validation"}):
+        fig, ax = plt.subplots(figsize=(6.8, 3.2))
+        bars = ax.barh(labels, counts, color=t["accent"], height=.58)
+        ax.bar_label(bars, padding=5, color=t["ink"])
+        ax.set_xlim(0, max(counts)*1.15)
+        ax.set_axisbelow(True)
+        ax.invert_yaxis()
+        ax.grid(axis="y", visible=False)
+        ax.tick_params(axis="both", length=0, pad=6)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+        ax.set_xlabel("Number of checks")
+        ax.set_title(f"Deviation from reference   ·   {passed}/{len(rows)} within tolerance",
+                     loc="left", pad=13, fontsize=13)
+        fig.tight_layout()
+        path = OUT / ("validation_dark.svg" if theme == "dark" else "validation.svg")
+        fig.savefig(path, metadata={"Date": None, "Description":
+                    "Counts by relative deviation. Each interval includes its upper bound."})
+        # The SVG backend inserts trailing spaces into multi-line paths.
+        path.write_text("\n".join(line.rstrip() for line in path.read_text().splitlines()) + "\n")
+        plt.close(fig)
 
 
 def compute_gyroscope():
@@ -333,7 +354,7 @@ def animated(name, make):
         matplotlib.use("Agg")
 
 
-FIGURES = ["gyroscope", "phase_shifter", "speaker", "gyroscope_motion", "micromirror", "light_valve"]
+FIGURES = ["validation", "gyroscope", "phase_shifter", "speaker", "gyroscope_motion", "micromirror", "light_valve"]
 
 if __name__ == "__main__":
     import argparse
@@ -346,6 +367,13 @@ if __name__ == "__main__":
         data = compute()
         for theme in THEMES:
             draw(data, theme)
+    if only == "validation":
+        import atomsim as am
+
+        rows = am.validate(device="cpu", verbose=False)
+        for theme in THEMES:
+            draw_validation(rows, theme)
+        print(f"{len(rows)} checks, {sum(r['error'] <= .0002 for r in rows)} within 0.02%")
     if only in (None, "gyroscope"):
         gyro = compute_gyroscope()
         for theme in THEMES:

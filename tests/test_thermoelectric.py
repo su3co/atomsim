@@ -123,3 +123,43 @@ def test_distributed_strip_heat_balance_and_absorber():
     assert heated == pytest.approx(reference[0],rel=.015)
     assert optical == pytest.approx(reference[1],rel=.001)
     assert stack_absorption(180.,300.)[0] == pytest.approx(.5,rel=.15)
+
+
+def test_limb_cone_and_spectral_response():
+    """Jalink, Davis & Dodgen (1972), NASA TN D-6616, Fig. 5.
+    Cataldo & Wollack (2020), NASA/TM-20205007162, Table 1.
+    """
+    import four_detector_horizon as horizon
+    row, = am.validate(device="cpu", case="limb-radiance", verbose=False)
+    assert row["passed"]
+    angles = np.array([[0., np.pi]])
+    flux = am.optics.limb_radiance(6371., 600., angles, .01, [0., 70.], [5., 0.])
+    np.testing.assert_allclose(flux, [[5., 0.]])
+    apparent = horizon.fixed_head([400., 590., 600., 610., 800.])
+    assert np.isnan(apparent[[0, 4]]).all()
+    assert apparent[1] < .25 < apparent[3]
+    assert apparent[2] == pytest.approx(.25)
+    with pytest.raises(RuntimeError, match="increasing heights"):
+        am.optics.limb_radiance(6371., 600., angles, .01, [70., 0.], [0., 5.])
+    absorptance = horizon.film(np.array([14., 15., 16.25]))
+    assert np.all((absorptance > 0) & (absorptance < 1))
+    assert np.ptp(absorptance) > .01
+
+
+def test_four_channel_attitude_and_detector_averaging():
+    """One-axis signal geometry of the MAI-SES IR Earth sensor, product sheet.
+    https://satcatalog.s3.amazonaws.com/components/25/SatCatalog_-_Adcole_Maryland_Aerospace_-_AI-SES_IR_Earth_Sensor_-_Datasheet.pdf
+    """
+    pytest.importorskip("electronsim")
+    import four_detector_horizon as horizon
+    detector = ir.membrane(1000., device="cpu")
+    efficiency = horizon.band_efficiency()
+    references = [horizon.observe(600., s, detector, efficiency) for s in ("standard", "summer", "winter")]
+    standard, summer, winter = references
+    earth, space, left, right = standard["voltages"]
+    assert earth > left > right > space
+    assert abs(standard["bias"]) < 1e-6
+    assert summer["bias"] < 0 < winter["bias"]
+    assert all(row["rejected"] == 0 for row in references)
+    longer = horizon.observe(600., "standard", detector, efficiency, seconds=4.)
+    assert longer["sd"] == pytest.approx(standard["sd"]/2, rel=.05)

@@ -1,12 +1,12 @@
 # Validation
 
-Every capability is checked against a closed-form result. `atomsim validate`
+Checks use closed forms, independent numerical solutions and published measurements. `atomsim validate`
 runs the cases below through the same study interface as user models and
 prints this table; `atomsim validate --device cuda:0` runs the cases that
 iterate or step in time on a GPU ([GPU backend](guide/gpu.md) lists what has
 been run on which GPU).
 
-![Deviation of every check from its closed-form value](img/validation.svg)
+![Number of CPU checks in each relative-deviation interval](img/validation.svg)
 
 ## The validation suite
 
@@ -80,7 +80,7 @@ Output of `atomsim validate` on the CPU:
 | Strain of the polarization at the top of the loop | 8.048325 nm | 8.048325 nm | 0.000 % |
 | Piezoresistor along <110> under 100 MPa of tension | 7.180000 % | 7.180000 % | 0.000 % |
 | The same pressed from the side | 6.630000 % | 6.630000 % | 0.000 % |
-| Shear piezoresistive coefficient of p-type silicon at 300 K with 1e18 acceptors per cm^3 | 1.127751 /GPa | 1.127751 /GPa | 0.000 % |
+| Shear piezoresistive coefficient of p-Si at 303.15 K, 1.5 × 10¹⁷ acceptors/cm³ | 1.238568 /GPa | 1.180000 /GPa | 4.963 % |
 | Small-signal capacitance of a biased plate on a spring | 0.5400339 fF | 0.5407047 fF | 0.124 % |
 | Its capacitance with the plate held | 0.4711740 fF | 0.4711740 fF | 0.000 % |
 | Wave of a swelling inclusion into absorbing layers, three-dimensional: in phase | 15.09377 pm | 15.23579 pm | 0.932 % |
@@ -133,8 +133,9 @@ Output of `atomsim validate` on the CPU:
 | Thin hemisphere, signed angular gain | −0.276990 | −0.277000 | 0.004 % |
 | Absorption of a single lossy film | 0.425261 | 0.425261 | 0.000 % |
 | Free-standing matched resistive sheet | 0.500000 | 0.500000 | 0.000 % |
+| Circular field, linear impact-parameter profile | 0.396343 W/(m² sr) | 0.395821 W/(m² sr) | 0.132 % |
 
-122 of 122 checks pass their tolerance (three are not listed: that the
+123 of 123 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
@@ -367,9 +368,11 @@ in the mode of the stretched film).
 
 The `acceleration-pickup` case projects an axially accelerated rod onto its first sine mode. Its end-to-end capacitance changes by 16 εAρ/(π³E) per m/s².
 
-The `doped-bridge` case checks the normalized silicon shear piezocoefficient against the modified Richter fit at 300 K and 10¹⁸ acceptors/cm³.
+The `doped-bridge` case uses the measured p-silicon shear coefficient at 30 °C and 1.5 × 10¹⁷ acceptors/cm³. The fit exceeds the measured 118 × 10⁻¹¹ Pa⁻¹ by 4.96%, above the reported 1.8% measurement precision and within the 10% model tolerance. [J. Richter (2008), *Piezoresistivity in Microsystems*, abstract and Chapter 5](https://backend.orbit.dtu.dk/ws/portalfiles/portal/4982303/jacob_richter.pdf).
 
 The `thermoelectric-leg` case checks the optimum adiabatic Peltier drop and balances terminal electrical power against the heat rejected at the hot bath. [Equations and test conditions](modules/thermopile.md).
 
 
 The harmonic shell checks use a free ring with ω² = E I n²(n²−1)²/[ρ A R⁴(n²+1)] and a hemisphere with t/R = 0.002. The [shell study](modules/vibratory-gyroscope.md) gives the independent thin-shell source, gain convention and finite-thickness discrepancy. The optical checks use the single-slab Fresnel solution and a sheet with resistance equal to half the vacuum impedance.
+
+The `limb-radiance` case integrates a profile linear in impact parameter over a nadir cone of half-angle 0.3 rad. Solid-angle integration of the sine gives the independent analytic mean. The same cone quadrature samples the published atmospheric profiles in the [four-detector Earth sensor](modules/earth-horizon.md).

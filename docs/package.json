@@ -23,7 +23,8 @@
       {"file": "docs/modules/vibratory-gyroscope.md", "title": "Gyroscope", "summary": "From the structure to the rate output: quadrature, the drive loop, noise, drift and Allan deviation."},
       {"file": "docs/modules/comb-accelerometer.md", "title": "Accelerometer", "summary": "A differential comb accelerometer read through a modulated charge amplifier."},
       {"file": "docs/modules/pressure-readout.md", "title": "Pressure sensor", "summary": "A piezoresistive bridge with its amplifier and noise, and a capacitive touch-mode readout."},
-      {"file": "docs/modules/thermopile.md", "title": "Thermopile and horizon crossing", "summary": "Thermoelectric transport, an infrared thermopile and its response to the Earth's limb."}
+      {"file": "docs/modules/thermopile.md", "title": "Thermopile and horizon crossing", "summary": "Thermoelectric transport, an infrared thermopile and its response to the Earth's limb."},
+      {"file": "docs/modules/earth-horizon.md", "title": "Four-detector Earth sensor", "summary": "Spectral response, atmospheric profiles and one-axis attitude error over altitude and season."}
     ]},
     {"id": "evidence", "title": "Evidence", "pages": [
       {"file": "docs/validation.md", "title": "Validation", "summary": "Checks against closed-form results, run by one command."},

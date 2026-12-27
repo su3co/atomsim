@@ -98,3 +98,14 @@ def film_absorptance(wavelength, layers=(), sheet_admittances=None, cosine=1., p
     sheets = np.zeros(len(indices)+1) if sheet_admittances is None else sheet_admittances
     return np.asarray(_core.film_absorptance(wave.ravel(), indices, thicknesses, sheets,
                                              cosine, polarization=="p")).reshape(wave.shape)
+
+
+def limb_radiance(radius, altitude, cant, half_angle, heights, radiance):
+    """Mean radiance of a tangent-height profile over uniform circular cones.
+    Angles from nadir and cone half-angle in radians. Radius, spacecraft
+    altitude and sample heights share one length unit. Outward rays see space.
+    """
+    from . import _core
+    angles = np.asarray(cant, dtype=float)
+    return np.asarray(_core.limb_radiance(radius, altitude, angles.ravel(), half_angle,
+                                         heights, radiance)).reshape(angles.shape)
