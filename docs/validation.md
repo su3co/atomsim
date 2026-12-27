@@ -158,8 +158,14 @@ Output of `atomsim validate` on the CPU:
 | permanent magnet: uniform-field torque | 1.256637e-6 N m | 1.256637e-6 N m | 0.000 % |
 | saturating sphere: low-field moment | 1.028397e-1 A m² | 9.666439e-2 A m² | 6.388 % |
 | saturating sphere: saturation moment | 4.268861e3 A m² | 4.188790e3 A m² | 1.912 % |
+| core: anhysteretic Langevin limit | 4.706877e5 A/m | 4.706877e5 A/m | 0.000 % |
+| core: repeated minor loop closure | 1.000000e0  | 1.000000e0  | 0.000 % |
+| core: inverse loop at peak field | 3.000000e0 A/m | 3.000000e0 A/m | 0.000 % |
+| tape: skin depth | 3.183099e-5 m | 3.183099e-5 m | 0.000 % |
+| tape: classical eddy loss | 2.193245e3 W/m³ | 2.193191e3 W/m³ | 0.003 % |
+| ring: internal H for circulating magnetization | 1.000000e0 A/m | 1.000000e0 A/m | 0.000 % |
 
-147 of 147 checks pass their tolerance (three are not listed: that the
+153 of 153 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).

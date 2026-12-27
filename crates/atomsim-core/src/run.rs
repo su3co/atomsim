@@ -108,6 +108,19 @@ pub struct Absorbing {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Study {
+    MagneticHistory {
+        law: crate::magnetics::history::JilesAtherton, values: Vec<f64>,
+        #[serde(default)] flux_driven: bool,
+    },
+    TapeLoss { thickness:f64, resistivity:f64, mu_r:f64, frequency:f64, peak_b:f64 },
+    WoundCore {
+        direction:[f64;3], windings:Vec<crate::magnetics::Winding>,
+        #[serde(default)] drive:Option<crate::magnetics::ring::RingDrive>,
+    },
+    WoundRing {
+        ring: crate::magnetics::ring::Ring, windings:Vec<crate::magnetics::Winding>,
+        #[serde(default)] drive:Option<crate::magnetics::ring::RingDrive>,
+    },
     Magnetostatic {
         #[serde(default)]
         applied: [f64;3],
@@ -849,7 +862,7 @@ fn modal_meta(out: &mut Out, modes: &ModalResult) {
 /// Run a study. Iterative and time-domain work runs on `dev`; sparse direct
 /// factorisations run on the CPU.
 pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
-    if matches!(spec.study, Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
+    if matches!(spec.study, Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
         return run_structure(&spec.study);
     }
     let mut thermal_reference = None;
@@ -869,6 +882,10 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
     out.materials_map();
     let iterative = |m: Method| m == Method::Iterative || (m == Method::Auto && is_gpu);
     match &spec.study {
+        Study::WoundCore {direction,windings,drive} => {
+            let rom=crate::magnetics::ring::reduce_grid(&model,windings,*direction)?;
+            core_outputs(rom,drive,&mut out.meta,&mut out.arrays)?;
+        }
         Study::Magnetostatic { applied, windings, axis } => {
             let fields=crate::magnetics::solve(&model,*applied,windings,*axis)?;
             out.elemental("H",&fields.h);
@@ -1688,7 +1705,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
             }
         }
-        Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. } => unreachable!("frames, plates and rigid bodies are run before the grid is built"),
+        Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. } => unreachable!("frames, plates and rigid bodies are run before the grid is built"),
         Study::Fatigue { fixed, loads, steady, ratio, blocks, target, incompatible } => {
             use crate::fatigue::{failure_probability, has_curves, lives, point_stresses, point_stresses_with};
             let mech = Mech::new(&model, fixed, *incompatible)?;
@@ -2056,6 +2073,19 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
     Ok(out.finish())
 }
 
+fn core_outputs(rom:crate::magnetics::ring::RingRom, drive:&Option<crate::magnetics::ring::RingDrive>,
+                meta:&mut serde_json::Map<String,Value>,arrays:&mut BTreeMap<String,Array>)->Result<()> {
+            if let Some(drive)=drive {
+                let trace=rom.simulate(drive)?;
+                for (key,data,cols) in [("currents",trace.currents,rom.turn_areas.len()),("flux_linkage",trace.flux,rom.turn_areas.len()),
+                    ("voltages",trace.volts,rom.turn_areas.len()),("magnetization",trace.magnetization,rom.volumes.len())] {
+                    arrays.insert(key.into(),Array {shape:vec![drive.time.len(),cols],data});
+                }
+            }
+            meta.insert("core_rom".into(),serde_json::to_value(rom)?);
+    Ok(())
+}
+
 /// The studies of structures without a grid: frames and plates.
 fn run_structure(study: &Study) -> Result<Output> {
     let mut meta = serde_json::Map::new();
@@ -2063,6 +2093,23 @@ fn run_structure(study: &Study) -> Result<Output> {
     meta.insert("device".into(), json!("cpu"));
     let largest = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     match study {
+        Study::MagneticHistory {law,values,flux_driven} => {
+            meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
+            let (h,b,m)=crate::magnetics::history::history(*law,values,*flux_driven)?;
+            for (name,data) in [("H",h),("B",b),("M",m)] {
+                arrays.insert(name.into(),Array {shape:vec![data.len()],data});
+            }
+        }
+        Study::TapeLoss {thickness,resistivity,mu_r,frequency,peak_b} => {
+            meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
+            let (depth,loss)=crate::magnetics::history::tape_loss(*thickness,*resistivity,*mu_r,*frequency,*peak_b)?;
+            meta.insert("skin_depth".into(),json!(depth)); meta.insert("loss_density".into(),json!(loss));
+        }
+        Study::WoundRing {ring,windings,drive} => {
+            meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
+            let rom=crate::magnetics::ring::reduce(ring,windings)?;
+            core_outputs(rom,drive,&mut meta,&mut arrays)?;
+        }
         Study::Frame { frame, analysis, loads, n_modes, prestress, freqs, damping } => {
             use crate::frame::Frame;
             let fr = Frame::new(frame)?;

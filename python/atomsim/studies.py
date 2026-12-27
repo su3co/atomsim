@@ -808,6 +808,31 @@ def validate(device="auto", case=None, verbose=True):
 
 
 # everything defined here is part of the package: studies, loads, boundary conditions
+def _standalone_model():
+    return {"grid": {"x": [], "y": [], "z": []}, "bodies": []}
+
+
+def magnetic_history(law, values, *, flux_driven=False, device="cpu"):
+    """Local scalar Jiles–Atherton history from H (A/m) or prescribed B (T)."""
+    return run(_standalone_model(), dict(type="magnetic_history", law=law, values=list(values), flux_driven=flux_driven), device)
+
+
+def tape_loss(thickness, resistivity, mu_r, frequency, peak_b, *, device="cpu"):
+    """Sinusoidal thin-sheet classical loss (W/m³) and linear skin depth (m)."""
+    return run(_standalone_model(), dict(type="tape_loss", thickness=thickness, resistivity=resistivity, mu_r=mu_r,
+                        frequency=frequency, peak_b=peak_b), device)
+
+
+def wound_core(model, windings, direction, *, drive=None, device="cpu"):
+    """Uniaxial material history at each magnetic grid cell, coupled to all windings."""
+    return run(model, dict(type="wound_core", direction=list(direction), windings=list(windings), drive=drive), device)
+
+
+def wound_ring(ring, windings, *, drive=None, device="cpu"):
+    """Open-space annular sector reduction, optionally stepped with prescribed winding currents or voltages."""
+    return run(_standalone_model(), dict(type="wound_ring", ring=ring, windings=list(windings), drive=drive), device)
+
+
 def magnetostatic(model, *, applied=(0., 0., 0.), windings=(), axis=(0., 0., 1.), device="cpu"):
     """Open-space static H (A/m), B (T) and M (A/m) averaged over grid cells.
 

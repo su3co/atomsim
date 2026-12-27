@@ -294,3 +294,59 @@ R3 ob plus 10k
 R4 plus 0 10k
 Ed out 0 plus minus 1e8
 """
+
+
+def magnetic_netlist(result, law, name="wound_core"):
+    """Field-derived ring as a multiport with paired pins p0 n0 ... and hx hy hz (A/m).
+
+    Supply a linear {permeability} or scalar Jiles–Atherton law. Capacitors
+    integrate irreversible magnetization and differentiate each flux linkage.
+    """
+    if "core_rom" in result:
+        rom = result.core_rom
+    else:
+        if "permeability" not in law:
+            raise ValueError("a hysteretic circuit requires a wound-ring reduction")
+        # Incremental flux about a fixed bias. The constant bias linkage
+        # disappears when differentiated at the port.
+        nw = len(result.incremental_inductance)
+        rom = dict(coupling=np.empty((0,nw)), air_inductance=result.incremental_inductance,
+                   volumes=[], turn_areas=result.incremental_area)
+    coupling = np.asarray(rom["coupling"])
+    n, nw = coupling.shape
+    pins = [pin for j in range(nw) for pin in (f"p{j}", f"n{j}")]
+    lines = [f"* annular magnetic core, {n} sectors", f".subckt {name} {' '.join(pins)} hx hy hz"]
+    for axis in "xyz":
+        lines.append(f"Rh{axis} h{axis} 0 1e12")
+
+    def weighted(weights, terms):
+        return " + ".join(f"({w:.16e})*{v}" for w,v in zip(weights,terms) if w) or "0"
+
+    field = [f"v(h{k})" for k in "xyz"]
+    amps = [f"i(Vw{j})" for j in range(nw)]
+    m = [f"v(m{i})" for i in range(n)]
+    linear = "permeability" in law
+    ms = 1. if linear else law["ms"]
+    for i in range(n):
+        h = weighted(rom["tangents"][i],field) + " + " + weighted(coupling[i],amps)
+        demag = weighted(ms*np.array(rom["demag"][i]),m)
+        if linear:
+            lines.append(f"Bm{i} m{i} 0 V = ({law['permeability']-1:.16e})*(({h})-({demag}))")
+            continue
+        a, alpha, k, c = [law[key] for key in ("a","alpha","k","c")]
+        lines.extend([
+            f"Be{i} e{i} 0 V = (({h})-({demag})+({alpha*ms:.16e})*v(m{i}))/{a:.16e}",
+            f"Ve{i} e{i} x{i} 0", f"Ce{i} x{i} 0 1",
+            f"Ba{i} a{i} 0 V = if(abs(v(x{i}))<0.01,v(x{i})*(1/3-v(x{i})^2/45),1/tanh(v(x{i}))-1/v(x{i}))",
+            f"Bi{i} 0 r{i} I = if((v(a{i})-v(r{i}))*i(Ve{i})>0,(v(a{i})-v(r{i}))*abs(i(Ve{i}))*{a/k:.16e},0)",
+            f"Cr{i} r{i} 0 1", f"Rr{i} r{i} 0 1e15",
+            f"Bm{i} m{i} 0 V = {c:.16e}*v(a{i})+{1-c:.16e}*v(r{i})"])
+    mu0 = 4e-7*np.pi
+    for j in range(nw):
+        core = weighted(mu0*ms*np.asarray(rom["volumes"])*coupling[:,j],m)
+        air = weighted(rom["air_inductance"][j],amps)
+        bias = weighted(mu0*np.asarray(rom["turn_areas"][j]),field)
+        lines.extend([f"Vw{j} p{j} w{j} 0", f"Hw{j} w{j} n{j} Vf{j} 1",
+                      f"Bf{j} f{j} 0 V = ({air})+({core})+({bias})",
+                      f"Vf{j} f{j} cf{j} 0", f"Cf{j} cf{j} 0 1"])
+    return "\n".join(lines+[f".ends {name}", ""])

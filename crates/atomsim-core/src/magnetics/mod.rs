@@ -4,6 +4,8 @@
 pub(crate) mod checks;
 mod kernel;
 mod material;
+pub mod history;
+pub mod ring;
 mod winding;
 pub use material::{Magnetic,Curve,Permeability};
 pub use winding::Winding;
@@ -34,7 +36,14 @@ struct Kernel<'a> {
     uniform: bool,
     cache: HashMap<[isize;3],T>,
 }
-impl Kernel<'_> {
+impl<'a> Kernel<'a> {
+    fn new(model:&'a Model)->Self {
+    let uniform=(0..3).all(|a| {
+        let x=model.grid.axis(a); let step=x[1]-x[0];
+        x.windows(2).all(|p|(p[1]-p[0]-step).abs()<1e-10*step)
+    });
+        Self { model,uniform,cache:HashMap::new() }
+    }
     fn between(&mut self,i:usize,j:usize) -> T {
         let g=&self.model.grid;
         let calculate=||kernel::tensor(sub(g.elem_center(i),g.elem_center(j)),g.elem_size(i),g.elem_size(j));
@@ -81,6 +90,17 @@ fn equilibrium(cells:&[Cell],d:&Mat<f64>,source:&[V]) -> Result<Vec<V>> {
     bail!("magnetostatic constitutive iteration did not converge")
 }
 
+fn air_matrix(windings:&[Winding],seg:&[Vec<winding::Segment>])->Result<Vec<Vec<f64>>> {
+    let nw=windings.len();
+    let mut air=vec![vec![0.;nw];nw];
+    for i in 0..nw { for j in 0..=i {
+        let l=winding::inductance(&windings[i],&seg[i],&windings[j],&seg[j],i==j);
+        ensure!(l.is_finite(),"coincident windings: use turns for a common path");
+        air[i][j]=l; air[j][i]=l;
+    }}
+    Ok(air)
+}
+
 pub struct Fields { pub h: Vec<V>, pub b: Vec<V>, pub m:Vec<V>, pub meta:Value }
 
 pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields> {
@@ -102,11 +122,7 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
     let n=cells.len();
     // Dense volume integral pilot solver. Fail before an oversized dense allocation.
     ensure!(n<=2400,"dense magnetostatics supports up to 2400 magnetic cells (got {n})");
-    let uniform=(0..3).all(|a| {
-        let x=grid.axis(a); let step=x[1]-x[0];
-        x.windows(2).all(|p|(p[1]-p[0]-step).abs()<1e-10*step)
-    });
-    let mut kernel=Kernel { model, uniform, cache:HashMap::new() };
+    let mut kernel=Kernel::new(model);
     let mut d=Mat::zeros(3*n,3*n);
     for (i,a) in cells.iter().enumerate() { for (j,b) in cells.iter().enumerate() {
         let t=kernel.between(a.e,b.e);
@@ -127,12 +143,7 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
     let b=h.iter().zip(&m).map(|(&h,&m)|mul(add(h,m),MU0)).collect();
 
     let nw=windings.len();
-    let mut air=vec![vec![0.;nw];nw];
-    for i in 0..nw { for j in 0..=i {
-        let l=winding::inductance(&windings[i],&seg[i],&windings[j],&seg[j],i==j);
-        ensure!(l.is_finite(),"coincident windings: use turns for a common path");
-        air[i][j]=l; air[j][i]=l;
-    }}
+    let air=air_matrix(windings,&seg)?;
     let currents=windings.iter().map(|w|w.current).collect::<Vec<_>>();
     let air_flux:Vec<f64>=air.iter().map(|row|row.iter().zip(&currents).map(|(l,i)|l*i).sum()).collect();
     let external:Vec<f64>=windings.iter().map(|w|MU0*dot(applied,w.area())).collect();
@@ -141,18 +152,20 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
         c.volume*(0..3).map(|k|m[c.e][k]*unit[(3*i+k,j)]).sum::<f64>()).sum::<f64>()).collect();
     let matrix=|slopes:&[T]| {
         let mut l=air.clone();
+        let mut area:Vec<_>=windings.iter().map(Winding::area).collect();
         if nw>0 && n>0 {
             let dh=linearize(&d,slopes).partial_piv_lu().solve(&unit);
             for j in 0..nw { for (i,c) in cells.iter().enumerate() {
                 let dm=apply(slopes[i],from_fn(|k|dh[(3*i+k,j)]));
+                area[j]=add(area[j],mul(dm,c.volume));
                 for k in 0..nw { l[k][j]+=MU0*c.volume*dot(dm,from_fn(|a|unit[(3*i+a,k)])); }
             }}
         }
-        l
+        (l,area)
     };
-    let incremental=matrix(&response.iter().map(|r|r.tangent).collect::<Vec<_>>());
+    let (incremental,area)=matrix(&response.iter().map(|r|r.tangent).collect::<Vec<_>>());
     let nonlinear=cells.iter().any(|c|c.law.curve.is_some());
-    let apparent=if nonlinear { matrix(&response.iter().map(|r|r.secant).collect::<Vec<_>>()) } else { incremental.clone() };
+    let apparent=if nonlinear { matrix(&response.iter().map(|r|r.secant).collect::<Vec<_>>()).0 } else { incremental.clone() };
     let mut coenergy=external.iter().zip(&currents).map(|(l,i)|l*i).sum::<f64>()
         +0.5*air_flux.iter().zip(&currents).map(|(l,i)|l*i).sum::<f64>();
     if currents.iter().any(|&i|i!=0.) && !cells.is_empty() {
@@ -198,7 +211,7 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
             "demagnetizing_factor":if denom!=0. {Some(dot(demag,axis)/denom)} else {None}}));
     }
     Ok(Fields { h,b,m,meta:json!({"magnetic_bodies":bodies,"flux_linkage":linkage,"inductance":apparent,
-        "incremental_inductance":incremental,"energy":energy,"coenergy":coenergy}) })
+        "incremental_inductance":incremental,"incremental_area":area,"energy":energy,"coenergy":coenergy}) })
 }
 
 #[cfg(test)]

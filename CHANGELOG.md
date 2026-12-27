@@ -11,6 +11,7 @@
 - Added thermoelectric transport with floating electrodes and a pressure-dependent thermopile detector. Coherent optics for absorbing films and resistive sheets set the two-face radiation and incident heating in a vacuum strip compared with electrical and infrared measurements.
 - Added a sampled horizon crossing and a four-detector static Earth sensor with a coated germanium window, spectral film absorption and published atmospheric profiles. The example reports one-axis attitude error across altitude, season and detector noise.
 - Added open-space magnetostatics for magnetic bodies and windings, with saturation, permanent magnets, inductance, force and torque.
+- Added field- and flux-driven core hysteresis, classical lamination loss, annular and grid-based winding models, and multiwinding magnetic circuits.
 - CPU validation includes ring and hemispherical modes, film and sheet absorption, a spherical viewing cone and a measured silicon shear piezocoefficient. The validation figures group all checks by deviation from reference.
 
 ## 0.1.2

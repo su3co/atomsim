@@ -1,0 +1,29 @@
+# Wound cores in time
+
+The host core integrates local, scalar Jiles–Atherton states under either H(t) in A/m or B(t) in T. `am.magnetic_history(law, samples, flux_driven=False, device="cpu")` starts at zero magnetization. The five parameters are saturation `ms` in A/m, Langevin scale `a` in A/m, pinning scale `k` in A/m, reversible fraction `c` and molecular field coefficient `alpha`.
+
+With He = H + αM, the anhysteretic magnetization is Ms[coth(He/a) − a/He]. The update integrates dMirr/d|He| = (Man − Mirr)/k only when the irreversible movement follows the drive. M = c Man + (1−c)Mirr. Piecewise-linear interpolation of Man can be integrated exactly over a step in He. The material-point calculation subdivides large excursions and solves for the final He with either H or B prescribed. Periodic excitation trains a repeatable minor loop. The original local model has no general return-point memory rule for arbitrary nested loops.
+
+## Comparison with a measured loop
+
+`python examples/wound_ring.py --device cpu` uses the five fitted numbers in Zhang, Zhang and Li's Table 1 for their Fe-based nanocrystalline core. The authors release the article under CC BY 4.0. The example cites the fit and uses its numerical parameters. The package material library carries no copied curve, table or illustration. The two outer-loop intercepts below are approximate readings from Fig. 2, with 7.75 pixels/(A/m) and 119 pixels/T at the resolution used. The area is the sum of horizontal branch separations integrated over B. The paper gives two different references for coercivity. [Zhang, Zhang and Li (2023), *Measurement and Simulation of Magnetic Properties of Nanocrystalline Alloys under High-Frequency Pulse Excitation*, §2.1, Fig. 2 and Table 1](https://doi.org/10.3390/ma16072850).
+
+| Quantity | Outer loop at 1 kHz | Paper text | Quasistatic fit at Hpk = 20.5 A/m | Deviation from plotted loop |
+|---|---:|---:|---:|---:|
+| Coercive field | about 2.52 A/m | 5.1 A/m | 3.562 A/m | +41% |
+| Remanent flux density | about 0.79 T | 0.67 × 1.1 T | 0.808 T | +2% |
+| Energy dissipated per cycle | about 10.9 J/m³ | | 14.43 J/m³ | +32% |
+
+The Figure 2 intercept spacing is about 5.0 A/m. The text calls 5.1 A/m the coercivity. The calculated coercivity is 30% below the text value. Changing the simulated peak from 18 to 23 A/m gives 3.52–3.57 A/m, 0.807–0.808 T and 14.0–14.7 J/m³. Drive amplitude does not account for the coercivity or area differences. A finite-frequency measured loop includes dynamic losses. Adding positive eddy loss increases the excess predicted area. The paper obtained its parameters with an iterative reference-point fit.
+
+## Tape and winding reduction
+
+`am.tape_loss` takes thickness in m, resistivity in Ω m, relative incremental permeability, drive frequency in Hz and peak sinusoidal B in T. It returns δ = √[ρ/(π f μ)] and classical mean loss π² f² d² Bpk²/(6ρ). It assumes uniform B through the thickness. The example's assumed 20 µm tape has δ = 101, 31.8 and 10.1 µm at 1, 10 and 100 kHz. At 100 kHz that uniform-field loss estimate lies outside its thin-sheet regime.
+
+`am.wound_core(model, windings, direction, drive=..., device="cpu")` projects the brick-to-brick open-space demagnetizing tensor and each winding's Biot–Savart field onto a common easy axis. Every magnetic cell carries an independent irreversible state. The optional drive sets either a terminal voltage with a series resistance or a prescribed current on each winding. Leaving the drive out returns the field-derived coefficients.
+
+`am.wound_ring(ring, windings, drive=..., device="cpu")` uses an annulus in the xy plane centered at the origin with rectangular cross section. Inputs are inner and outer radius, height and the number of equal angular sectors. Each sector has one tangential material state. Its magnetization creates poles only on its end faces. Integration of the open-space Coulomb interaction between all pole faces supplies the demagnetizing matrix. The singular self-face integral is analytic. Off-diagonal terms use four-point Gauss quadrature in both dimensions on each face. Winding fields are volume-averaged in each sector with the static study's wire kernel. Equal circulating magnetization cancels every face pole exactly. Axial, transverse and through-thickness domain structures lie outside this reduction. Resolve the angular pitch of a sparse drive winding by refining the sectors.
+
+With F the unit-current field at each material point and D the pole matrix, H = FI + Hext − DM. Reciprocal linkage is Lair I + μ₀ Fᵀ diag(V) M plus the external flux through each turn. The transient solves these equations simultaneously with λ(t) − λ(t−Δt) = Δt (v−Ri) for voltage-driven windings. A drive supplies increasing `time` in s, `signals` [time, winding], `resistance` (one number for voltage drive or null for current drive), a `law` (Jiles–Atherton parameters or a linear permeability) and optional `external` [time, xyz] in A/m. Voltage-driven currents initially equal zero. Output voltages use a backward difference. Reduce the time step to resolve rapid reversals.
+
+`am.circuits.magnetic_netlist(result, law)` writes an electronsim subcircuit with pairs of winding pins followed by Hx, Hy and Hz input pins (one volt represents 1 A/m). Voltage-source current probes and capacitors differentiate effective field and flux linkage. One capacitor integrates the irreversible state at each material point. The 10¹⁵ Ω DC paths give these state capacitors a 10¹⁵ s leakage time. The netlist from a static grid result instead uses its incremental inductance and effective turn area at the operating point. `python examples/wound_ring.py --netlist ring.cir --device cpu` writes a two-winding sine-driven circuit. Tests compare a voltage-driven peak with independent integration, exercise an RL step and measure the open-secondary voltage ratio of the static matrix.

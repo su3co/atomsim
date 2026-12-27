@@ -112,3 +112,33 @@ pub fn checks() -> Result<Vec<Check>> {
           4.*PI*ms/3.,0.05,"A m²");
     Ok(rows)
 }
+
+pub fn core_checks()->Result<Vec<Check>> {
+    use super::history::{JilesAtherton,history,tape_loss};
+    let mut rows=vec![];
+    let mut check=|name,value,reference,tolerance,unit|rows.push(Check {name,value,reference,tolerance,unit,seconds:0.});
+    let law=JilesAtherton {ms:8.76e5,a:4.94,k:4.99,c:0.17,alpha:2.37e-5};
+    let reversible=JilesAtherton {c:1.,alpha:0.,..law};
+    let (_,_,m)=history(reversible,&[0.,2.*law.a],false)?;
+    check("core: anhysteretic Langevin limit",m[1],law.ms*(1./2_f64.tanh()-0.5),1e-10,"A/m");
+    let field:Vec<_>=(0..=4000).map(|i|3.*(std::f64::consts::TAU*i as f64/200.).sin()).collect();
+    let (_,b,_)=history(law,&field,false)?;
+    check("core: repeated minor loop closure",b[3950]/b[3750],1.,1e-6,"");
+    let (inverse,_,_)=history(law,&b,true)?;
+    check("core: inverse loop at peak field",inverse[2250],3.,1e-3,"A/m");
+    let (depth,loss)=tape_loss(20e-6,1.2e-6,30000.,1e4,0.2)?;
+    check("tape: skin depth",depth,(1.2e-6/(PI*1e4*MU0*3e4)).sqrt(),1e-10,"m");
+    // Independent numerical average of J(z,t)^2 rho through a tape
+    // using Faraday's law E=-z dB/dt.
+    let mut heat=0.;
+    for i in 0..200 { for j in 0..40 {
+        let z=20e-6*((i as f64+0.5)/200.-0.5);
+        let e=z*2.*PI*1e4*0.2*(2.*PI*j as f64/40.).cos();
+        heat+=e*e/1.2e-6/8000.;
+    }}
+    check("tape: classical eddy loss",loss,heat,3e-5,"W/m³");
+    let r=ring::reduce(&ring::Ring {inner_radius:1.,outer_radius:1.2,height:0.1,sectors:8},&[])?;
+    let drop=r.demag[0].iter().sum::<f64>();
+    check("ring: internal H for circulating magnetization",1.-1e5*drop,1.,1e-8,"A/m");
+    Ok(rows)
+}

@@ -1,6 +1,6 @@
 # Examples
 
-Twenty-nine scripts in `examples/`. Each prints its results next to a
+Thirty scripts in `examples/`. Each prints its results next to a
 closed-form value where there is one; the test suite exercises the solver interfaces. The
 numbers below are the output of the scripts on a CPU.
 
@@ -478,3 +478,5 @@ Run `python scripts/sensor_assumptions.py` for the one-at-a-time geometry, mater
 Run `python examples/four_detector_horizon.py --device cpu` for the [four-detector Earth sensor](../modules/earth-horizon.md), including the seasonal bias and one-second noise at three altitudes.
 
 [Magnetic convergence](../../examples/magnetic_convergence.py) refines a high-permeability sphere and rods of two aspect ratios and varies the outer air grid.
+
+[Wound ring](../../examples/wound_ring.py) compares a nanocrystalline loop, estimates tape losses and exports a dynamic transformer subcircuit.
