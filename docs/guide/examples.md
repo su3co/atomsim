@@ -477,7 +477,7 @@ Run `python scripts/sensor_assumptions.py` for the one-at-a-time geometry, mater
 
 Run `python examples/four_detector_horizon.py --device cpu` for the [four-detector Earth sensor](../modules/earth-horizon.md), including the seasonal bias and one-second noise at three altitudes.
 
-[Magnetic convergence](../../examples/magnetic_convergence.py) refines a high-permeability sphere and rods of two aspect ratios and varies the outer air grid.
+[Magnetic convergence](../../examples/magnetic_convergence.py) refines a high-permeability sphere and rods of two aspect ratios and doubles the exterior extent. Pass `--rods` for the finer cylinder and exterior grids used against Chen et al., or `--rings` for refinement of the finite-gap winding inductance at three permeabilities.
 
 [Wound ring](../../examples/wound_ring.py) compares a nanocrystalline loop, estimates tape losses and exports a dynamic transformer subcircuit.
 

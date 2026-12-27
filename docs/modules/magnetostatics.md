@@ -1,6 +1,6 @@
 # Magnetostatics
 
-`am.magnetostatic(model, applied=(0,0,1), windings=[], axis=(0,0,1), device="cpu")` returns cell fields in SI units, winding linkages and a result for each named magnetic material. Give separate bodies separate material names when their forces or moments are needed independently. The same model and study run with `atomsim run study.json --device cpu`.
+`am.magnetostatic(model, applied=(0,0,0), windings=(), axis=(0,0,1), exterior_scale=6, device="cpu")` returns cell fields in SI units, winding linkages and a result for each named magnetic material. Give separate bodies separate material names when their forces or moments are needed independently. The same model and study run with `atomsim run study.json --device cpu`.
 
 ```python
 import atomsim as am
@@ -16,7 +16,11 @@ print(r.magnetic_bodies["core"]["moment"], r.flux_linkage)
 
 ## Fields and boundary
 
-The host solver uses piecewise constant magnetization on rectilinear bricks. A body occupies cells at least half filled by the voxelizer. It solves the total internal field equation **H + D M(H) = Hs**, where Hs includes the applied and free-current fields. The dense Newton Jacobian is I + D ∂M/∂H. H is an unknown even at high permeability. B = μ₀(H + M). The cell interaction D averages the free-space Coulomb kernel over both bricks, including the self term. At distances over 40 maximum cell widths it uses the leading dipole term. No outer boundary condition or periodic image enters the solve. Air cells sample the solution. The limit of 2,400 magnetic cells bounds the memory of the dense host factorization. Thin layers require a grid line on each film face and a check of the tensor at the intended aspect ratio. [Newell, Williams and Dunlop (1993), A generalization of the demagnetizing tensor for nonuniform magnetization](https://doi.org/10.1029/93JB00694).
+The host solver writes H = Hs − ∇u, where Hs is the applied field plus the free-current field. The scalar potential u has one value per mesh vertex. Integrating ∇·B = 0 against each potential basis function enforces the normal flux condition across material boundaries. The constitutive Jacobian uses ∂B/∂H on each tetrahedron. The host solves the sparse positive-definite linear system by preconditioned conjugate gradients. The same operator gives the differential winding response. Each matrix product and smoothing sweep visits the stored neighbours of each vertex.
+
+Each rectilinear brick splits into tetrahedra. A tetrahedron cut by a surface shares its intersection vertices with its neighbours. Spheres, cylinders and boxes use their primitive surfaces. For other shapes and already voxelized models, the solver interpolates the voxelizer's volume fractions. Material integrals use the fitted subvolumes. H, M and B in cut cells are averages in the magnetic portion. The exterior uses graded air with zero scattered potential on the outer boundary. `exterior_scale` gives the added distance on each side in units of the longest grid span. Its default is 6. Double it and refine the grid to measure truncation and discretization separately.
+
+Compact aligned rectangular samples in uniform fields and small fixed-magnetization models retain the volume-integrated free-space brick interaction. Its self term gives −M/3 for a uniformly magnetized cube. Beyond forty maximum cell widths the interaction uses its leading dipole. The sparse potential solver also handles grids above the former 2,400-cell limit. [Newell, Williams and Dunlop (1993), *A generalization of the demagnetizing tensor for nonuniform magnetization*](https://doi.org/10.1029/93JB00694).
 
 A material's `magnetic` dictionary accepts a positive scalar or symmetric positive-definite 3×3 relative `permeability`, and an optional `remanence` vector in tesla. For isotropic reversible saturation, replace permeability by `curve={"type":"tanh","ms":Ms,"h_scale":a}`, giving M = Ms tanh(H/a), or `curve={"type":"table","bh":[[0,0], ...]}` with increasing H (A/m) and B (T). Beyond the table the magnetization is constant. The remanence adds Br/μ₀ in each case.
 
@@ -24,7 +28,7 @@ A material's `magnetic` dictionary accepts a positive scalar or symmetric positi
 
 Each winding has `paths` of successive xyz vertices in metres, a positive `wire_radius`, and optional `turns` (multiplicity) and `current` (A). Repeat the first vertex to close a turn. `circle`, `rectangle`, `solenoid` and `toroid` build oriented paths. Solenoid pitches are represented by separate circular turns and the toroid by separate poloidal turns. Leads can be supplied as additional paths. A single open segment is useful for its local field. Linkage for a physical circuit requires its return path. Distinct windings must have spatially distinct wires.
 
-The finite-segment Biot–Savart integral gives Hs at the cell centre. Outside conductors the wire is a filament. Within the wire radius the model smooths the transverse field. The air inductance uses a Neumann path integral with round-wire geometric mean distance a exp(−¼) for a winding's self integral. Mutual inductance uses the two wire centre lines. Flux linkage adds the applied flux through the oriented area and the reciprocal core flux μ₀Σ V M·h₁, where h₁ is the source field for one ampere. Winding matrices include both self and mutual entries in input order. The apparent matrix freezes each cell's secant permeability at the operating point. The incremental matrix uses the constitutive tangent there. Bias and permanent flux can give a nonzero linkage at zero current. [NIST DLMF §19.34, Mutual inductance of coaxial circles](https://dlmf.nist.gov/19.34).
+For a closed winding the potential solver integrates Hs along mesh edges from differences of the winding's solid angle plus signed crossings of its spanning surface. This retains NI around a linked path and zero circulation along a contractible path in the current-free core. The differential, apparent and bias linkages use the same excitation basis in the reciprocal volume integral. Open paths and the brick kernel use the finite-segment Biot–Savart field at the cell centre. Outside conductors the wire is a filament. Within the wire radius the model smooths the transverse field. The air inductance uses a Neumann path integral with round-wire geometric mean distance a exp(−¼) for a winding's self integral. Mutual inductance uses the two wire centre lines. Flux linkage adds the applied flux through the oriented area and the reciprocal core flux μ₀Σ V M·h₁, where h₁ is the source field for one ampere. Winding matrices include both self and mutual entries in input order. The apparent matrix freezes each cell's secant permeability at the operating point. The incremental matrix uses the constitutive tangent there. Bias and permanent flux can give a nonzero linkage at zero current. [NIST DLMF §19.34, Mutual inductance of coaxial circles](https://dlmf.nist.gov/19.34).
 
 `energy` and `coenergy` are winding-port quantities in joules with fixed bias and remanence. Coenergy is ∫λ·dI from zero winding current, evaluated from the constitutive primitive and the demagnetizing energy. Energy is I·λ minus coenergy. These definitions omit the constant energy of the bias source. For linear unbiased windings each equals ½ IᵀLI.
 
@@ -32,39 +36,44 @@ The finite-segment Biot–Savart integral gives Hs at the cell centre. Outside c
 
 ## Resolution and checks
 
-`python examples/magnetic_convergence.py --device cpu` prints both zero and two layers of outer air for each grid. The applied field is 1 A/m, the radius is 1 m and χ = 100,000. These dimensions provide normalized checks. Values at both boundary distances agree to the displayed precision.
+`python examples/magnetic_convergence.py --device cpu` refines spheres and finite rods. The sphere has radius 1 m in an applied field of 1 A/m. At χ = 100,000 and 32 cells across, the mean axial field is 3.02948 × 10⁻⁵ A/m and the moment is 12.6659 A m². The exact values are 2.99991 × 10⁻⁵ A/m and 12.5660 A m². Doubling the exterior extent from six to twelve spans changes the moment by 0.025%. The two components of each 2:1 prolate and 1:2 oblate spheroid are also checked independently on a 40³ grid made by stretching a voxelized sphere. [Osborn (1945), *Demagnetizing factors of the general ellipsoid*](https://doi.org/10.1103/PhysRev.67.351).
 
-| Shape | Grid across × axial | Mean H along axis (A/m) | Moment (A m²) | Volume factor | Middle-slice factor |
-|---|---:|---:|---:|---:|---:|
-| sphere 1 | 6 × 6 | 3.2749902e-05 | 16.496247 | 0.30533443 | 0.32639602 |
-| sphere 1 | 8 × 8 | 3.2570518e-05 | 14.249602 | 0.30701613 | 0.32418526 |
-| sphere 1 | 10 × 10 | 3.2530266e-05 | 14.365366 | 0.30739603 | 0.31474818 |
-| rod 10 | 4 × 15 | 0.00046157488 | 2769.4493 | 0.021654957 | 0.016410381 |
-| rod 10 | 4 × 51 | 0.00050842091 | 3050.5255 | 0.019658742 | 0.014875414 |
-| rod 10 | 4 × 85 | 0.00051283883 | 3077.033 | 0.019489304 | 0.014753861 |
-| rod 50 | 4 × 15 | 0.0032680204 | 98040.613 | 0.0030499564 | 0.0021964339 |
-| rod 50 | 4 × 51 | 0.0053022348 | 159067.04 | 0.0018759972 | 0.0013319091 |
-| rod 50 | 4 × 85 | 0.0057467111 | 172401.33 | 0.0017301257 | 0.001230205 |
+The rod study uses a primitive circular cylinder and an axial applied field. The magnetometric factor uses the induced moment over the entire fitted volume. The fluxmetric estimate averages the central slice with the voxelizer's area fractions. The 12- and 16-cell meshes have eight additional uniform air cells on each side before the graded exterior. The 20-cell mesh has ten. Run `python examples/magnetic_convergence.py --device cpu --rods` to reproduce the refinement.
 
-The smooth sphere has H = 3H₀/(μr + 2) and m = V(μr − 1)H. Refinement changes both the staircase surface and the magnetization within it, so the moment need not converge monotonically. In the separate nine-cell validation, the sphere's mean H error increases from 4.14% at μr = 10 to 9.59% at 1,000 and 9.75% at 100,000. The high-permeability check allows 12% in H and 15% in moment. These errors limit accuracy for a device represented by so few cells. The sphere, prolate 2:1 and oblate 1:2 spheroid factors are compared with smooth ellipsoids. [Osborn (1945), Demagnetizing factors of the general ellipsoid](https://doi.org/10.1103/PhysRev.67.351).
+| Length/diameter | Susceptibility | Grid across × along | Volume factor | Mid-slice factor |
+|---:|---:|---:|---:|---:|
+| 10 | 10,000 | 12 × 129 | 0.019873 | 0.01507 |
+| 10 | 10,000 | 16 × 161 | 0.019929 | 0.01511 |
+| 10 | 10,000 | 20 × 201 | 0.0199725 | 0.015136 |
+| 10 | 10,000 | Tables V and IV | 0.02013 | 0.01545 |
+| 50 | 100,000 | 12 × 129 | 0.00166355 | 0.001189 |
+| 50 | 100,000 | 16 × 161 | 0.00166859 | 0.001192 |
+| 50 | 100,000 | Eq. 43b and Table II | 0.00169512 | 0.001222 |
 
-Rod checks use both a central-slice and whole-volume average. For L/D = 10, χ = 10,000, Tables IV and V give 0.01545 and 0.02013. For L/D = 50, Table II gives 0.001222 at χ = 100,000. The magnetometric comparison uses the authors' infinite-susceptibility approximation, Eq. 43b, because Table V ends before that susceptibility for this aspect ratio. These are published calculations. [Chen, Brug and Goldfarb (1991), Demagnetizing factors for cylinders](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=905398).
+At 16 × 161 the volume factors lie 1.0% and 1.6% below the references. Eq. 43b is an infinite-susceptibility fit with a stated maximum error of 1.5%. The mid-slice estimates still fall about 2.2% and 2.5% below the tabulated values. The validation command counts the two volume factors. [Chen, Brug and Goldfarb (1991), *Demagnetizing factors for cylinders*](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=905398).
 
-For the 80-turn gapped ring the field model gives 4.099 mH against 3.705 mH from the unfringed series reluctance (+10.63%). The comparison includes fringing, leakage, discrete wires and voxelization. Halving the gap reduces the deviation to −1.50%, and removing the gap gives −10.85%. The differences cannot be assigned entirely to fringing. The air toroid includes finite pitch and wire self flux absent from the current-sheet reference. The complete tolerances and results are in the validation suite.
+For an aligned cube at χ = 10⁶ the free-space brick calculation gives 3.58958 and 3.60778 for the axial moment per volume and unit applied field at 10 and 13 cells per edge. The conductor-limit reference is 3.644305190268. [Helsing and Perfekt (2013), *On the polarizability and capacitance of the cube*, Table 1](https://arxiv.org/abs/1203.5997).
 
-The turn test evaluates R = 1 m, I = 1 A at z = R/2. The Helmholtz pair compares the fractional field drop between its centre and z = 0.2R. The 64-turn finite solenoid has length 2R. Its reference integrates the axial turn field along a continuous winding. [Ling, Sanny and Moebs, University Physics II, §12.4](https://openstax.org/books/university-physics-volume-2/pages/12-4-magnetic-field-of-a-current-loop) and [§12.6](https://openstax.org/books/university-physics-volume-2/pages/12-6-solenoids-and-toroids).
+A toroidal current sheet enclosing a ring of height h and radii a and b adds μ₀N²(μr − 1)h ln(b/a)/(2π) to the air inductance. For a = 3, b = 4.5, h = 1 and 80 poloidal wire turns on a 2.95 to 4.55 by 1.1 winding, the 40 × 40 × 2 field solution gives the following values. These are tests of the general field solver. The wound-ring transient has its own annular-sector discretization. [Ling, Sanny and Moebs, *University Physics II*, §12.6](https://openstax.org/books/university-physics-volume-2/pages/12-6-solenoids-and-toroids).
 
-| Validation quantity | Observed relative error | Allowed relative error |
-|---|---:|---:|
-| Sphere mean H at μr 10, 10³, 10⁵ | 4.14%, 9.59%, 9.75% | 12% each |
-| Sphere moment at the same permeabilities | 6.13%, 11.69%, 11.85% | 15% each |
-| Prolate factors, axial and transverse | 2.32%, 5.71% | 12% each |
-| Oblate factors, axial and transverse | 5.56%, 4.31% | 12% each |
-| Rod L/D 10, fluxmetric and magnetometric | 1.90%, 0.33% | 12% each |
-| Rod L/D 50, fluxmetric and magnetometric | 0.67%, 2.07% | 12% each |
-| Turn axial field and finite solenoid centre field | 0.014%, 0.021% | 0.1% each |
-| Helmholtz fractional field drop | 1.37% | 3% |
-| Coaxial-turn mutual inductance | 0.088% | 0.1% |
-| Air toroid and gapped-ring inductance | 11.86%, 10.63% | 30%, 15% |
-| Magnet pair force and uniform-field torque | 0.078%, below 10⁻⁶% | 1%, 10⁻⁶% |
-| Saturating sphere moment, low and high field | 6.39%, 1.91% | 15%, 5% |
+| Relative permeability | Closed-ring added L (H) | Sheet (H) | Error |
+|---:|---:|---:|---:|
+| 10 | 0.00468961 | 0.00467096 | +0.40% |
+| 1,000 | 0.517878 | 0.518476 | −0.12% |
+| 100,000 | 51.8266 | 51.8990 | −0.14% |
+
+With a 0.5-wide transverse air gap centred on the positive x limb, the reference includes fringing and leakage. Run `python examples/magnetic_convergence.py --device cpu --rings` to reproduce the independent finer grids. Values below are added inductance after subtracting the same winding in air.
+
+| Grid | μr = 10 (H) | μr = 1,000 (H) | μr = 100,000 (H) |
+|---|---:|---:|---:|
+| 60 × 60 × 4 | 0.00430375 | 0.0861195 | 0.104621 |
+| 60 × 60 × 6 | 0.00429918 | 0.0855020 | 0.103725 |
+| 80 × 80 × 8 | 0.00429986 | 0.0855387 | 0.103758 |
+| 120 × 120 × 12 | 0.00429616 | 0.0849135 | 0.102856 |
+| 160 × 160 × 16 | — | — | 0.102454 |
+
+The 60 × 60 × 6 mesh has 8,568 occupied cells. The finest high-permeability case has 148,608 occupied cells and 2,175,089 potential vertices including exterior air. The solve took 195.3 s with 2.36 GiB peak resident memory on a CPU.
+
+A single current loop threading a square frame of mean side 7.9 m and section 0.1 × 0.1 m gives 40.475 µH added at μr = 100,000. The mean-path reluctance predicts 39.767 µH. This approximation neglects the nonuniform field at the corners. The air-toroid comparison uses 640 discrete turns with wire radius 0.0125, giving 0.038628 H against the continuous sheet's 0.039048 H. The close-wound solenoid comparison uses 400 circular turns with diameter equal to length, and the published current-sheet coefficient 0.688423. [Nagaoka (1909), *The inductance coefficients of solenoids*, Table I](https://www.tsf-radio.org/forum/im/198991nagaoka.pdf).
+
+The axial turn field, finite-solenoid centre field, Helmholtz uniformity, coaxial mutual inductance, magnet force and torque, and saturation limits have separate rows in the validation table. Each magnetic tolerance is at most 2%. [Validation results](../validation.md).

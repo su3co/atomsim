@@ -134,30 +134,36 @@ Output of `atomsim validate` on the CPU:
 | Absorption of a single lossy film | 0.425261 | 0.425261 | 0.000 % |
 | Free-standing matched resistive sheet | 0.500000 | 0.500000 | 0.000 % |
 | Circular field, linear impact-parameter profile | 0.396343 W/(m² sr) | 0.395821 W/(m² sr) | 0.132 % |
-| sphere mu=10: mean internal H | 2.603486e-1 A/m | 2.500000e-1 A/m | 4.139 % |
-| sphere mu=10: dipole moment | 1.000253e1 A m² | 9.424778e0 A m² | 6.130 % |
-| sphere mu=1000: mean internal H | 3.281179e-3 A/m | 2.994012e-3 A/m | 9.591 % |
-| sphere mu=1000: dipole moment | 1.399289e1 A m² | 1.252875e1 A m² | 11.686 % |
-| sphere mu=100000: mean internal H | 3.292514e-5 A/m | 2.999940e-5 A/m | 9.753 % |
-| sphere mu=100000: dipole moment | 1.405515e1 A m² | 1.256599e1 A m² | 11.851 % |
-| prolate: axial factor | 1.695449e-1  | 1.735640e-1  | 2.316 % |
-| prolate: transverse factor | 3.896322e-1  | 4.132180e-1  | 5.708 % |
-| oblate: axial factor | 4.978783e-1  | 5.272003e-1  | 5.562 % |
-| oblate: transverse factor | 2.262126e-1  | 2.363999e-1  | 4.309 % |
-| rod 10: fluxmetric factor | 1.515688e-2  | 1.545000e-2  | 1.897 % |
-| rod 10: magnetometric factor | 2.006413e-2  | 2.013000e-2  | 0.327 % |
-| rod 50: fluxmetric factor | 1.230205e-3  | 1.222000e-3  | 0.671 % |
-| rod 50: magnetometric factor | 1.730126e-3  | 1.695123e-3  | 2.065 % |
+| sphere mu=10: mean internal H | 2.520097e-1 A/m | 2.500000e-1 A/m | 0.804 % |
+| sphere mu=10: dipole moment | 9.511440e0 A m² | 9.424778e0 A m² | 0.920 % |
+| sphere mu=1000: mean internal H | 3.032871e-3 A/m | 2.994012e-3 A/m | 1.298 % |
+| sphere mu=1000: dipole moment | 1.270972e1 A m² | 1.252875e1 A m² | 1.444 % |
+| sphere mu=100000: mean internal H | 3.039523e-5 A/m | 2.999940e-5 A/m | 1.319 % |
+| sphere mu=100000: dipole moment | 1.275033e1 A m² | 1.256599e1 A m² | 1.467 % |
+| prolate: axial factor | 1.708243e-1  | 1.735640e-1  | 1.579 % |
+| prolate: transverse factor | 4.101673e-1  | 4.132180e-1  | 0.738 % |
+| oblate: axial factor | 5.242705e-1  | 5.272003e-1  | 0.556 % |
+| oblate: transverse factor | 2.334204e-1  | 2.363999e-1  | 1.260 % |
+| rod 10: magnetometric factor | 1.987275e-2  | 2.013000e-2  | 1.278 % |
+| rod 50: magnetometric factor | 1.663547e-3  | 1.695123e-3  | 1.863 % |
+| cube: polarizability per volume | 3.607784e0  | 3.644305e0  | 1.002 % |
 | turn: axial field | 3.578220e-1 A/m | 3.577709e-1 A/m | 0.014 % |
 | Helmholtz pair: drop at 0.2 radius | 1.739267e-3  | 1.763498e-3  | 1.374 % |
 | finite solenoid: centre field | 2.263215e1 A/m | 2.262742e1 A/m | 0.021 % |
+| close-wound solenoid: Nagaoka inductance | 2.167947e-1 H | 2.174228e-1 H | 0.289 % |
 | coaxial turns: mutual inductance | 4.936457e-7 H | 4.940785e-7 H | 0.088 % |
-| rectangular toroid: air inductance | 6.824449e-4 H | 6.101175e-4 H | 11.855 % |
-| gapped ring: inductance | 4.098668e-3 H | 3.704851e-3 H | 10.630 % |
+| rectangular toroid: air inductance | 3.862786e-2 H | 3.904752e-2 H | 1.075 % |
+| closed ring mu=10: added inductance | 4.689606e-3 H | 4.670958e-3 H | 0.399 % |
+| closed ring mu=1000: added inductance | 5.178777e-1 H | 5.184763e-1 H | 0.115 % |
+| closed ring mu=100000: added inductance | 5.182660e1 H | 5.189901e1 H | 0.140 % |
+| gapped ring mu=10: added inductance | 4.299176e-3 H | 4.296159e-3 H | 0.070 % |
+| gapped ring mu=1000: added inductance | 8.550202e-2 H | 8.491346e-2 H | 0.693 % |
+| gapped ring mu=100000: added inductance | 1.037246e-1 H | 1.024539e-1 H | 1.240 % |
+| square frame: added inductance | 4.047492e-5 H | 3.976660e-5 H | 1.781 % |
 | coaxial magnets: attractive force | 4.626016e-10 N | 4.629630e-10 N | 0.078 % |
 | permanent magnet: uniform-field torque | 1.256637e-6 N m | 1.256637e-6 N m | 0.000 % |
-| saturating sphere: low-field moment | 1.028397e-1 A m² | 9.666439e-2 A m² | 6.388 % |
-| saturating sphere: saturation moment | 4.268861e3 A m² | 4.188790e3 A m² | 1.912 % |
+| saturating sphere: low-field moment | 9.798141e-2 A m² | 9.666439e-2 A m² | 1.362 % |
+| saturating sphere: saturation moment | 4.192666e3 A m² | 4.188790e3 A m² | 0.093 % |
 | core: anhysteretic Langevin limit | 4.706877e5 A/m | 4.706877e5 A/m | 0.000 % |
 | core: repeated minor loop closure | 1.000000e0  | 1.000000e0  | 0.000 % |
 | core: inverse loop at peak field | 3.000000e0 A/m | 3.000000e0 A/m | 0.000 % |
@@ -173,7 +179,7 @@ Output of `atomsim validate` on the CPU:
 | search coil: Faraday sensitivity | 1.256637e2 V/T | 1.256637e2 V/T | 0.000 % |
 | Lorentz force: linear displacement mode | 5.000000e-1 m | 5.000000e-1 m | 0.000 % |
 
-161 of 161 checks pass their tolerance (three are not listed: that the
+167 of 167 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
@@ -415,4 +421,4 @@ The harmonic shell checks use a free ring with ω² = E I n²(n²−1)²/[ρ A R
 
 The `limb-radiance` case integrates a profile linear in impact parameter over a nadir cone of half-angle 0.3 rad. Solid-angle integration of the sine gives the independent analytic mean. The same cone quadrature samples the published atmospheric profiles in the [four-detector Earth sensor](modules/earth-horizon.md).
 
-The [magnetostatic checks](modules/magnetostatics.md) compare voxel bodies with smooth ellipsoids, finite cylinders and dipoles, and compare windings with field, inductance and reluctance formulas.
+The [magnetostatic checks](modules/magnetostatics.md) compare the field and moment of smooth ellipsoids, the volume demagnetizing factors of finite cylinders, and the induced moment of a cube against published references. Winding checks include closed high-permeability circuits, a finite gap against finer three-dimensional meshes, a close-wound solenoid and an air toroid. The magnetostatics page also reports the mid-slice rod factors and their grid dependence.

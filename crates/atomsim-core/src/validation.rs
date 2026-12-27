@@ -1547,6 +1547,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 157);
+        assert_eq!(checks, 163);
     }
 }
