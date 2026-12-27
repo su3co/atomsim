@@ -97,6 +97,10 @@ pub struct Model {
 
 impl Model {
     pub fn build(spec: &ModelSpec) -> Result<Model> {
+        Self::voxelize(spec, false)
+    }
+
+    pub(crate) fn voxelize(spec: &ModelSpec, allow_empty: bool) -> Result<Model> {
         // materials in order of first use
         let mut materials: Vec<Material> = vec![];
         let mut ids: BTreeMap<String, u16> = BTreeMap::new();
@@ -164,7 +168,7 @@ impl Model {
                 fill[e] = 1.0;
             }
         }
-        if mat.iter().all(|m| *m == 0) {
+        if !allow_empty && mat.iter().all(|m| *m == 0) {
             bail!("the model is empty: no body overlaps the grid");
         }
         Ok(Model { grid, materials, mat, fill })

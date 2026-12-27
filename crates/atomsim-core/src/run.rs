@@ -27,6 +27,7 @@ pub struct Spec {
     pub study: Study,
 }
 
+fn z_axis() -> [f64;3] { [0.,0.,1.] }
 fn yes() -> bool {
     true
 }
@@ -107,6 +108,14 @@ pub struct Absorbing {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Study {
+    Magnetostatic {
+        #[serde(default)]
+        applied: [f64;3],
+        #[serde(default)]
+        windings: Vec<crate::magnetics::Winding>,
+        #[serde(default="z_axis")]
+        axis: [f64;3],
+    },
     /// Static equilibrium under loads.
     Static {
         #[serde(default)]
@@ -853,13 +862,20 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
         thermal_reference = Some((base, alpha, scale));
         operating
     } else {
-        Model::build(&spec.model)?
+        Model::voxelize(&spec.model, matches!(spec.study, Study::Magnetostatic { .. }))?
     };
     let mut out = Out::new(&model);
     out.set("device", json!(dev.name()));
     out.materials_map();
     let iterative = |m: Method| m == Method::Iterative || (m == Method::Auto && is_gpu);
     match &spec.study {
+        Study::Magnetostatic { applied, windings, axis } => {
+            let fields=crate::magnetics::solve(&model,*applied,windings,*axis)?;
+            out.elemental("H",&fields.h);
+            out.elemental("B",&fields.b);
+            out.elemental("M",&fields.m);
+            out.meta.extend(fields.meta.as_object().unwrap().clone());
+        }
         Study::Static { fixed, loads, connectors, joints, method, preconditioner, tol, max_iter, incompatible } => {
             let mech = Mech::new(&model, fixed, *incompatible)?;
             let f = mech.load_vector(loads, None)?;

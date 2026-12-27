@@ -1,7 +1,7 @@
 # Examples
 
-Twenty-eight scripts in `examples/`. Each prints its results next to a
-closed-form value where there is one; the test suite runs all of them. The
+Twenty-nine scripts in `examples/`. Each prints its results next to a
+closed-form value where there is one; the test suite exercises the solver interfaces. The
 numbers below are the output of the scripts on a CPU.
 
 Four of them are whole devices, followed from the structure to what the
@@ -476,3 +476,5 @@ Run `python scripts/sensor_assumptions.py` for the one-at-a-time geometry, mater
 `design_accelerometer.py` sizes a frame and checks the carrier electronics and fabrication spread for ±16 g. `design_pressure_bridge.py` exercises a one-bar temperature-compensated bridge. `spacecraft_gyro_budget.py` checks packaged gyro specifications and white rate statistics. Use `--device cpu` for each.
 
 Run `python examples/four_detector_horizon.py --device cpu` for the [four-detector Earth sensor](../modules/earth-horizon.md), including the seasonal bias and one-second noise at three altitudes.
+
+[Magnetic convergence](../../examples/magnetic_convergence.py) refines a high-permeability sphere and rods of two aspect ratios and varies the outer air grid.

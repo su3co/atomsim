@@ -34,6 +34,9 @@ pub struct Material {
     /// Voigt stiffness (Pa); absent for fluids.
     #[serde(default)]
     pub stiffness: Option<[[f64; 6]; 6]>,
+    /// Magnetic constitutive law in SI units.
+    #[serde(default)]
+    pub magnetic: Option<crate::magnetics::Magnetic>,
     /// Relative permittivity tensor.
     #[serde(default = "eye3")]
     pub permittivity: [[f64; 3]; 3],
@@ -364,6 +367,7 @@ impl Default for Material {
             name: String::new(),
             density: 0.0,
             stiffness: None,
+            magnetic: None,
             permittivity: eye3(),
             piezo: None,
             conductor: false,

@@ -29,6 +29,7 @@ pub mod grid;
 pub mod io;
 pub mod linsolve;
 pub mod material;
+pub mod magnetics;
 pub mod mech;
 pub mod model;
 pub mod multibody;

@@ -19,6 +19,7 @@
       {"file": "docs/guide/gpu.md", "title": "GPU backend", "summary": "What runs on a GPU, the CUDA, Vulkan and Metal backends, their kernels, and what has been run on which GPU."}
     ]},
     {"id": "sensors", "title": "Sensors", "pages": [
+      {"file": "docs/modules/magnetostatics.md", "title": "Magnetostatics", "summary": "Free-space fields, magnetic materials, wound cores, inductance and force."},
       {"file": "docs/modules/resonator-losses.md", "title": "Losses and noise in circuit models", "summary": "The loss budget of each mode, package pressure and temperature, and thermal motion in the circuit."},
       {"file": "docs/modules/vibratory-gyroscope.md", "title": "Gyroscope", "summary": "From the structure to the rate output: quadrature, the drive loop, noise, drift and Allan deviation."},
       {"file": "docs/modules/comb-accelerometer.md", "title": "Accelerometer", "summary": "A differential comb accelerometer read through a modulated charge amplifier."},

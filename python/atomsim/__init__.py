@@ -14,7 +14,7 @@ studies and returns results as NumPy arrays.
 """
 
 from ._core import __version__, devices  # noqa: F401
-from . import circuits, fracture, inertial, materials, optics, plot  # noqa: F401
+from . import circuits, fracture, inertial, magnetics, materials, optics, plot  # noqa: F401
 from .materials import Material  # noqa: F401
 from .model import Box, Cylinder, Mesh, Model, Prism, Region, Sphere, where  # noqa: F401
 from .result import Result  # noqa: F401
@@ -24,5 +24,5 @@ from .studies import *  # noqa: F401,F403  (every study, load and boundary condi
 
 __all__ = [
     "Model", "Box", "Prism", "Cylinder", "Sphere", "Mesh", "Region", "where", "Material", "Result", "Frame", "Plate", "Multibody", "NodeForce", "LineLoad",
-    "harmonic_shell", "devices", "materials", "circuits", "fracture", "inertial", "optics", "plot", "__version__",
+    "harmonic_shell", "devices", "materials", "circuits", "fracture", "inertial", "magnetics", "optics", "plot", "__version__",
 ] + _studies.__all__

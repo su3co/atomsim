@@ -808,4 +808,14 @@ def validate(device="auto", case=None, verbose=True):
 
 
 # everything defined here is part of the package: studies, loads, boundary conditions
+def magnetostatic(model, *, applied=(0., 0., 0.), windings=(), axis=(0., 0., 1.), device="cpu"):
+    """Open-space static H (A/m), B (T) and M (A/m) averaged over grid cells.
+
+    Each winding gives oriented paths (m), wire_radius (m), turns and current (A).
+    Axis selects the component used for each body's magnetometric factor.
+    """
+    return run(model, {"type": "magnetostatic", "applied": list(applied), "windings": list(windings),
+                       "axis": list(axis)}, device)
+
+
 __all__ = sorted(name for name, value in list(globals().items()) if not name.startswith("_") and callable(value) and getattr(value, "__module__", None) == __name__)

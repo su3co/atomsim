@@ -16,7 +16,7 @@ and no external solver are involved.
 ## Status
 
 `atomsim validate` checks closed forms, independent numerical results and
-published measurements. On the CPU, all 123 checks pass, 95 within 0.02 %
+published measurements. On the CPU, all 147 checks pass, 97 within 0.02 %
 ([validation](https://developer.su3labs.com/atomsim/docs/validation/)). The
 GPU backends have also been compared with the CPU in earlier runs on an
 NVIDIA RTX PRO 6000 (CUDA and Vulkan, one card and two as one device), an

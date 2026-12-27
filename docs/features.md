@@ -15,6 +15,12 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 | Materials | isotropic and fully anisotropic elasticity (single-crystal silicon in any orientation), piezoelectric, dielectric, thermal, electric and acoustic properties, temperature coefficients, a library of MEMS materials |
 | Structures without a grid | frames of Timoshenko beams with rigid links, joints and lumped masses; thin layered plates, membranes and flat shells (bicubic, with prestress and buckling); rigid bodies with joints and springs |
 
+## Magnetic fields
+
+| Capability | Quantities |
+|---|---|
+| [Open-space magnetostatics](modules/magnetostatics.md) | Total H, B and M, tensor permeability, saturation, permanent magnets, wire paths, winding linkage and biased inductance matrices, force and torque |
+
 ## Structural mechanics
 
 | | |
