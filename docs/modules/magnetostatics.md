@@ -48,9 +48,10 @@ The rod study uses a primitive circular cylinder and an axial applied field. The
 | 10 | 10,000 | Tables V and IV | 0.02013 | 0.01545 |
 | 50 | 100,000 | 12 × 129 | 0.00166355 | 0.001189 |
 | 50 | 100,000 | 16 × 161 | 0.00166859 | 0.001192 |
+| 50 | 100,000 | 20 × 201 | 0.00167250 | 0.00119409 |
 | 50 | 100,000 | Eq. 43b and Table II | 0.00169512 | 0.001222 |
 
-At 16 × 161 the volume factors lie 1.0% and 1.6% below the references. Eq. 43b is an infinite-susceptibility fit with a stated maximum error of 1.5%. The mid-slice estimates still fall about 2.2% and 2.5% below the tabulated values. The validation command counts the two volume factors. [Chen, Brug and Goldfarb (1991), *Demagnetizing factors for cylinders*](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=905398).
+At 16 × 161 the volume factors lie 1.0% and 1.6% below the references. Eq. 43b is an infinite-susceptibility fit with a stated maximum error of 1.5%. From 16 × 161 to 20 × 201 both mid-slice estimates rise by less than 0.2%. At 20 × 201 they are 2.03% and 2.28% below the tabulated values. The validation command counts the two volume factors. [Chen, Brug and Goldfarb (1991), *Demagnetizing factors for cylinders*](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=905398).
 
 For an aligned cube at χ = 10⁶ the free-space brick calculation gives 3.58958 and 3.60778 for the axial moment per volume and unit applied field at 10 and 13 cells per edge. The conductor-limit reference is 3.644305190268. [Helsing and Perfekt (2013), *On the polarizability and capacitance of the cube*, Table 1](https://arxiv.org/abs/1203.5997).
 
