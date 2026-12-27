@@ -103,5 +103,5 @@ if __name__ == "__main__":
     body = np.deg2rad(10.)
     measured_angle = electrode_angle(g*body)-electrode_angle(0.)
     table("Woo et al. whole-angle birdbath gyroscope",[
-        ("wineglass pair centre",f,10.46,"kHz"),
+        ("wineglass pair centre",f,(10.454+10.464)/2,"kHz"),
         ("standing-wave angle per body angle",measured_angle/body,.27,"rad/rad")])
