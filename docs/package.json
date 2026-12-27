@@ -14,9 +14,16 @@
       {"file": "docs/guide/concepts.md", "title": "Concepts", "summary": "One grid for every physics, the element, the lattice operator, regions."},
       {"file": "docs/guide/studies.md", "title": "Studies", "summary": "Mechanics, electromechanics, piezoelectricity in frequency and in time, heat, acoustics and damping, one by one."},
       {"file": "docs/guide/light.md", "title": "Structures and light", "summary": "A lightsim simulation's structures as a model, and a deformed structure back as an index grid."},
-      {"file": "docs/guide/examples.md", "title": "Examples", "summary": "Fourteen devices with their results against closed forms: a loudspeaker, a gyroscope and a scanning mirror in motion, a grating light valve with its light in lightsim's FDTD, three carried into circuits, one on a grid of a million nodes."},
+      {"file": "docs/guide/examples.md", "title": "Examples", "summary": "Devices with their results against closed forms: a loudspeaker, a gyroscope and a scanning mirror in motion, a grating light valve with its light in lightsim's FDTD, three carried into circuits, one on a grid of a million nodes."},
       {"file": "docs/guide/circuits.md", "title": "Circuits and RF", "summary": "Equivalent circuits for electronsim, and the link to lightsim."},
       {"file": "docs/guide/gpu.md", "title": "GPU backend", "summary": "What runs on a GPU, the CUDA, Vulkan and Metal backends, their kernels, and what has been run on which GPU."}
+    ]},
+    {"id": "sensors", "title": "Sensors", "pages": [
+      {"file": "docs/modules/resonator-losses.md", "title": "Losses and noise in circuit models", "summary": "The loss budget of each mode, package pressure and temperature, and thermal motion in the circuit."},
+      {"file": "docs/modules/vibratory-gyroscope.md", "title": "Gyroscope", "summary": "From the structure to the rate output: quadrature, the drive loop, noise, drift and Allan deviation."},
+      {"file": "docs/modules/comb-accelerometer.md", "title": "Accelerometer", "summary": "A differential comb accelerometer read through a modulated charge amplifier."},
+      {"file": "docs/modules/pressure-readout.md", "title": "Pressure sensor", "summary": "A piezoresistive bridge with its amplifier and noise, and a capacitive touch-mode readout."},
+      {"file": "docs/modules/thermopile.md", "title": "Thermopile and horizon crossing", "summary": "Thermoelectric transport, an infrared thermopile and its response to the Earth's limb."}
     ]},
     {"id": "evidence", "title": "Evidence", "pages": [
       {"file": "docs/validation.md", "title": "Validation", "summary": "Checks against closed-form results, run by one command."},
