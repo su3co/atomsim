@@ -6,7 +6,7 @@ prints this table; `atomsim validate --device cuda:0` runs the cases that
 iterate or step in time on a GPU ([GPU backend](guide/gpu.md) lists what has
 been run on which GPU).
 
-![Number of CPU checks in each relative-deviation interval](img/validation.svg)
+![CPU checks grouped by relative deviation and the five checks with the largest deviations](img/validation.svg)
 
 ## The validation suite
 

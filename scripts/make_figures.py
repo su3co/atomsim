@@ -162,9 +162,17 @@ def draw_validation(rows, theme):
     counts = np.bincount(np.searchsorted(limits, percent, side="left"), minlength=6)
     labels = ["≤ 0.001%", "0.001–0.02%", "0.02–0.1%", "0.1–1%", "1–5%", "> 5%"]
     passed = sum(row["passed"] for row in rows)
+    short_labels = {
+        "doped bridge: silicon shear coefficient at 30 C, 1.5e17 acceptors/cm^3": "Doped silicon · shear coefficient",
+        "thermoelastic Q of a flexural beam (Lifshitz-Roukes)": "Flexural beam · thermoelastic Q",
+        "far field of a small source, outside the grid": "Small acoustic source · far field",
+        "and a quarter period ahead of it": "Thermoviscous slit · quadrature flow",
+        "hemisphere: thin-shell frequency": "Thin hemisphere · resonance",
+    }
     with plt.rc_context({"font.family": "DejaVu Sans", "axes.formatter.use_mathtext": False,
                          "svg.fonttype": "none", "svg.hashsalt": "validation"}):
-        fig, ax = plt.subplots(figsize=(6.8, 3.2))
+        fig, (ax, table) = plt.subplots(2, 1, figsize=(6.8, 5.05),
+                                        gridspec_kw={"height_ratios": [1.6, 1]})
         bars = ax.barh(labels, counts, color=t["accent"], height=.58)
         ax.bar_label(bars, padding=5, color=t["ink"])
         ax.set_xlim(0, max(counts)*1.15)
@@ -177,7 +185,13 @@ def draw_validation(rows, theme):
         ax.set_xlabel("Number of checks")
         ax.set_title(f"Deviation from reference   ·   {passed}/{len(rows)} within tolerance",
                      loc="left", pad=13, fontsize=13)
-        fig.tight_layout()
+        table.set_axis_off()
+        table.set_title("Checks with the largest deviations", loc="left", fontsize=12)
+        for line, row in enumerate(sorted(rows, key=lambda r: r["error"], reverse=True)[:5]):
+            y = .84 - .18*line
+            table.text(0, y, short_labels.get(row["name"], row["name"]), fontsize=10)
+            table.text(1, y, f"{100*row['error']:.3f}%", ha="right", fontsize=10)
+        fig.tight_layout(h_pad=1.5)
         path = OUT / ("validation_dark.svg" if theme == "dark" else "validation.svg")
         fig.savefig(path, metadata={"Date": None, "Description":
                     "Counts by relative deviation. Each interval includes its upper bound."})
