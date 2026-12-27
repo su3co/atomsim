@@ -80,3 +80,33 @@ Run `python examples/measured_ring_windings.py --device cpu`. Yağlıdere and G�
 Table 3 labels the air row mH. Eq. 7 with the reported geometry and nonuniformity factor yields µH, also consistent with the assembled winding. Using the printed winding resistance per metre and Eq. 4 gives 0.348 Ω, while the paper prints 0.26 Ω as its calculation. Removing the leads still gives 0.314 Ω. Increasing the annular reduction from 64 to 128 sectors changes assembled inductance by 0.001 µH. Allowing all three magnetization components in the field solver gives 16.57 and 16.46 µH at 20 and 32 cells across. The paper gives small-signal permeability and winding data but no excitation history, major loop or measured second-harmonic transfer for this head.
 
 For the PCB ring of Tipek et al., the untuned and tuned sensitivities are separately measured, and the tuning capacitor and excitation current are specified. The paper does not give the dynamic magnetic law of the embedded core or a dimensioned pickup cross-section. Transferring that tuning capacitor to the six-wrap sensor would not identify its unknown impedance or the cause of the sensitivity gap. [Tipek et al. (2005), §§II–III](https://doi.org/10.1109/JSEN.2005.859239).
+
+## Three-axis small-satellite design
+
+`python examples/design_fluxgate.py --device cpu` sizes three independent, orthogonal single-axis heads. The requirement per axis is ±60 µT and no more than 5 pT/√Hz at 1 Hz. The three heads and their electronics together have a 350 mW bus budget at simultaneous full field and a 65 g mass budget. The boom is outside this allocation. This is a design requirement, not a specification of a flown instrument.
+
+| Design input | Value and basis |
+|---|---|
+| Material | 2714A, saturation induction 0.57 T, density 7.59 g/cm³, resistivity 1.42 µΩ m. Metglas technical bulletin, p. 1 |
+| Ribbon and drive frequency | Six wraps of 15 µm × 3.175 mm, operated at 1.086 kHz, adopted from Tanrıseven et al., §II |
+| Magnetic law | Ms = Bs/μ₀. The reported DC permeability of about 10⁵ sets the assumed anhysteretic slope. Assumed c = 0.2, α = 0 and k = 8 A/m bracketed by 4 and 12 A/m because the dynamic loop for the design core is unavailable |
+| Core and windings swept | Inner radii 6, 8, 10 mm. Drive 96 or 144 turns, 18 or 36 mA peak sine. Pickup 350 or 600 turns. Compensation 60 or 120 turns. All are design choices |
+| Winding construction | Assumed copper diameters 150, 120 and 180 µm in drive, pickup and compensation windings. Rectangular pickup and compensation turns are distributed across 1.4 and 2.0 inner radii. Assumed insulated pitches 140 and 210 µm set the number of layers and their mean perimeter. Copper density 8960 kg/m³ and resistivity 1.724 × 10⁻⁸ Ω m assumed at room temperature |
+| Detection | Untuned pickup and cosine demodulator at twice the drive frequency. One OPA211 per axis, 1.1 nV/√Hz and 1.7 pA/√Hz at 1 kHz, assumed flat over the two sidebands; 3.6 mA typical supply current. TI electrical characteristics §§6.6–6.7 |
+| Feedback | 100 Ω sense resistor at 293.15 K, ±2.5 V rails with 0.25 V headroom. Assumed 25 nV/√Hz combined driver-control and converter noise at 1 Hz across the sense resistor. Independent channels, negligible inter-axis coupling and ideal phase reference assumed |
+| Bus and mass | Assumed 70% efficient switching excitation, linear compensation driver and 60 mW shared allowance for driver quiescent power, conversion and logic. Assumed 30 g for formers, mounting, PCB, harness and enclosure. Add wire and magnetic material from actual dimensions |
+
+The package simulates each ring under ±100 nT to get its complex second-harmonic slope. Applying ±10 µA separately to the compensation winding gives B/I from the ratio of the projected responses. The design requires at least 96% of saturation in every sector. Range includes the feedback winding’s copper drop. Bus power includes drive copper, the settled ∮I dλ hysteresis loss, a classical thin-sheet eddy-current estimate from the calculated induction waveform, and supply current for compensation on all three axes. The sheet estimate uses the dominant μ₀M contribution to B. The electronics budget refers the two demodulated sidebands, winding and sense-resistor Johnson noise, and the assumed control noise to one axis. [Metglas 2714A technical bulletin](https://metglas.com/wp-content/uploads/2016/12/2714A-Technical-Bulletin.pdf). [Texas Instruments OPA211 data sheet](https://www.ti.com/lit/ds/symlink/opa211.pdf).
+
+| Inner radius (mm) | Drive / pickup / feedback turns | Peak mA | Electronics pT/√Hz | Three-axis mW at full field | Three-axis g | Range ±µT |
+|---:|---|---:|---:|---:|---:|---:|
+| 6 | 96 / 350 / 60 | 36 | 7.81 | 225.1 | 37.23 | 92.3 |
+| 8 | 96 / 350 / 60 | 18 | 16.69 | 245.3 | 38.35 | 76.4 |
+| 8 | 96 / 350 / 60 | 36 | 4.86 | 247.1 | 38.35 | 76.6 |
+| 8 | 144 / 600 / 120 | 36 | 3.47 | 186.4 | 45.27 | 143.8 |
+| 10 | 96 / 350 / 60 | 36 | 3.63 | 270.2 | 39.51 | 64.9 |
+| 10 | 144 / 350 / 60 | 36 | 3.16 | 271.3 | 39.75 | 65.0 |
+
+The sweep has 48 combinations, with 17 passing on the nominal 12-sector, 256-sample grid. Candidates are ranked by total mass, then full-field power. The lightest nominal candidate gives 6.14 pT/√Hz with k = 12 A/m on the refined grid. Two other lighter candidates also miss at a pinning corner. The first that passes at all three k values has a **10 mm inner radius, 144 drive turns at 36 mA peak, 350 pickup turns and 60 feedback turns**. On 24 sectors and 512 samples per period its nominal noise is 3.147 pT/√Hz, with 3.368 and 3.237 pT/√Hz at the pinning endpoints. The predicted feedback constant is 2.963 mT/A. The 65.0 µT rail limit allows 5.0 µT beyond the requirement per polarity. Drive terminal voltage peaks at 1.54 V. The three-axis estimates are 119.4 mW at zero field, 271.3 mW at simultaneous full field and 39.75 g.
+
+The transient closed-loop circuit gives 0.03323 V/µT, 22.75 Hz bandwidth and 0.759% full-scale nonlinearity across ±60 µT. Its winding and preamplifier give 3.058 pT/√Hz. The control branch contributes 0.742 pT/√Hz. Only the modeled electronics meet the noise requirement. At nominal pinning an independent additional contribution may be at most 3.885 pT/√Hz in quadrature. Calibrate the second-harmonic slope of a wound and annealed production core at the chosen drive, then measure the shielded closed-loop field spectrum around 1 Hz alongside an independently measured electronics floor. That measurement also tests excess drive and demodulator noise and inter-axis pickup in the assembled head.

@@ -372,6 +372,20 @@ def magnetic_netlist(result, law, name="wound_core", *, branch_time=1e-9):
     return "\n".join(lines+[f".ends {name}", ""])
 
 
+def fluxgate_pickup_noise(resistance, inductance, frequency, slope):
+    """Return winding and OPA211 white noise at baseband, in T/sqrt(Hz).
+
+    The phase detector folds the two carrier sidebands into baseband. The pickup
+    slope is in peak V/T. The carrier is the second harmonic of the drive.
+    """
+    if not (resistance >= 0 and inductance >= 0 and frequency > 0 and slope > 0):
+        raise ValueError("provide nonnegative R and L and positive frequency and slope")
+    impedance = abs(resistance + 4j*np.pi*frequency*inductance)
+    winding = np.sqrt(2*4*1.380649e-23*293.15*resistance)/slope
+    amplifier = np.sqrt(2)*np.hypot(1.1e-9, 1.7e-12*impedance)/slope
+    return winding, amplifier
+
+
 def fluxgate_readout(result, law, frequency, peak, phase, resistance, coil_constant, slope, *, samples_per_period=1024, tuned_only=False, device="cpu"):
     """A driven three-winding fluxgate, tuned pickup, phase detector and field null.
 
@@ -473,8 +487,7 @@ Rint integ 0 1e10
     bandwidth=np.interp(spectrum[0]/np.sqrt(2),spectrum[limit[0]-1:limit[0]+1][::-1],
                         freq[limit[0]-1:limit[0]+1][::-1]) if len(limit) else float("nan")
     # Two sidebands of white noise fold into the unit-gain cosine detector.
-    winding=np.sqrt(2*4*1.380649e-23*293.15*resistance)/slope
-    amp=np.sqrt(2)*np.hypot(1.1e-9,1.7e-12*abs(resistance+1j*omega*l[1,1]))/slope
+    winding,amp=fluxgate_pickup_noise(resistance,l[1,1],frequency,slope)
     tuned_amp=np.sqrt(2)*np.hypot(1.1e-9/tuned,1.7e-12*abs(resistance+1j*omega*l[1,1])/slope)
     return dict(capacitance=cap,tuned_slope=tuned,tuned_errors=tuned_errors,tuned_levels=tuned_levels,
                 tuned_r2=tuned_r2,tuned_noise=None,tuned_electronics_noise=np.hypot(winding,tuned_amp),scale=measured_scale,range=rail/abs(scale),

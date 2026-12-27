@@ -21,10 +21,10 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 |---|---|
 | [Open-space magnetostatics](modules/magnetostatics.md) | Interface-fitted cores, graded exterior air, total H, B and M, tensor permeability, saturation, permanent magnets, wire paths, winding linkage and biased inductance matrices, force and torque |
 | [Wound cores](modules/magnetic-cores.md) | Branch-continuous field- or flux-driven hysteresis with resolved jumps, a measured electrical-steel major loop, tape loss, sector and voxel reductions, multiport circuit and transient |
-| [Fluxgate](modules/fluxgate.md) | Pickup trace and spectrum, readout, compensation and noise budget |
+| [Fluxgate](modules/fluxgate.md) | Pickup trace and spectrum, readout, compensation, measured winding ports and a three-axis power, mass and noise trade |
 | [Permalloy bridge](modules/amr.md) | Single-domain rotation, strap fields, switching, noise and bridge readout |
 | [Satellite head](modules/satellite-magnetometer.md) | Three AMR axes, ADC and orbital direction error |
-| [Inductive and resonant pickups](modules/magnetic-pickups.md) | Search-coil noise spectrum, modal Lorentz force, differential capacitance and Brownian field |
+| [Inductive and resonant pickups](modules/magnetic-pickups.md) | Search-coil transfer and noise with a coupled flux-feedback winding, modal Lorentz force, differential capacitance and Brownian field |
 
 ## Structural mechanics
 

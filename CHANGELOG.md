@@ -15,7 +15,7 @@
 - Added coupled-winding flux feedback and a search-coil noise spectrum and Lorentz-force pickup on the mechanical reduced model, with comparisons against published devices.
 - Added a three-axis AMR head with a digitized readout and a satellite design example with thermal calibration and torquer disturbance.
 - Added a permalloy bridge with strip rotation, flipping and offset straps, noise and an instrumentation-amplifier circuit.
-- Added a ring-core fluxgate example with a tuned pickup, closed-loop circuit and comparisons with a six-wrap amorphous sensor and the winding measurements of a laminated ring.
+- Added a ring-core fluxgate example with a tuned pickup, closed-loop circuit and comparisons with a six-wrap amorphous sensor and the winding measurements of a laminated ring. A three-axis example selects the core and windings against power, range, mass and electronics-noise requirements.
 - CPU validation includes ring and hemispherical modes, film and sheet absorption, a spherical viewing cone and a measured silicon shear piezocoefficient. The validation figures group all checks by deviation from reference.
 
 ## 0.1.2

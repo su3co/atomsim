@@ -1,6 +1,6 @@
 # Examples
 
-Thirty-five runnable scripts in `examples/`. Each prints its results next to a
+Thirty-eight runnable scripts in `examples/`. Each prints its results next to a
 closed-form value where there is one; the test suite exercises the solver interfaces. The
 numbers below are the output of the scripts on a CPU.
 
@@ -490,3 +490,7 @@ Run `python examples/four_detector_horizon.py --device cpu` for the [four-detect
 [Search coil](../../examples/search_coil.py) compares a rod's predicted resonance and noise spectrum with a measured instrument. [Resonant magnetometer](../../examples/resonant_magnetometer.py) uses the mechanical reduced model to estimate capacitive response and Brownian field noise.
 
 [Measured ring windings](../../examples/measured_ring_windings.py) compares a fluxgate’s measured small-signal port inductances and copper resistances with its winding geometry.
+
+[Measured search coils](../../examples/measured_search_coils.py) compares coupled windings and preamplifiers with the Solar Orbiter gain and noise curves and with the MAGIC2 laboratory noise spectrum.
+
+[Three-axis fluxgate design](../../examples/design_fluxgate.py) sweeps ring size, excitation, sensing and feedback turns under spacecraft power, mass, range and electronics-noise requirements.
