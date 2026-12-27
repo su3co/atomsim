@@ -138,10 +138,16 @@ fn limb_radiance(radius: f64, altitude: f64, cant: Vec<f64>, half_angle: f64, he
     cant.into_iter().map(|angle| atomsim_core::rays::limb_radiance(radius,altitude,angle,half_angle,&heights,&radiance).map_err(err)).collect()
 }
 
+#[pyfunction]
+fn expansion_scale(temperature:f64,expansion:f64)->PyResult<f64> {
+    atomsim_core::rom_loss::expansion_scale(temperature,expansion).map_err(err)
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("cuda", cfg!(feature = "cuda"))?;
+    m.add_function(wrap_pyfunction!(expansion_scale, m)?)?;
     m.add_function(wrap_pyfunction!(limb_radiance, m)?)?;
     m.add_function(wrap_pyfunction!(film_absorptance, m)?)?;
     m.add_function(wrap_pyfunction!(harmonic_shell, m)?)?;

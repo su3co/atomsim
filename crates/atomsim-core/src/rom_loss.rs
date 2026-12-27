@@ -48,9 +48,14 @@ pub fn supports(fixed: &[Fixed], s: f64) -> Vec<Fixed> {
     fixed.iter().map(|f| Fixed { region: scaled_region(&f.region, s), ..f.clone() }).collect()
 }
 
-pub fn at_temperature(base: &Model, temperature: f64, alpha: f64) -> Result<(Model, f64)> {
+pub fn expansion_scale(temperature:f64,alpha:f64)->Result<f64> {
     let s = 1.0 + alpha * (temperature - T_REF);
     ensure!(temperature > 0.0 && s > 0.0, "temperature and expanded dimensions must be positive");
+    Ok(s)
+}
+
+pub fn at_temperature(base: &Model, temperature: f64, alpha: f64) -> Result<(Model, f64)> {
+    let s=expansion_scale(temperature,alpha)?;
     let mut model = base.clone();
     for axis in [&mut model.grid.x, &mut model.grid.y, &mut model.grid.z] {
         axis.iter_mut().for_each(|x| *x *= s);

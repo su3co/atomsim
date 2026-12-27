@@ -108,6 +108,8 @@ pub struct Absorbing {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Study {
+    Fluxgate { ring:crate::magnetics::ring::Ring, windings:Vec<crate::magnetics::Winding>,
+               law:crate::magnetics::history::JilesAtherton, excitation:crate::magnetics::fluxgate::Excitation },
     MagneticHistory {
         law: crate::magnetics::history::JilesAtherton, values: Vec<f64>,
         #[serde(default)] flux_driven: bool,
@@ -862,7 +864,7 @@ fn modal_meta(out: &mut Out, modes: &ModalResult) {
 /// Run a study. Iterative and time-domain work runs on `dev`; sparse direct
 /// factorisations run on the CPU.
 pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
-    if matches!(spec.study, Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
+    if matches!(spec.study, Study::Fluxgate { .. } | Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
         return run_structure(&spec.study);
     }
     let mut thermal_reference = None;
@@ -1705,7 +1707,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
             }
         }
-        Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. } => unreachable!("frames, plates and rigid bodies are run before the grid is built"),
+        Study::Fluxgate { .. } | Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. } => unreachable!("frames, plates and rigid bodies are run before the grid is built"),
         Study::Fatigue { fixed, loads, steady, ratio, blocks, target, incompatible } => {
             use crate::fatigue::{failure_probability, has_curves, lives, point_stresses, point_stresses_with};
             let mech = Mech::new(&model, fixed, *incompatible)?;
@@ -2093,6 +2095,14 @@ fn run_structure(study: &Study) -> Result<Output> {
     meta.insert("device".into(), json!("cpu"));
     let largest = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     match study {
+        Study::Fluxgate {ring,windings,law,excitation} => {
+            let r=crate::magnetics::fluxgate::acquire(ring,windings,*law,excitation)?;
+            let (n,ns)=(excitation.fields.len(),excitation.samples);
+            meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
+            meta.insert("saturation_fraction".into(),json!(r.saturation));
+            arrays.insert("pickup".into(),Array {shape:vec![n,ns],data:r.pickup});
+            arrays.insert("pickup_spectrum".into(),Array {shape:vec![n,ns/2+1,2],data:r.spectra});
+        }
         Study::MagneticHistory {law,values,flux_driven} => {
             meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
             let (h,b,m)=crate::magnetics::history::history(*law,values,*flux_driven)?;

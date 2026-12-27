@@ -23,6 +23,8 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 
 | [Wound cores](modules/magnetic-cores.md) | Local field- or flux-driven hysteresis, tape loss, sector and voxel reductions, multiport circuit and transient |
 
+| [Fluxgate](modules/fluxgate.md) | Pickup trace and spectrum, readout, compensation and noise budget |
+
 ## Structural mechanics
 
 | | |

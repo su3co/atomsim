@@ -350,3 +350,102 @@ def magnetic_netlist(result, law, name="wound_core"):
                       f"Bf{j} f{j} 0 V = ({air})+({core})+({bias})",
                       f"Vf{j} f{j} cf{j} 0", f"Cf{j} cf{j} 0 1"])
     return "\n".join(lines+[f".ends {name}", ""])
+
+
+def fluxgate_readout(result, law, frequency, peak, phase, resistance, coil_constant, slope, *, device="cpu"):
+    """A driven three-winding fluxgate, tuned pickup, phase detector and field null.
+
+    Winding order is drive, pickup, feedback. The external field points along x.
+    Noise inputs correspond to the OPA211 and a separate measured 2714A core.
+    """
+    import electronsim as es
+    if device != "cpu":
+        raise ValueError("the readout runs on the host")
+    mu0=4e-7*np.pi
+    omega=4*np.pi*frequency
+    l=np.asarray(result.core_rom["air_inductance"])
+    cap=1/(omega**2*l[1,1])
+    feedback_r=100.
+    rail=2.5
+    gain=20.
+    # The feedback winding is current-driven with a sense resistor:
+    # the amplifier regulates Icomp = Vcontrol/Rsense.
+    scale=feedback_r/coil_constant
+    target_pole=2*np.pi*20
+    ki=target_pole*abs(scale)/(gain*slope)
+    head=magnetic_netlist(result,law)
+    def deck(field, tuned=False, closed=False, field_step=0.):
+        # 45 MHz unity gain bandwidth gives a 2.25 MHz closed-loop pole.
+        comp=(f"Bnull ctl 0 V = {rail}*tanh(v(integ)/{rail})\n"
+              f"Rcomp ctl sense {feedback_r}\nVsense sense 0 0\nFcomp fb 0 Vsense 1\n") if closed else "Rcomp fb 0 1e7\n"
+        drive_time=2/frequency
+        external=(f"pwl(0 0 {drive_time:.12e} 0 {(drive_time+1e-7):.12e} {field_step/mu0:.12e})"
+                  if field_step else f"{field/mu0:.12e}")
+        return head + f"""
+.options method=gear itl4=80
+Vref drive 0 sin(0 1 {frequency})
+Gdrive 0 d drive 0 {peak}
+Rdrive d 0 1e5
+Vext hx 0 {external}
+Xhead d 0 p 0 fb 0 hx 0 0 wound_core
+Rw p pickup {resistance}
+Rinput pickup 0 1e9
+Cinput pickup 0 {10e-12+(cap if tuned else 0):.15e}
+Epre gain 0 pickup 0 {gain}
+Rgain gain amp 1k
+Cgain amp 0 {gain/(2*np.pi*45e6*1e3):.15e}
+Bdetect mix 0 V = 2*v(amp)*cos({omega:.15e}*time+({phase:.15e}))
+Rlp mix lpf 1k
+Clp lpf 0 {1/(2*np.pi*160*1e3):.15e}
+Gint 0 integ lpf 0 {ki*np.sign(scale):.15e}
+Cint integ 0 1
+Rint integ 0 1e10
+""" + comp
+    def simulate(net, duration):
+        tr=es.Circuit(net).tran(1/(frequency*128),duration,uic=True)
+        if tr.time[-1] < duration*(1-1e-8):
+            raise RuntimeError("fluxgate circuit stopped before the requested time")
+        return tr
+    def tuned_phasor(b):
+        tr=simulate(deck(b,tuned=True),12/frequency)
+        t=(11+np.arange(256)/256)/frequency
+        v=np.interp(t,tr.time,tr["v(pickup)"])
+        return 2*np.mean(v*np.exp(-1j*omega*t))
+    delta=1e-6
+    tuned_complex=(tuned_phasor(delta)-tuned_phasor(-delta))/(2*delta)
+    tuned=abs(tuned_complex)
+    zero=tuned_phasor(0.)
+    tuned_levels=np.array([1.,5.,10.,25.,50.,125.])*1e-6
+    tuned_errors=[float(np.real((tuned_phasor(b)-zero)/(b*tuned_complex))-1) for b in tuned_levels]
+    # Measure the actual feedback step and static transfer at three levels.
+    # Cycle averages reject residual carrier in the reported dc control voltage.
+    def closed_step(b):
+        duration=0.065
+        tr=simulate(deck(0.,closed=True,field_step=b),duration)
+        t=np.arange(0,duration,1/(frequency*128))
+        u=np.interp(t,tr.time,tr["v(ctl)"])
+        avg=np.convolve(u,np.ones(128)/128,mode="valid")
+        return t[127:]-63.5/(frequency*128),avg
+    t,u=closed_step(5e-6)
+    u5=np.mean(u[-512:])
+    levels=np.array([-60.,-30.,30.,60.])*1e-6
+    outputs=np.array([np.mean(closed_step(b)[1][-512:]) for b in levels])
+    measured_scale=(outputs[-1]-outputs[0])/(levels[-1]-levels[0])
+    linearity=np.max(abs(outputs-measured_scale*levels))/(abs(measured_scale)*levels[-1])
+    # FFT of the differentiated closed-loop step, normalized to its dc value.
+    begin=np.searchsorted(t,2/frequency-0.5/frequency)
+    dv=np.diff(u[begin:])
+    spectrum=abs(np.fft.rfft(dv,n=65536))
+    freq=np.fft.rfftfreq(65536,1/(frequency*128))
+    limit=np.flatnonzero(spectrum < spectrum[0]/np.sqrt(2))
+    bandwidth=np.interp(spectrum[0]/np.sqrt(2),spectrum[limit[0]-1:limit[0]+1][::-1],
+                        freq[limit[0]-1:limit[0]+1][::-1]) if len(limit) else float("nan")
+    # Two sidebands of white noise fold into the unit-gain cosine detector.
+    winding=np.sqrt(2*4*1.380649e-23*293.15*resistance)/slope
+    amp=np.sqrt(2)*np.hypot(1.1e-9,1.7e-12*abs(resistance+1j*omega*l[1,1]))/slope
+    tuned_amp=np.sqrt(2)*np.hypot(1.1e-9/tuned,1.7e-12*abs(resistance+1j*omega*l[1,1])/slope)
+    return dict(capacitance=cap,tuned_slope=tuned,tuned_errors=tuned_errors,tuned_levels=tuned_levels,
+                tuned_noise=np.linalg.norm([winding,tuned_amp,5e-12]),scale=measured_scale,range=rail/abs(scale),
+                bandwidth=bandwidth,linearity=linearity,step_5ut=u5,amp_noise=amp,winding_noise=winding,
+                noise_1hz=np.linalg.norm([amp,winding,5e-12]),noise_white=np.linalg.norm([amp,winding,2e-12]),
+                netlist=deck(0.,closed=True,field_step=5e-6)+".tran 5u 65m uic\n.end\n")

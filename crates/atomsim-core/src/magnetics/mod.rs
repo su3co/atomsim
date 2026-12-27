@@ -5,6 +5,7 @@ pub(crate) mod checks;
 mod kernel;
 mod material;
 pub mod history;
+pub mod fluxgate;
 pub mod ring;
 mod winding;
 pub use material::{Magnetic,Curve,Permeability};

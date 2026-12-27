@@ -52,3 +52,11 @@ def toroid(center, inner_radius, outer_radius, height, turns, normal=(0, 0, 1)):
         mid = np.asarray(center) + (inner_radius+outer_radius)/2*radial
         paths.append(rectangle(mid, height*n, (outer_radius-inner_radius)*radial))
     return paths
+
+
+def expanded_winding(winding, temperature, expansion):
+    """Dilate conductor coordinates and radius from 293.15 K about the origin."""
+    from . import _core
+    scale = _core.expansion_scale(temperature, expansion)
+    return dict(winding, paths=[(np.asarray(p)*scale).tolist() for p in winding["paths"]],
+                wire_radius=winding["wire_radius"]*scale)

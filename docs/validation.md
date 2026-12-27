@@ -164,8 +164,10 @@ Output of `atomsim validate` on the CPU:
 | tape: skin depth | 3.183099e-5 m | 3.183099e-5 m | 0.000 % |
 | tape: classical eddy loss | 2.193245e3 W/m³ | 2.193191e3 W/m³ | 0.003 % |
 | ring: internal H for circulating magnetization | 1.000000e0 A/m | 1.000000e0 A/m | 0.000 % |
+| synchronous pickup: second harmonic amplitude | 4.000000e-1 V | 4.000000e-1 V | 0.000 % |
+| synchronous pickup: second harmonic phase | 3.100000e-1 rad | 3.100000e-1 rad | 0.000 % |
 
-153 of 153 checks pass their tolerance (three are not listed: that the
+155 of 155 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).

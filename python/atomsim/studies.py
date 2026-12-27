@@ -812,6 +812,20 @@ def _standalone_model():
     return {"grid": {"x": [], "y": [], "z": []}, "bodies": []}
 
 
+def fluxgate(ring, windings, law, *, fields, frequency, peak, samples=256, periods=4,
+             imbalance=0., shock=0., feedback_current=0., device="cpu"):
+    """Current-driven ring, open pickup, dc external field along x (T).
+
+    Spectrum is [field, harmonic, real/imaginary] in peak volts, relative to cosine.
+    Imbalance changes the amplitudes of the two drive half-waves. Shock applies an
+    additional field for the first period. The last full period is returned.
+    """
+    excitation = dict(fields=list(fields), frequency=frequency, peak=peak, samples=samples, periods=periods,
+                      imbalance=imbalance, shock=shock, feedback_current=feedback_current)
+    return run(_standalone_model(),dict(type="fluxgate",ring=ring,windings=list(windings),
+                                        law=law,excitation=excitation),device)
+
+
 def magnetic_history(law, values, *, flux_driven=False, device="cpu"):
     """Local scalar Jiles–Atherton history from H (A/m) or prescribed B (T)."""
     return run(_standalone_model(), dict(type="magnetic_history", law=law, values=list(values), flux_driven=flux_driven), device)
