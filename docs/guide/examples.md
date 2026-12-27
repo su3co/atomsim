@@ -464,3 +464,5 @@ Run `python examples/pressure_readout.py --device cpu` for the [diaphragm bridge
 Run `python examples/thermopile_horizon.py --device cpu --plot horizon.svg` for the [radial thermopile and noisy horizon crossing](../modules/thermopile.md).
 
 Run `python examples/measured_pressure_bridge.py --device cpu` to compare the [deposited nitride bridge](../modules/pressure-readout.md) with its measured pressure slope and isolate the effect of tensile stress.
+
+Run `python examples/measured_thermopile_strip.py --device cpu` for the [vacuum strip thermopile](../modules/thermopile.md), with separate electrical and optical responsivity measurements.

@@ -55,3 +55,19 @@ A straight limb fills the field during the sweep. The 1 kPa detector reaches 25.
 | 30°/s | +0.2198° | +0.1842° | 0.0463° |
 
 ![Thermopile output through the limb at three scan speeds, with a sampled crossing at ten degrees per second](../img/thermopile_horizon.svg)
+
+## Vacuum linear-array pixel
+
+`python examples/measured_thermopile_strip.py --device cpu` reproduces the 75 µm-pitch array in Fig. 4 of Foote, Jones and Caillat. Its two ends support a 1500 × 71 µm membrane. Each end has eleven telluride lines, 3 × 1 µm in cross-section and approximately 250 µm long (scaled from the photograph). The two banks provide eleven series thermocouples. The process deposited 130 nm of low-stress nitride below the lines, 500 nm of plasma nitride above them and a roughly 4 nm Pt absorber on the back. Separate process monitors gave 160–200 Ω/square for the Pt and about 27 µΩ m for the processed tellurides. The Peltier null measurement gave a pair thermopower of 300 µV/K. [Foote, Jones and Caillat, 2000, *Micromachined thermoelectric sensors and arrays and process for producing*, Fig. 4, Eqs. 1–3 and Table 1](https://patents.google.com/patent/US6046398A/en).
+
+For one end let (K=ΣkA), (H) be the two-face radiative conductance per membrane area, (w) the membrane width, (l) the leg length and (b) the central span. With (m=√(Hw/K)), the two fins and central area draw (G=2Km\coth(ml)+Hwb) from an isothermal hot junction. Uniform irradiance heats an effective length (b+2\tanh(ml/2)/m). The calculation includes the 71/75 fill factor for power incident on one pixel pitch. The substrate is held at 300 K. The reduced model treats the central interconnect region as isothermal and neglects conduction through the thin metallization. For axial transport it uses Foote's telluride estimate (k=LT/ρ) and measured in-plane nitride conductivities of 3.0 and 2.1 W/(m K) for comparable low-stress LPCVD and plasma films. The second value is a PECVD proxy for the detector's ECR film. [Braun et al., 2021, Table II, Zink and Hellman and Stojanović et al.](https://doi.org/10.1103/PhysRevMaterials.5.035604).
+
+A dielectric transfer matrix and a sheet-current boundary with 180 Ω/square determine absorption under normal incidence from the nitride side (assumed illumination direction). Radiative cooling integrates both polarizations and both faces over the hemispheres and weights by the 300 K Planck derivative. Optical input uses the incident 1000 K Planck spectrum. The 437 nm sputtered nitride ellipsometry is a proxy for the deposited stack. Beyond its 1.54–14.29 µm band the calculation continues with the bare resistive sheet. The example includes a subsampled CC0 table from refractiveindex.info. [Kischkat et al., 2012, *Mid-infrared optical properties of thin films*](https://doi.org/10.1364/AO.51.006789). [Numerical data and terms](https://github.com/polyanskiy/refractiveindex.info-database/blob/master/database/data/main/Si3N4/nk/Kischkat.yml).
+
+| Quantity | Measured or reported | Computed | Deviation |
+|---|---:|---:|---:|
+| Junction heating, DC | 2230 V/W | 2283 V/W | +2.37% |
+| Blackbody irradiation, DC | 1100 V/W | 1014 V/W | −7.79% |
+| Johnson-limited specific detectivity | 1.4 × 10⁹ Jones | 1.32 × 10⁹ Jones | −5.60% |
+
+Detectivity uses the measured 40 kΩ pixel resistance in an electronsim noise analysis. The paper derived its comparison value from its measured optical slope and resistance. Removing only the dielectric optical response gives 892 V/W. Turning off radiative cooling gives 3320 V/W for electrical heating. Foote's 99 ms shutter decay is a separate measurement. The steady heat balance here does not determine heat capacity.

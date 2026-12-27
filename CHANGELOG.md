@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Added the measured vacuum strip thermopile with separate electrical and infrared responsivity comparisons.
 - Fixed the frame solver for sub-micron beams. A threshold that compared rotational with translational stiffness removed bending rotations, so a finely divided or folded flexure came out too stiff, by a factor of 4 to several hundred in 0.3 µm beams. It shows when beams are about a micrometre wide or less, or share a frame with very short members.
 - Added static diaphragm deflection about a prestressed equilibrium and a deposited nitride pressure bridge compared with measurement.
 

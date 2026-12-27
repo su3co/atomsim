@@ -97,3 +97,19 @@ def test_radial_thermopile_and_crossing():
     _,v,noisy,slow,_ = ir.crossing(air,2.)
     assert v[-1]>0 and np.std(v-noisy)>0
     assert 0<slow<ir.crossing(air,30.)[3]
+
+
+def test_foote_vacuum_pixel():
+    """Foote, Jones & Caillat, 2000, Micromachined thermoelectric sensors,
+    Fig. 4 and Table 1, https://patents.google.com/patent/US6046398A/en .
+    """
+    from measured_thermopile_strip import detector, detectivity, stack_absorption
+    hot, optical = detector(device="cpu")
+    assert hot == pytest.approx(2230, rel=.20)
+    assert optical == pytest.approx(1100, rel=.20)
+    # A resistive sheet at Z0/2 absorbs half the normally incident power.
+    alpha, emission = stack_absorption(376.730313/2, 300., gray=True)
+    assert alpha == pytest.approx(.5)
+    assert 0 < emission <= 2
+    pytest.importorskip("electronsim")
+    assert detectivity(optical) == pytest.approx(1.4e9, rel=.20)
