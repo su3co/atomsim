@@ -50,13 +50,13 @@ def lines(marks, cell):
     return out
 
 
-def gyroscope(cell=8 * um, cell_z=6.25 * um):
+def gyroscope(cell=8 * um, cell_z=6.25 * um, *, spring_error=0.0, gap_error=0.0, silicon=None):
     """The structure. Each conductor has its own material name, so that a
     region can name it: the moving part is `silicon`, the others `anchor`,
     `dp`, `dn` (drive electrodes at +x and -x), `sp`, `sn` (sense electrodes
     at +y and -y)."""
     h = A / 2
-    si = am.materials.library("silicon")
+    si = am.materials.library("silicon") if silicon is None else silicon
     model = am.Model(cell=cell)
     model.add(am.Box([-h, -h, 0], [h, h, T]), si)
     xs, ys = [-h, h], [-h, h]
@@ -64,7 +64,8 @@ def gyroscope(cell=8 * um, cell_z=6.25 * um):
         for sy in (-1, 1):
             # from a corner of the mass: a beam along y (it bends in x), then a
             # beam along x back over the mass (it bends in y), to an anchor
-            x0, x1 = sorted((sx * (h - WX), sx * h))
+            width = WX + (spring_error if (sx, sy) == (1, 1) else 0.0)
+            x0, x1 = sorted((sx * (h - width), sx * h))
             y0, y1 = sorted((sy * h, sy * (h + LB)))
             model.add(am.Box([x0, y0, 0], [x1, y1, T]), si)
             xb0, xb1 = sorted((sx * h, sx * (h - LB)))
@@ -77,10 +78,11 @@ def gyroscope(cell=8 * um, cell_z=6.25 * um):
             ys += [y0, y1, yb0, yb1, ya0, ya1]
     for name, axis, s in (("dp", 0, 1), ("dn", 0, -1), ("sp", 1, 1), ("sn", 1, -1)):
         lo, hi = [-LE / 2, -LE / 2, 0], [LE / 2, LE / 2, T]
-        lo[axis], hi[axis] = sorted((s * (h + G), s * (h + G + WE)))
+        gap = G + (gap_error if name == "sp" else 0.0)
+        lo[axis], hi[axis] = sorted((s * (h + gap), s * (h + gap + WE)))
         model.add(am.Box(lo, hi), si.copy(name=name))
         # two cells across the gap
-        (xs if axis == 0 else ys).extend([lo[axis], hi[axis], s * (h + G / 2)])
+        (xs if axis == 0 else ys).extend([lo[axis], hi[axis], s * (h + gap / 2)])
         (ys if axis == 0 else xs).extend([-LE / 2, LE / 2])
     pad = 15 * um
     xs += [min(xs) - pad, max(xs) + pad]
@@ -89,10 +91,10 @@ def gyroscope(cell=8 * um, cell_z=6.25 * um):
     return model
 
 
-def reduce(model, device="auto"):
+def reduce(model, device="auto", **environment):
     fixed = [am.Fixed(am.where(material=n)) for n in TERMINALS[1:]]
     terminals = [am.Terminal("mass", am.where(material="silicon"))] + [am.Terminal(n, am.where(material=n)) for n in TERMINALS[1:]]
-    return am.rom(model, fixed, terminals, n_modes=2, device=device)
+    return am.rom(model, fixed, terminals, n_modes=2, device=device, **environment)
 
 
 def bench(sub, rate=0.0, bias=VB, drive=DRIVE, turn=None):

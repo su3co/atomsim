@@ -35,6 +35,7 @@ pub mod multigrid;
 pub mod nonlinear;
 pub mod piezo;
 pub mod plate;
+mod planar;
 pub mod rays;
 pub mod remote;
 pub mod rom_loss;

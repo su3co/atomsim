@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
 }
 
 /// Run one case (see [`names`]).
@@ -230,6 +230,24 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             )?;
             let w1 = 2.0 * PI * fi(&out, "frequencies", 0);
             vec![chk("thermoelastic Q of a flexural beam (Lifshitz-Roukes)", fi(&out, "q_thermoelastic", 0), lifshitz_roukes_q(160e9, alpha, t0, 2330.0, cp, kap, tb, w1), 0.03, "")]
+        }
+        "planar-pickup" => {
+            // Tip translations of a rectangular cantilever in the two bending
+            // directions. The first beam mode has tip-referred mass rho A L/4.
+            use serde_json::json;
+            let (length, a, b) = (160e-6_f64, 8e-6_f64, 6e-6_f64);
+            let mat = crate::Material::isotropic("beam", e, 0.0, rho);
+            let spec = json!({"model":{"grid":{"min":[0,0,0],"max":[a,b,length],"cell":[a/2.0,b/2.0,length/32.0]},
+                "materials":{"beam":mat},"bodies":[{"type":"box","min":[0,0,0],"max":[a,b,length],"material":"beam"}]},
+                "study":{"type":"rom","n_modes":2,"fixed":[{"region":{"max":[1,1,0]}}],
+                    "terminals":[{"name":"base","region":{"max":[1,1,0]}},{"name":"tip","region":{"min":[-1,-1,length]}}],
+                    "planar":{"min":[-1,-1,length]}}});
+            let out = run_json(&spec.to_string(), dev, is_gpu)?;
+            let p = &out.meta["planar"];
+            let k0 = 0.25*1.875104_f64.powi(4)*e*a*b/(12.0*length.powi(3));
+            vec![chk("x stiffness at the beam tip", p["stiffness"][0][0].as_f64().unwrap(), k0*a*a, 0.02, "N/m"),
+                 chk("y stiffness at the beam tip", p["stiffness"][1][1].as_f64().unwrap(), k0*b*b, 0.02, "N/m"),
+                 chk("modal mass at the beam tip", p["mass"][0][0].as_f64().unwrap(), rho*a*b*length/4.0, 0.02, "kg")]
         }
         "rom-losses" => {
             use serde_json::json;
@@ -1423,6 +1441,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 104);
+        assert_eq!(checks, 107);
     }
 }

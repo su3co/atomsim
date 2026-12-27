@@ -456,7 +456,7 @@ def piezoresistive(model, fixed, loads, terminals, probes=None, device="auto"):
 
 
 def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto", *,
-        temperature=None, pressure=None, film=(), slide=(), thermoelastic=False, pml=None, pressures=None, expansion=None, losses=False):
+        temperature=None, pressure=None, film=(), slide=(), thermoelastic=False, pml=None, pressures=None, expansion=None, losses=False, planar=None):
     """A reduced-order model for a circuit simulator: the first `n_modes`
     modes (`frequencies`, `lambda`), their Coriolis couplings
     (`coriolis[i][j]`, a vector: a rotation rate W adds the force
@@ -479,6 +479,8 @@ def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto
     (None for zero loss), fractional frequency slope per K, and damping
     rates with their local temperature coefficients at the pressure knots."""
     study = {"type": "rom", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "n_modes": n_modes, "step": step}
+    if planar is not None:
+        study["planar"] = planar
     films = [film] if isinstance(film, dict) else list(film or ())
     slides = [slide] if isinstance(slide, dict) else list(slide or ())
     if losses or films or slides or thermoelastic or pml or any(v is not None for v in (temperature, pressure, pressures, expansion)):

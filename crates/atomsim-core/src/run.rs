@@ -271,6 +271,8 @@ pub enum Study {
     Rom {
         #[serde(default)]
         environment: Option<crate::rom_loss::Environment>,
+        #[serde(default)]
+        planar: Option<Region>,
         fixed: Vec<Fixed>,
         terminals: Vec<Terminal>,
         #[serde(default)]
@@ -1162,12 +1164,15 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.set("curve", json!(p.curve));
             out.set("control_position", json!(model.grid.node_pos(p.control / 3)));
         }
-        Study::Rom { fixed, terminals, domain, n_modes, step, incompatible, environment } => {
+        Study::Rom { fixed, terminals, domain, n_modes, step, incompatible, environment, planar } => {
             let scale = thermal_reference.as_ref().map_or(1.0, |(_, _, s)| *s);
             let mech = Mech::new(&model, &crate::rom_loss::supports(fixed, scale), *incompatible)?;
             let electrodes: Vec<_> = terminals.iter().map(|t| Terminal { region: crate::rom_loss::scaled_region(&t.region, scale), ..t.clone() }).collect();
             let es = Estat::new(&model, &electrodes, &crate::rom_loss::scaled_region(domain, scale))?;
             let modes = mech.modal(*n_modes, None, None)?;
+            if let Some(region) = planar {
+                out.set("planar", crate::planar::project(&mech, &modes, &crate::rom_loss::scaled_region(region, scale))?);
+            }
             if let (Some(env), Some((base, alpha, _))) = (environment, &thermal_reference) {
                 out.set("loss_budget", crate::rom_loss::budget(base, fixed, &mech, &modes, env, *alpha, scale)?);
             }
