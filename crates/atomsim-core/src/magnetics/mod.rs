@@ -1,6 +1,7 @@
-//! Open-boundary volume integral magnetostatics. The unknown is the total
-//! internal H. A cell produces the field of its uniform magnetization in
-//! infinite space, including its finite self field.
+//! Magnetostatic fields and winding responses. The general solver uses a
+//! nodal scalar potential on fitted material interfaces with a graded air
+//! exterior. Compact blocks and small permanent-magnet models can instead
+//! use the free-space volume interaction of uniformly magnetized bricks.
 pub(crate) mod checks;
 mod kernel;
 mod potential;
