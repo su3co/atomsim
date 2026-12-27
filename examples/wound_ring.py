@@ -54,6 +54,14 @@ def run(device):
     print(f"CoFe2O4 sample 1: M=0 at {hc:.6g} A/m vs 18480; Mr {mr:.6g} vs 174100 A/m")
     print(f"Ferrite tip {m.max()/ferrite['ms']:.4f} Ms vs about 0.90, loss {metrics(h,b)[2]:.5g} vs about 35000 J/m3")
 
+    # Rupnik, Alić & Miljavec (2022), doi:10.3390/en15186760, Table 12.
+    # Symmetric amplitude is the mean of the two measured tips in Fig. 14.
+    steel = dict(ms=1.23e6, a=21.16, k=29.60, c=1e-5, alpha=5.71e-5)
+    h, b = cycle(steel, 662.8)
+    hc, br, loss = metrics(h, b)
+    print(f"M270-35A at 662.8 A/m: Hc {hc:.4f} A/m, Br {br:.5f} T, "
+          f"Btip {b.max():.5f} T, loss {loss:.4f} J/m3")
+
     for freq in (1e3,1e4,1e5):
         tape=am.tape_loss(20e-6,1.2e-6,3e4,freq,.2,device=device)
         print(f"Assumed 20 um tape at {freq:g} Hz: skin depth {1e6*tape.skin_depth:.3g} um, classical loss {tape.loss_density:.3g} W/m3")
