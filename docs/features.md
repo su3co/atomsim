@@ -24,6 +24,7 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 | [Fluxgate](modules/fluxgate.md) | Pickup trace and spectrum, readout, compensation and noise budget |
 | [Permalloy bridge](modules/amr.md) | Single-domain rotation, strap fields, switching, noise and bridge readout |
 | [Satellite head](modules/satellite-magnetometer.md) | Three AMR axes, ADC and orbital direction error |
+| [Inductive and resonant pickups](modules/magnetic-pickups.md) | Search-coil noise spectrum, modal Lorentz force, differential capacitance and Brownian field |
 
 ## Structural mechanics
 

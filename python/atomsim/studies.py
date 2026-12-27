@@ -456,7 +456,7 @@ def piezoresistive(model, fixed, loads, terminals, probes=None, device="auto"):
 
 
 def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto", *,
-        temperature=None, pressure=None, film=(), slide=(), thermoelastic=False, pml=None, pressures=None, expansion=None, losses=False, planar=None):
+        temperature=None, pressure=None, film=(), slide=(), thermoelastic=False, pml=None, pressures=None, expansion=None, losses=False, planar=None, lorentz=None):
     """A reduced-order model for a circuit simulator: the first `n_modes`
     modes (`frequencies`, `lambda`), their Coriolis couplings
     (`coriolis[i][j]`, a vector: a rotation rate W adds the force
@@ -481,8 +481,14 @@ def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto
     (None for zero loss), fractional frequency slope per K, and damping
     rates with their local temperature coefficients at the pressure knots.
     A `planar` pickup region projects the full stiffness and mass onto x
-    and y translations there, using the first two modes as a basis."""
+    and y translations there, using the first two modes as a basis.
+    A `lorentz` block supplies oriented current paths, field direction,
+    drive current, Q, temperature and three pickup terminal indices. Its
+    output includes generalized forces, resonant differential capacitance
+    per tesla and the Brownian equivalent field at each retained mode."""
     study = {"type": "rom", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "n_modes": n_modes, "step": step}
+    if lorentz is not None:
+        study["lorentz"] = lorentz
     if planar is not None:
         study["planar"] = planar
     films = [film] if isinstance(film, dict) else list(film or ())
@@ -810,6 +816,11 @@ def validate(device="auto", case=None, verbose=True):
 # everything defined here is part of the package: studies, loads, boundary conditions
 def _standalone_model():
     return {"grid": {"x": [], "y": [], "z": []}, "bodies": []}
+
+
+def search_coil(coil, frequencies, *, device="cpu"):
+    """Induced voltage and input noise for an RL coil with shunt capacitance and load."""
+    return run(_standalone_model(), dict(type="search_coil", coil=coil, frequencies=list(frequencies)), device)
 
 
 def magnetic_head(strip, bridge, head, fields, *, device="cpu"):

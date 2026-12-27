@@ -7,6 +7,7 @@ mod material;
 pub mod history;
 pub mod amr;
 pub mod head;
+pub mod pickup;
 pub mod fluxgate;
 pub mod ring;
 mod winding;
