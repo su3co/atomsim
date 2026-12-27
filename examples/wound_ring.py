@@ -1,4 +1,4 @@
-"""A measured nanocrystalline loop, thin-tape loss and a wound-core circuit."""
+"""Stable and folded material histories, measured loops and a wound-core circuit."""
 import argparse
 import numpy as np
 import atomsim as am
@@ -27,18 +27,43 @@ def circuit_geometry(device):
 
 
 def run(device):
-    steps = 2000
-    t = np.arange(4*steps+1)/steps
-    h = 20.5*np.sin(2*np.pi*t)
-    result = am.magnetic_history(FIT,h,device=device)
-    hc,br,loss = metrics(result.H[-steps-1:],result.B[-steps-1:])
-    print(f"Zhang FE-N, Hpk=20.5 A/m: Hc={hc:.4g} A/m, Br={br:.4g} T, loop area={loss:.4g} J/m3")
-    print("Fig. 2 (1 kHz, outer loop): about 2.52 A/m, 0.79 T and 10.9 J/m3")
-    print("Text: 5.1 A/m and 0.67 x 1.1 T")
-    for peak in (18.,23.):
-        sweep=am.magnetic_history(FIT,h*(peak/20.5),device=device)
-        sh,sb,sl=metrics(sweep.H[-steps-1:],sweep.B[-steps-1:])
-        print(f"Hpk {peak:g} A/m: Hc {sh:.4g}, Br {sb:.4g}, loss {sl:.4g}")
+    def cycle(law, peak, steps=2000):
+        t=np.arange(4*steps+1)/steps
+        r=am.magnetic_history(law,peak*np.sin(2*np.pi*t),resolve_jumps=True,device=device)
+        start=r.path_indices[-steps-1]
+        return r.path_H[start:],r.path_B[start:]
+
+    for peak in (16.,18.,20.5,23.):
+        h,b=cycle(FIT,peak)
+        hc,br,loss=metrics(h,b)
+        print(f"Zhang Table 1 at {peak:g} A/m: Hc {hc:.5g} A/m, Br {br:.5g} T, Btip {b.max():.5g} T, loss {loss:.5g} J/m3")
+    print("Fig. 7 static fit: measured/simulated Hc about 1.6/1.7 A/m, Br about 0.72 T, Btip about 1.09 T at 16 A/m")
+    print("Fig. 2 at 1 kHz: Hc about 2.5 A/m, Br 0.79 T, area 10.2 +/- 0.4 J/m3; text 5.1 A/m spans both intercepts")
+    for n in (500,2000,20000):
+        hc,br,area=metrics(*cycle(FIT,20.5,n))
+        print(f"Resolved loop at {n} samples/cycle: {hc:.7g} A/m, {br:.7g} T, {area:.7g} J/m3")
+
+    # Pop & Caltun (2011), Acta Physica Polonica A 120, 491, Table I.
+    # Fig. 1 normalizes H by its peak. The measured coercive half-width
+    # and Table I estimate the horizontal scale independently of the fit.
+    ferrite=dict(ms=414800.,a=33661.,k=18964.,c=.00009,alpha=.176)
+    h,b=cycle(ferrite,760000.)
+    m=b/(4e-7*np.pi)-h
+    hc,mr,_=metrics(h,m)
+    print(f"CoFe2O4 sample 1: M=0 at {hc:.6g} A/m vs 18480; Mr {mr:.6g} vs 174100 A/m")
+    print(f"Ferrite tip {m.max()/ferrite['ms']:.4f} Ms vs about 0.90, loss {metrics(h,b)[2]:.5g} vs about 35000 J/m3")
+
+    # Wang et al. (2009), COMPEL 28, 493, Tables IV and V.
+    steel=dict(ms=1497000.,a=474.6,k=138.7,c=.374,alpha=.0009081)
+    h,b=cycle(steel,394.4)
+    m=b/(4e-7*np.pi)-h
+    start=np.argmin(h)
+    for field,measured in [(245.,685600.),(313.3,805000.),(394.4,913900.)]:
+        # Ascending branch from its negative tip to the next positive tip.
+        hh=np.r_[h[start:],h[:np.argmax(h)+1]]
+        mm=np.r_[m[start:],m[:np.argmax(h)+1]]
+        computed=np.interp(field,hh,mm)
+        print(f"Transformer at {field:g} A/m: {computed:.7g} vs {measured:g} A/m ({100*(computed/measured-1):+.2f}%)")
     for freq in (1e3,1e4,1e5):
         tape=am.tape_loss(20e-6,1.2e-6,3e4,freq,.2,device=device)
         print(f"Assumed 20 um tape at {freq:g} Hz: skin depth {1e6*tape.skin_depth:.3g} um, classical loss {tape.loss_density:.3g} W/m3")

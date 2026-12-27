@@ -853,9 +853,9 @@ def fluxgate(ring, windings, law, *, fields, frequency, peak, samples=256, perio
                                         law=law,excitation=excitation),device)
 
 
-def magnetic_history(law, values, *, flux_driven=False, device="cpu"):
+def magnetic_history(law, values, *, flux_driven=False, resolve_jumps=False, device="cpu"):
     """Local scalar Jiles–Atherton history from H (A/m) or prescribed B (T)."""
-    return run(_standalone_model(), dict(type="magnetic_history", law=law, values=list(values), flux_driven=flux_driven), device)
+    return run(_standalone_model(), dict(type="magnetic_history", law=law, values=list(values), flux_driven=flux_driven, resolve_jumps=resolve_jumps), device)
 
 
 def tape_loss(thickness, resistivity, mu_r, frequency, peak_b, *, device="cpu"):

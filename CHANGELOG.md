@@ -12,6 +12,7 @@
 - Added a sampled horizon crossing and a four-detector static Earth sensor with a coated germanium window, spectral film absorption and published atmospheric profiles. The example reports one-axis attitude error across altitude, season and detector noise.
 - Fixed high-permeability closed cores with an interface-fitted scalar-potential solver, graded exterior air and winding circulation integrated along mesh edges. Magnetic models can exceed 2,400 cells.
 - Added open-space magnetostatics for magnetic bodies and windings, with saturation, permanent magnets, inductance, force and torque.
+- Follow the continuous hysteresis branch through field and flux reversals, record discontinuous jumps for loss integration, and preserve the attracting branch in wound-core circuits.
 - Added field- and flux-driven core hysteresis, classical lamination loss, annular and grid-based winding models, and multiwinding magnetic circuits.
 - Added a search-coil noise spectrum and Lorentz-force pickup on the mechanical reduced model, with measured device comparisons.
 - Added a three-axis AMR head with a digitized readout and a satellite design example with thermal calibration and torquer disturbance.

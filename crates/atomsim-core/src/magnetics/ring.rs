@@ -71,15 +71,14 @@ impl CoreLaw {
     fn moment(&self,old:State,he:f64)->State {
         match self {
             Self::Linear {permeability}=>State {he,m:(permeability-1.)*he,irreversible:0.},
-            Self::Hysteretic(law)=>law.advance(old,he),
+            Self::Hysteretic(law)=>law.along(old,he),
         }
     }
     fn tangent(&self,old:State,he:f64)->f64 {
         match self {
             Self::Linear {permeability}=>permeability-1.,
             Self::Hysteretic(law)=>{
-                let dh=1e-6*law.a.max(he.abs());
-                (law.advance(old,he+dh).m-law.advance(old,he-dh).m)/(2.*dh)
+                law.susceptibility(law.along(old,he),(he-old.he).signum())
             }
         }
     }
@@ -122,12 +121,12 @@ impl RingRom {
             let dt=if t==0 {0.} else {drive.time[t]-drive.time[t-1]};
             let field=drive.external.get(t).copied().unwrap_or([0.;3]);
             let mut x:Vec<f64>=previous.iter().map(|s|s.he).chain(free.iter().map(|&j|last_current[j])).collect();
-            let evaluate=|x:&[f64]|{
+            let evaluate=|x:&[f64],base:&[State],drag:f64|{
                 let mut amps=drive.signals[t].clone();
                 for (a,&j) in free.iter().enumerate() {amps[j]=x[n+a];}
-                let states:Vec<_>=(0..n).map(|i|drive.law.moment(previous[i],x[i])).collect();
+                let states:Vec<_>=(0..n).map(|i|drive.law.moment(base[i],x[i])).collect();
                 let flux=self.link(&amps,field,&states);
-                let mut residual:Vec<f64>=(0..n).map(|i|x[i]-drive.law.alpha()*states[i].m-dot(self.tangents[i],field)
+                let mut residual:Vec<f64>=(0..n).map(|i|x[i]+drag*(x[i]-base[i].he)-drive.law.alpha()*states[i].m-dot(self.tangents[i],field)
                     +self.demag[i].iter().zip(&states).map(|(d,s)|d*s.m).sum::<f64>()
                     -self.coupling[i].iter().zip(&amps).map(|(c,a)|c*a).sum::<f64>()).collect();
                 for &j in &free {
@@ -138,30 +137,62 @@ impl RingRom {
                 }
                 (states,amps,flux,residual)
             };
-            let mut converged=false;
-            for _ in 0..60 {
-                let (_,_,_,residual)=evaluate(&x);
-                let err=residual.iter().map(|v|v*v).sum::<f64>().sqrt();
-                if err < 1e-8*(1.+x.iter().map(|v|v*v).sum::<f64>().sqrt()) { converged=true; break; }
-                let slope:Vec<_>=(0..n).map(|i|drive.law.tangent(previous[i],x[i])).collect();
-                let a=Mat::from_fn(x.len(),x.len(),|i,j|match(i<n,j<n) {
-                    (true,true)=> f64::from(i==j)+(self.demag[i][j]-f64::from(i==j)*drive.law.alpha())*slope[j],
-                    (true,false)=> -self.coupling[i][free[j-n]],
-                    (false,_) if t==0 => f64::from(i==j),
-                    (false,true)=>{ let k=free[i-n]; MU0*self.volumes[j]*self.coupling[j][k]*slope[j]/self.air_inductance[k][k] },
-                    (false,false)=>{ let k=free[i-n]; (self.air_inductance[k][free[j-n]]+f64::from(i==j)*dt*drive.resistance[k].unwrap())/self.air_inductance[k][k] },
-                });
-                let dx=a.partial_piv_lu().solve(Mat::from_fn(x.len(),1,|i,_|residual[i]));
-                let mut step=1.;
-                loop {
-                    let trial:Vec<_>=(0..x.len()).map(|i|x[i]-step*dx[(i,0)]).collect();
-                    if evaluate(&trial).3.iter().map(|v|v*v).sum::<f64>()<err*err {x=trial;break;}
-                    step*=0.5;
-                    ensure!(step>1e-9,"wound core Newton step stalled at sample {t}");
+            // A positive effective-field relaxation follows the attracting
+            // branch through a fold. Each implicit relaxation solve has a
+            // monotone local constitutive equation; accept its history before
+            // taking the next step at the same physical source and time.
+            let mut base=previous.clone();
+            let mut drag=match drive.law {
+                CoreLaw::Hysteretic(law) if law.alpha*law.ms>=3.*law.a => law.alpha*law.ms/(3.*law.a),
+                _=>0.,
+            };
+            // For a circulating mode the equations reduce exactly to one
+            // driven material point. Use its first-crossing continuation.
+            if let CoreLaw::Hysteretic(law)=drive.law {
+                if drag>0. && free.is_empty() {
+                    let applied:Vec<_>=self.tangents.iter().zip(&self.coupling).map(|(&tangent,f)|
+                        dot(tangent,field)+f.iter().zip(&drive.signals[t]).map(|(f,i)|f*i).sum::<f64>()).collect();
+                    let d=self.demag[0].iter().sum::<f64>();
+                    if (0..n).all(|i|(applied[i]-applied[0]).abs()<1e-12*law.a &&
+                        (previous[i].he-previous[0].he).abs()<1e-12*law.a &&
+                        (previous[i].m-previous[0].m).abs()<1e-12*law.ms &&
+                        (self.demag[i].iter().sum::<f64>()-d).abs()*law.ms<1e-10*law.a) {
+                        let s=law.at(previous[0],applied[0],law.alpha-d);
+                        base.fill(s);x.fill(s.he);drag=0.;
+                    }
                 }
             }
-            ensure!(converged,"wound core failed to converge at sample {t}");
-            let (states,amps,flux,_)=evaluate(&x);
+            let mut equilibrated=false;
+            for _ in 0..8192 {
+                let mut converged=false;
+                for _ in 0..60 {
+                    let (_,_,_,residual)=evaluate(&x,&base,drag);
+                    let err=residual.iter().map(|v|v*v).sum::<f64>().sqrt();
+                    if err < 1e-8*(1.+x.iter().map(|v|v*v).sum::<f64>().sqrt()) { converged=true; break; }
+                    let slope:Vec<_>=(0..n).map(|i|drive.law.tangent(base[i],x[i])).collect();
+                    let a=Mat::from_fn(x.len(),x.len(),|i,j|match(i<n,j<n) {
+                        (true,true)=> (1.+drag)*f64::from(i==j)+(self.demag[i][j]-f64::from(i==j)*drive.law.alpha())*slope[j],
+                        (true,false)=> -self.coupling[i][free[j-n]],
+                        (false,_) if t==0 => f64::from(i==j),
+                        (false,true)=>{ let k=free[i-n]; MU0*self.volumes[j]*self.coupling[j][k]*slope[j]/self.air_inductance[k][k] },
+                        (false,false)=>{ let k=free[i-n]; (self.air_inductance[k][free[j-n]]+f64::from(i==j)*dt*drive.resistance[k].unwrap())/self.air_inductance[k][k] },
+                    });
+                    let dx=a.partial_piv_lu().solve(Mat::from_fn(x.len(),1,|i,_|residual[i]));
+                    let mut step=1.;
+                    loop {
+                        let trial:Vec<_>=(0..x.len()).map(|i|x[i]-step*dx[(i,0)]).collect();
+                        if evaluate(&trial,&base,drag).3.iter().map(|v|v*v).sum::<f64>()<err*err {x=trial;break;}
+                        step*=0.5;
+                        ensure!(step>1e-9,"wound core Newton step stalled at sample {t}");
+                    }
+                }
+                ensure!(converged,"wound core failed to converge at sample {t}");
+                let (states,_,_,residual)=evaluate(&x,&base,0.);
+                base=states;
+                if drag==0. || residual.iter().map(|v|v*v).sum::<f64>().sqrt()<2e-8*(1.+x.iter().map(|v|v*v).sum::<f64>().sqrt()) {equilibrated=true;break;}
+            }
+            ensure!(equilibrated,"wound core branch relaxation failed at sample {t}");
+            let (states,amps,flux,_)=evaluate(&x,&base,0.);
             for j in 0..nw {
                 let emf=if t==0 {0.} else {(flux[j]-prev_flux[j])/dt};
                 trace.volts.push(emf+drive.resistance[j].unwrap_or(0.)*amps[j]);

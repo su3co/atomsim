@@ -479,7 +479,7 @@ Run `python examples/four_detector_horizon.py --device cpu` for the [four-detect
 
 [Magnetic convergence](../../examples/magnetic_convergence.py) refines a high-permeability sphere and rods of two aspect ratios and doubles the exterior extent. Pass `--rods` for the finer cylinder and exterior grids used against Chen et al., or `--rings` for refinement of the finite-gap winding inductance at three permeabilities.
 
-[Wound ring](../../examples/wound_ring.py) compares a nanocrystalline loop, estimates tape losses and exports a dynamic transformer subcircuit.
+[Wound ring](../../examples/wound_ring.py) compares the folded nanocrystalline fit and two stable measured materials, refines the field sampling, estimates tape loss and exports a transformer subcircuit.
 
 [Fluxgate](../../examples/fluxgate.py) saves field-dependent waveforms and spectra and writes the compensated magnetometer circuit.
 

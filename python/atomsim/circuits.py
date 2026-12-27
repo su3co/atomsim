@@ -296,7 +296,7 @@ Ed out 0 plus minus 1e8
 """
 
 
-def magnetic_netlist(result, law, name="wound_core"):
+def magnetic_netlist(result, law, name="wound_core", *, branch_time=1e-9):
     """Field-derived ring as a multiport with paired pins p0 n0 ... and hx hy hz (A/m).
 
     Supply a linear {permeability} or scalar Jiles–Atherton law. Capacitors
@@ -327,6 +327,13 @@ def magnetic_netlist(result, law, name="wound_core"):
     m = [f"v(m{i})" for i in range(n)]
     linear = "permeability" in law
     ms = 1. if linear else law["ms"]
+    unstable = not linear and law["alpha"]*ms >= 3*law["a"]
+    if unstable:
+        if not (np.isfinite(branch_time) and branch_time > 0):
+            raise ValueError("branch_time must be positive and finite")
+        # Precondition transverse pole modes. The circulating mode has
+        # eigenvalue one and keeps the specified relaxation time.
+        mobility = np.linalg.inv(np.eye(n)+ms*np.asarray(rom["demag"])/(3*law["a"]))
     for i in range(n):
         h = weighted(rom["tangents"][i],field) + " + " + weighted(coupling[i],amps)
         demag = weighted(ms*np.array(rom["demag"][i]),m)
@@ -334,11 +341,24 @@ def magnetic_netlist(result, law, name="wound_core"):
             lines.append(f"Bm{i} m{i} 0 V = ({law['permeability']-1:.16e})*(({h})-({demag}))")
             continue
         a, alpha, k, c = [law[key] for key in ("a","alpha","k","c")]
+        # On a folded characteristic, the small positive time constant
+        # selects the attracting solution continuous with the capacitor state.
+        # Reducing branch_time tests the quasistatic limit for this drive.
+        if unstable:
+            d = ms*np.asarray(rom["demag"][i])
+            demag = weighted(d, [f"({mj}-{m[i]})" for mj in m])+f"+({d.sum():.16e})*{m[i]}"
+            error = f"(({h})-({demag})+({alpha*ms:.16e})*v(m{i}))/{a:.16e}-v(x{i})"
+            speed = weighted(mobility[i], [f"v(err{j})" for j in range(n)])
+            lines.extend([f"Berr{i} err{i} 0 V = {error}", f"Bu{i} u{i} 0 V = {speed}",
+                          f"Gu{i} 0 x{i} u{i} 0 1", f"Ce{i} x{i} 0 {branch_time:.16e}"])
+            rate = f"(v(u{i})/{branch_time:.16e})"
+        else:
+            lines.extend([f"Be{i} e{i} 0 V = (({h})-({demag})+({alpha*ms:.16e})*v(m{i}))/{a:.16e}",
+                          f"Ve{i} e{i} x{i} 0", f"Ce{i} x{i} 0 1"])
+            rate = f"i(Ve{i})"
         lines.extend([
-            f"Be{i} e{i} 0 V = (({h})-({demag})+({alpha*ms:.16e})*v(m{i}))/{a:.16e}",
-            f"Ve{i} e{i} x{i} 0", f"Ce{i} x{i} 0 1",
             f"Ba{i} a{i} 0 V = if(abs(v(x{i}))<0.01,v(x{i})*(1/3-v(x{i})^2/45),1/tanh(v(x{i}))-1/v(x{i}))",
-            f"Bi{i} 0 r{i} I = if((v(a{i})-v(r{i}))*i(Ve{i})>0,(v(a{i})-v(r{i}))*abs(i(Ve{i}))*{a/k:.16e},0)",
+            f"Bi{i} 0 r{i} I = if((v(a{i})-v(r{i}))*{rate}>0,(v(a{i})-v(r{i}))*abs({rate})*{a/k:.16e},0)",
             f"Cr{i} r{i} 0 1", f"Rr{i} r{i} 0 1e15",
             f"Bm{i} m{i} 0 V = {c:.16e}*v(a{i})+{1-c:.16e}*v(r{i})"])
     mu0 = 4e-7*np.pi

@@ -36,6 +36,8 @@ class Result:
             return self.arrays[name]
         if name in self.meta:
             v = self.meta[name]
+            if name == "path_indices":
+                return np.asarray(v, dtype=np.intp)
             return np.asarray(v, dtype=float) if isinstance(v, list) and v and all(isinstance(q, (int, float)) for q in v) else v
         raise AttributeError(f"this result has no {name!r}; it has {sorted(list(self.meta) + list(self.arrays))}")
 

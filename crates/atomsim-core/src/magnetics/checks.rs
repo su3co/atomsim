@@ -169,6 +169,8 @@ pub fn core_checks()->Result<Vec<Check>> {
     use super::history::{JilesAtherton,history,tape_loss};
     let mut rows=vec![];
     let mut check=|name,value,reference,tolerance,unit|rows.push(Check {name,value,reference,tolerance,unit,seconds:0.});
+    // Zhang, Zhang and Li (2023), Materials 16, 2850, Table 1,
+    // https://doi.org/10.3390/ma16072850. Numerical fold regression.
     let law=JilesAtherton {ms:8.76e5,a:4.94,k:4.99,c:0.17,alpha:2.37e-5};
     let reversible=JilesAtherton {c:1.,alpha:0.,..law};
     let (_,_,m)=history(reversible,&[0.,2.*law.a],false)?;
@@ -178,6 +180,19 @@ pub fn core_checks()->Result<Vec<Check>> {
     check("core: repeated minor loop closure",b[3950]/b[3750],1.,1e-6,"");
     let (inverse,_,_)=history(law,&b,true)?;
     check("core: inverse loop at peak field",inverse[2250],3.,1e-3,"A/m");
+    // Reference areas use an explicit midpoint march in He with the
+    // applied field held at a fold (tests/test_wound_core.py).
+    for (fit,peak,reference,name) in [(law,20.5,17.73140,"core: folded loop energy"),
+            (JilesAtherton {a:40.,k:20.,..law},120.,45.94911,"core: stable loop energy")] {
+        let steps=500;
+        let drive:Vec<_>=(0..=4*steps).map(|i|peak*(2.*PI*i as f64/steps as f64).sin()).collect();
+        let mut path=super::history::Path::default();
+        super::history::history_path(fit,&drive,false,Some(&mut path))?;
+        let start=path.indices[3*steps];
+        let area=path.h[start..].windows(2).zip(path.b[start..].windows(2))
+            .map(|(h,b)|0.5*(h[0]+h[1])*(b[1]-b[0])).sum::<f64>();
+        check(name,area.abs(),reference,0.005,"J/m³");
+    }
     let (depth,loss)=tape_loss(20e-6,1.2e-6,30000.,1e4,0.2)?;
     check("tape: skin depth",depth,(1.2e-6/(PI*1e4*MU0*3e4)).sqrt(),1e-10,"m");
     // Independent numerical average of J(z,t)^2 rho through a tape

@@ -134,11 +134,11 @@ Output of `atomsim validate` on the CPU:
 | Absorption of a single lossy film | 0.425261 | 0.425261 | 0.000 % |
 | Free-standing matched resistive sheet | 0.500000 | 0.500000 | 0.000 % |
 | Circular field, linear impact-parameter profile | 0.396343 W/(m² sr) | 0.395821 W/(m² sr) | 0.132 % |
-| sphere mu=10: mean internal H | 2.520097e-1 A/m | 2.500000e-1 A/m | 0.804 % |
+| sphere mu=10: mean internal H | 2.521361e-1 A/m | 2.500000e-1 A/m | 0.854 % |
 | sphere mu=10: dipole moment | 9.511440e0 A m² | 9.424778e0 A m² | 0.920 % |
-| sphere mu=1000: mean internal H | 3.032871e-3 A/m | 2.994012e-3 A/m | 1.298 % |
+| sphere mu=1000: mean internal H | 3.035301e-3 A/m | 2.994012e-3 A/m | 1.379 % |
 | sphere mu=1000: dipole moment | 1.270972e1 A m² | 1.252875e1 A m² | 1.444 % |
-| sphere mu=100000: mean internal H | 3.039523e-5 A/m | 2.999940e-5 A/m | 1.319 % |
+| sphere mu=100000: mean internal H | 3.041986e-5 A/m | 2.999940e-5 A/m | 1.402 % |
 | sphere mu=100000: dipole moment | 1.275033e1 A m² | 1.256599e1 A m² | 1.467 % |
 | prolate: axial factor | 1.708243e-1  | 1.735640e-1  | 1.579 % |
 | prolate: transverse factor | 4.101673e-1  | 4.132180e-1  | 0.738 % |

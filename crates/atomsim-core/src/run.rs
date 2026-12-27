@@ -117,6 +117,7 @@ pub enum Study {
     MagneticHistory {
         law: crate::magnetics::history::JilesAtherton, values: Vec<f64>,
         #[serde(default)] flux_driven: bool,
+        #[serde(default)] resolve_jumps: bool,
     },
     TapeLoss { thickness:f64, resistivity:f64, mu_r:f64, frequency:f64, peak_b:f64 },
     WoundCore {
@@ -2126,9 +2127,16 @@ fn run_structure(study: &Study) -> Result<Output> {
             arrays.insert("pickup".into(),Array {shape:vec![n,ns],data:r.pickup});
             arrays.insert("pickup_spectrum".into(),Array {shape:vec![n,ns/2+1,2],data:r.spectra});
         }
-        Study::MagneticHistory {law,values,flux_driven} => {
+        Study::MagneticHistory {law,values,flux_driven,resolve_jumps} => {
             meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
-            let (h,b,m)=crate::magnetics::history::history(*law,values,*flux_driven)?;
+            let mut path=crate::magnetics::history::Path::default();
+            let (h,b,m)=crate::magnetics::history::history_path(*law,values,*flux_driven,resolve_jumps.then_some(&mut path))?;
+            if *resolve_jumps {
+                meta.insert("path_indices".into(),json!(path.indices));
+                for (name,data) in [("path_H",path.h),("path_B",path.b)] {
+                    arrays.insert(name.into(),Array {shape:vec![data.len()],data});
+                }
+            }
             for (name,data) in [("H",h),("B",b),("M",m)] {
                 arrays.insert(name.into(),Array {shape:vec![data.len()],data});
             }

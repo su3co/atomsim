@@ -73,7 +73,7 @@ optional.
 | `type` | Fields (defaults in parentheses) |
 |---|---|
 | `magnetostatic` | Uniform `applied` H (zero), `windings` (empty), `axis` (z) for the demagnetizing factor, `exterior_scale` (6) in largest-grid-span units for the potential solver |
-| `magnetic_history` | `law`, ordered `values`, `flux_driven` (false) |
+| `magnetic_history` | `law`, ordered `values`, `flux_driven` and `resolve_jumps` (both false) |
 | `tape_loss` | `thickness`, `resistivity`, `mu_r`, `frequency`, `peak_b` |
 | `wound_core` | Grid model, `direction`, `windings`, optional transient `drive` |
 | `wound_ring` | `ring` dimensions and sectors, `windings`, optional transient `drive` |

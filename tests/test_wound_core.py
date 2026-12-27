@@ -92,3 +92,112 @@ def test_memory_circuit_matches_ring_trace():
     result=am.wound_ring(ring,[w],drive=dict(law=law,time=t.tolist(),signals=v[:,None].tolist(),resistance=[.1]),device="cpu")
     err=np.max(np.abs(result.currents[:,0]+np.interp(t,tr.time,tr["i(vdrive)"])))
     assert err < .02*np.max(np.abs(result.currents[:,0]))
+
+
+# Zhang, Zhang & Li (2023), Materials 16, 2850, Table 1. The numerical
+# reference below integrates the classical equations independently of Rust.
+FOLDED = dict(ms=8.76e5, a=4.94, k=4.99, c=.17, alpha=2.37e-5)
+
+
+def independent_branches(law, peak, flux=False):
+    """Explicit midpoint integration in He, stopping on the first source crossing."""
+    import math
+    ms, a, k, c, alpha = (law[key] for key in ("ms", "a", "k", "c", "alpha"))
+    mu0 = 4e-7*np.pi
+    feedback = alpha - int(flux)
+    def an(x):
+        x /= a
+        return ms*(x*(1/3-x*x/45) if abs(x) < .001 else 1/math.tanh(x)-1/x)
+    he = irr = source = 0.
+    branches = []
+    for target in [peak, -peak]*3 + [peak]:
+        target = target/mu0 if flux else target
+        sign = np.sign(target-source)
+        step = sign*min(a,k)/500
+        segment = [(source, irr*(1-c)+c*an(he))]
+        while sign*(target-source) > 0:
+            pin = max(0., sign*(an(he)-irr)/k)
+            middle = max(0., sign*(an(he+step/2)-(irr+step*pin/2))/k)
+            irr_next = irr + step*middle
+            m = c*an(he+step)+(1-c)*irr_next
+            end = he+step-feedback*m
+            if sign*(end-target) >= 0:
+                f = (target-(he-feedback*segment[-1][1]))/(end-(he-feedback*segment[-1][1]))
+                he += f*step
+                irr += f*(irr_next-irr)
+                segment.append((target, c*an(he)+(1-c)*irr))
+                source = target
+                break
+            he += step
+            irr = irr_next
+            source += sign*max(0., sign*(end-source))
+            segment.append((source,m))
+        branches.append(np.asarray(segment))
+    s, m = np.concatenate(branches[-2:]).T
+    return (s-m, s*mu0) if flux else (s, (s+m)*mu0)
+
+
+def loop_metrics(h,b):
+    def intercept(x,y):
+        i = np.flatnonzero(np.diff(np.signbit(x)))
+        return np.mean(np.abs(y[i]-x[i]*np.diff(y)[i]/np.diff(x)[i]))
+    return np.array([intercept(b,h),intercept(h,b),abs(np.sum((h[1:]+h[:-1])*np.diff(b)/2))])
+
+
+@pytest.mark.parametrize("law,peak", [(FOLDED,20.5), (dict(FOLDED,a=40.,k=20.),120.)])
+@pytest.mark.parametrize("flux", [False,True])
+def test_first_crossing_against_independent_march(law,peak,flux):
+    peak = .85 if flux else peak
+    h,b = independent_branches(law,peak,flux)
+    reference = loop_metrics(h,b)
+    for n in (500,2000):
+        phase = np.arange(4*n+1)/n
+        values = peak*np.sin(2*np.pi*phase)
+        result = am.magnetic_history(law,values,flux_driven=flux,resolve_jumps=True,device="cpu")
+        i = result.path_indices[-n-1]
+        np.testing.assert_allclose(loop_metrics(result.path_H[i:],result.path_B[i:]),reference,rtol=.005)
+        np.testing.assert_allclose(result.path_H[result.path_indices],result.H,atol=1e-7)
+        np.testing.assert_allclose(result.path_B[result.path_indices],result.B,atol=1e-11)
+        if not flux:
+            inv=am.magnetic_history(law,result.B,flux_driven=True,device="cpu")
+            np.testing.assert_allclose(inv.H,values,atol=.003*law["a"])
+
+
+def test_folded_winding_and_its_subcircuit():
+    es=pytest.importorskip("electronsim")
+    ring,w=ring_and_winding()
+    rom=am.wound_ring(ring,[w],device="cpu")
+    coupling=rom.core_rom["coupling"][0][0]
+    n=4000
+    time=np.arange(4*n+1)/n
+    current=20.5*np.sin(2*np.pi*time)/coupling
+    drive=dict(law=FOLDED,signals=current[:,None].tolist(),time=time.tolist(),resistance=[None])
+    wound=am.wound_ring(ring,[w],drive=drive,device="cpu")
+    local=am.magnetic_history(FOLDED,coupling*current,resolve_jumps=True,device="cpu")
+    np.testing.assert_allclose(wound.magnetization[:,0],local.M,atol=1.)
+    idx=local.path_indices[-n-1]
+    reference=loop_metrics(local.path_H[idx:],local.path_B[idx:])
+    for tau in [1e-6,2e-7]:
+        deck=am.circuits.magnetic_netlist(rom,FOLDED,branch_time=tau)
+        deck+=f"\nItest 0 p sin(0 {20.5/coupling:.16g} 1)\nXc p 0 0 0 0 wound_core\nRdc p 0 1e15\n"
+        tr=es.Circuit(deck).tran(1/n,4.,uic=True)
+        assert tr.time[-1]==pytest.approx(4.)
+        last=tr.time>=3.
+        h=20.5*np.sin(2*np.pi*tr.time[last])
+        m=FOLDED["ms"]*tr["v(xc.m0)"][last]
+        np.testing.assert_allclose(loop_metrics(h,(h+m)*4e-7*np.pi),reference,rtol=.005)
+
+    # Prescribing a voltage fixes the integral of linkage. Feed the host
+    # backward difference the exact interval-mean cosine voltage.
+    gamma=4e-7*np.pi*coupling*sum(rom.core_rom["volumes"])
+    peak_linkage=.85/(4e-7*np.pi)*gamma
+    t=np.arange(3*n+1)/n
+    voltage=np.r_[0.,peak_linkage*np.diff(np.sin(2*np.pi*t))*n]
+    drive.update(signals=voltage[:,None].tolist(),time=t.tolist(),resistance=[0.])
+    wound=am.wound_ring(ring,[w],drive=drive,device="cpu")
+    deck=am.circuits.magnetic_netlist(rom,FOLDED,branch_time=2e-7)
+    deck+=f"\nVdrive p 0 sin(0 {2*np.pi*peak_linkage} 1 0 0 90)\nXc p 0 0 0 0 wound_core\n"
+    tr=es.Circuit(deck).tran(1/n,3.,uic=True)
+    assert tr.time[-1]==pytest.approx(3.)
+    currents=wound.currents[-n:,0]
+    np.testing.assert_allclose(-np.interp(t[-n:],tr.time,tr["i(vdrive)"]),currents,atol=.005*np.max(abs(currents)))
