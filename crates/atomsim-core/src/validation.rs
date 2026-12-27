@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "tensioned-diaphragm", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
 }
 
 /// Run one case (see [`names`]).
@@ -1168,7 +1168,7 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 ]
             }
         }
-        "plate-pressure" | "membrane-modes" | "bimorph" => {
+        "plate-pressure" | "tensioned-diaphragm" | "membrane-modes" | "bimorph" => {
             let a = 200e-6f64;
             let lines = |n: usize, l: f64| (0..=n).map(|i| format!("{}", l * i as f64 / n as f64)).collect::<Vec<_>>().join(",");
             let iso = |name: &str, young: f64, nu: f64, rho: f64, more: &str| {
@@ -1205,6 +1205,25 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                         chk("plate: deflection of a clamped square under pressure", solve(&edges("uvwabc", "uvwabc"))?, 0.001_265_3 * q * a.powi(4) / d, 1e-3, "m"),
                         chk("the same simply supported", solve(&edges("uvwb", "uvwa"))?, 0.004_062_35 * q * a.powi(4) / d, 1e-3, "m"),
                     ]
+                }
+                "tensioned-diaphragm" => {
+                    // Navier sine series for D laplacian^2(w) - N laplacian(w) = p on a supported square.
+                    let (t, nu, young, stress, p) = (2e-6_f64, 0.23, 160e9, 75e6, 100.0);
+                    let d = young * t.powi(3) / (12.0 * (1.0 - nu * nu));
+                    let mut centre = 0.0;
+                    for m in (1..100).step_by(2) {
+                        for n in (1..100).step_by(2) {
+                            let wave2 = (PI / a).powi(2) * (m*m + n*n) as f64;
+                            let sign = if (m+n) % 4 == 2 { 1.0 } else { -1.0 };
+                            centre += sign * 16.0 * p / (PI.powi(2) * (m*n) as f64 * wave2 * (d*wave2 + stress*t));
+                        }
+                    }
+                    let out = run_json(&format!(
+                        r#"{{"study":{{"type":"plate","analysis":"static","x":[{g}],"y":[{g}],"layers":[{{"material":"film","thickness":{t}}}],
+                        "materials":{{{mat}}},"supports":{supports},"prestress":[{{"type":"residual_stress"}}],"loads":[{{"type":"pressure","pressure":{p}}}]}}}}"#,
+                        g = lines(12, a), mat = iso("film", young, nu, 2320.0, &format!(r#", "residual_stress":[{stress},{stress},0,0,0,0]"#)),
+                        supports = edges("uvwb", "uvwa")), dev, is_gpu)?;
+                    vec![chk("tensioned diaphragm: pressure deflection at centre", f(&out, "max_deflection"), centre, 0.002, "m")]
                 }
                 "membrane-modes" => {
                     // a film of 0.2 um under 100 MPa of tension, simply supported: plate and membrane in one formula
@@ -1480,6 +1499,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 111);
+        assert_eq!(checks, 112);
     }
 }

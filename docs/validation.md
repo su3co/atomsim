@@ -105,6 +105,7 @@ Output of `atomsim validate` on the CPU:
 | Temperature rise that buckles a beam built in at both ends | 126.5375 K | 126.5334 K | 0.003 % |
 | Plate: deflection of a clamped square under pressure | 17.27024 nm | 17.27135 nm | 0.006 % |
 | The same simply supported | 55.45347 nm | 55.45108 nm | 0.004 % |
+| Centre deflection of a tensioned diaphragm under pressure | 1.509858 nm | 1.509855 nm | 0.000 % |
 | Plate: first mode of a stretched film (plate and membrane) | 636 377.8 Hz | 636 377.7 Hz | 0.000 % |
 | Plate: curl of a bimorph (Timoshenko), corner against centre | 1.817661 um | 1.817661 um | 0.000 % |
 | Rigid connector: turn of a beam's end under a moment | 93.75000 urad | 93.75000 urad | 0.000 % |
@@ -127,7 +128,7 @@ Output of `atomsim validate` on the CPU:
 | Pressure at the surface of the foam | 191.7672 mPa | 191.7639 mPa | 0.002 % |
 | Displacement of the frame at the surface | 78.81341 nm | 78.81350 nm | 0.000 % |
 
-115 of 115 checks pass their tolerance (three are not listed: that the
+116 of 116 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).

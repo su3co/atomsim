@@ -227,12 +227,13 @@ class Plate:
         return {"type": "plate", "analysis": analysis, "x": self.x, "y": self.y, "layers": self.layers, "holes": self.holes, "supports": self.supports,
                 "materials": {k: dict(v) for k, v in self.materials.items()}, **more}
 
-    def static(self, loads):
+    def static(self, loads, prestress=()):
         """The `deflection` (nx by ny), all unknowns (`displacement`), and
         per cell the force resultants `forces` (N/m) and `moments` (N).
         Loads: `pressure`, `force`, `edge_load`, `am.Thermal`,
-        `am.ResidualStress`."""
-        return _run(self.spec("static", loads=list(loads)))
+        `am.ResidualStress`. With `prestress`, the results are the increment
+        about the membrane forces established by those preload conditions."""
+        return _run(self.spec("static", loads=list(loads), prestress=list(prestress)))
 
     def modal(self, n_modes=6, prestress=()):
         """Frequencies and deflection shapes; with `prestress`, under the

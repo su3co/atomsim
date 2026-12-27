@@ -34,3 +34,18 @@ Zhang et al. (2018) report 900 and 650 µm diaphragms, 20 µm thickness, 1 µm i
 |---|---:|---:|---:|
 | 900 µm | 17.586 | 4.8 | +266% |
 | 650 µm | 8.302 | 1.9 | +337% |
+
+## Absolute pressure on a deposited nitride diaphragm
+
+Ni et al. measured a bridge slope of 49 mV/MPa at 3.3 V on a 60 × 360 µm diaphragm. Their Table 1, Fig. 2 and fabrication steps (c)–(e) give enough information to resolve the stack and gauge footprints. This provides a second device comparison alongside the bulk silicon diaphragm above. [Ni et al., 2013, *Monolithic Composite “Pressure + Acceleration + Temperature + Infrared” Sensor*](https://doi.org/10.3390/s130101085).
+
+Run `python examples/measured_pressure_bridge.py --device cpu` with the circuits extra. Each clamped plate cell carries 1.2 µm base nitride and a 0.2 µm nitride cap. Cells on the meanders also carry 0.6 µm boron-doped polysilicon and its 0.4 µm thermal oxide. The reported modulus and Poisson ratio are 224 GPa and 0.23 for nitride and 160 GPa and 0.23 for poly. For oxide the model uses a tensile-test modulus of 64.6 GPa and Poisson ratio 0.17. [Chu et al., 2009, *Mechanical characterization of thermal SiO₂ micro-beams through tensile testing*](https://doi.org/10.1088/0960-1317/19/9/095020). [MIT thermal oxide property references](https://www.mit.edu/~6.777/matprops/sio2.htm).
+
+`Plate.static(loads, prestress=[am.ResidualStress()])` first solves the residual-stress equilibrium and then solves for the incremental displacement under pressure with the resulting geometric stiffness. The incremental membrane forces and bending moments give the longitudinal and transverse stress at the gauge midplane through the laminate constitutive matrix. Each 2 kΩ arm contributes its local sheet resistance times πₗσₗ + πₜσₜ, integrated over the four 16 × 4 µm rails and three turns. The calculation includes the unstressed part outside the clamp. The resulting four resistances drive an electronsim bridge.
+
+| Bridge slope at 3.3 V | Measured | Computed | Deviation |
+|---|---:|---:|---:|
+| Small-signal prediction with the deposited film tension | 49 mV/MPa | 48.05 mV/MPa | −1.93% |
+| Sensitivity check with only the nitride tension removed | — | 57.18 mV/MPa | — |
+
+The model assigns the reported 100 MPa deposition stress to both nitride layers. Oxide and polysilicon carry zero initial stress as their stresses are unreported. Gauge positions across the narrow span follow Fig. 2 and the stress-integration limits. Their coordinates along the long span are estimated. The model omits local release-hole plugs and contact metal. Refining the maximum cell size from 4 to 2 µm changes the slope from 48.03 to 48.01 mV/MPa.

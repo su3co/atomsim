@@ -554,8 +554,22 @@ impl Plate {
     }
 
     pub fn solve_static(&self, loads: &[PlateLoad]) -> Result<PlateStatic> {
+        self.solve_increment(loads, &self.k)
+    }
+
+    /// Displacement and resultants due to additional loads about an in-plane preload.
+    pub fn static_about(&self, loads: &[PlateLoad], preload: &[PlateLoad]) -> Result<PlateStatic> {
+        if preload.is_empty() {
+            return self.solve_static(loads);
+        }
+        let pre = self.solve_static(preload)?;
+        let stiffness = self.k.add_scaled(1.0, &self.geometric(&pre.forces), 1.0);
+        self.solve_increment(loads, &stiffness)
+    }
+
+    fn solve_increment(&self, loads: &[PlateLoad], stiffness: &Csr<f64>) -> Result<PlateStatic> {
         let (f, rise, residual) = self.load_vector(loads)?;
-        let x = Direct::spd_or_lu(&self.k).map_err(|e| anyhow!("the plate can move freely: add supports ({e})"))?.solve(&self.gather(&f));
+        let x = Direct::spd_or_lu(stiffness).map_err(|e| anyhow!("failed to factor the supported plate stiffness ({e})"))?.solve(&self.gather(&f));
         let u = self.scatter(&x);
         let (forces, moments) = self.resultants(&u, rise, residual);
         Ok(PlateStatic { u, forces, moments })
@@ -742,6 +756,25 @@ mod tests {
         assert!((tight[0] - want).abs() < 2e-4 * want, "{} vs {want}", tight[0]);
         // (the membrane alone would ring at sqrt(T / m) / (a sqrt(2)): nine tenths of this)
         assert!((tension / mass).sqrt() / (a * 2f64.sqrt()) > 0.9 * want);
+    }
+
+    #[test]
+    fn static_pressure_on_a_tensioned_strip() {
+        let (length, t, nu, sigma, p) = (100e-6, 1e-6, 0.25, 20e6, 10.0);
+        let n = 16;
+        let mut spec = square(length, n, t, nu, "clamped");
+        // Cylindrical bending: suppress transverse slope and twist at the free sides.
+        for edge in &mut spec.supports {
+            if edge.region[0][1] == edge.region[1][1] { edge.dofs = "uvbc".into(); }
+        }
+        spec.materials.get_mut("m").unwrap().residual_stress = [sigma, 0., 0., 0., 0., 0.];
+        let plate = Plate::new(&spec).unwrap();
+        let result = plate.static_about(&[PlateLoad::Pressure { region: None, pressure: p }], &[PlateLoad::ResidualStress]).unwrap();
+        let half = length / 2.0;
+        let tension = sigma * t;
+        let wave = (tension / plate.stack_summary().0).sqrt();
+        let centre = p / tension * (half.powi(2)/2.0 - half/wave * (wave*half/2.0).tanh());
+        assert!((result.u[6*((n/2)*(n+1)+n/2)+2]/centre - 1.0).abs() < 0.002);
     }
 
     #[test]

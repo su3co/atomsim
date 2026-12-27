@@ -2108,7 +2108,7 @@ fn run_structure(study: &Study) -> Result<Output> {
             let cells = |v: &[[f64; 3]]| Array { shape: vec![nx - 1, ny - 1, 3], data: v.iter().flatten().copied().collect() };
             match analysis.as_str() {
                 "static" => {
-                    let r = pl.solve_static(loads)?;
+                    let r = pl.static_about(loads, prestress)?;
                     let w: Vec<f64> = r.u.chunks(6).map(|c| c[2]).collect();
                     meta.insert("max_deflection".into(), json!(largest(&w)));
                     arrays.insert("deflection".into(), Array { shape: vec![nx, ny], data: w });

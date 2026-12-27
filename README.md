@@ -16,7 +16,7 @@ and no external solver are involved.
 ## Status
 
 What is in atomsim is validated against closed-form results: `atomsim
-validate` runs 115 checks, all within tolerance, 90 of them within 0.02 %
+validate` runs 116 checks, all within tolerance, 91 of them within 0.02 %
 ([validation](https://developer.su3labs.com/atomsim/docs/validation/)). The
 GPU backends agree with the CPU: their tests and the same checks pass on an
 NVIDIA RTX PRO 6000 (CUDA and Vulkan, one card and two as one device), an
