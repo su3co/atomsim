@@ -53,3 +53,18 @@ Rod checks use both a central-slice and whole-volume average. For L/D = 10, χ =
 For the 80-turn gapped ring the field model gives 4.099 mH against 3.705 mH from the unfringed series reluctance (+10.63%). The comparison includes fringing, leakage, discrete wires and voxelization. Halving the gap reduces the deviation to −1.50%, and removing the gap gives −10.85%. The differences cannot be assigned entirely to fringing. The air toroid includes finite pitch and wire self flux absent from the current-sheet reference. The complete tolerances and results are in the validation suite.
 
 The turn test evaluates R = 1 m, I = 1 A at z = R/2. The Helmholtz pair compares the fractional field drop between its centre and z = 0.2R. The 64-turn finite solenoid has length 2R. Its reference integrates the axial turn field along a continuous winding. [Ling, Sanny and Moebs, University Physics II, §12.4](https://openstax.org/books/university-physics-volume-2/pages/12-4-magnetic-field-of-a-current-loop) and [§12.6](https://openstax.org/books/university-physics-volume-2/pages/12-6-solenoids-and-toroids).
+
+| Validation quantity | Observed relative error | Allowed relative error |
+|---|---:|---:|
+| Sphere mean H at μr 10, 10³, 10⁵ | 4.14%, 9.59%, 9.75% | 12% each |
+| Sphere moment at the same permeabilities | 6.13%, 11.69%, 11.85% | 15% each |
+| Prolate factors, axial and transverse | 2.32%, 5.71% | 12% each |
+| Oblate factors, axial and transverse | 5.56%, 4.31% | 12% each |
+| Rod L/D 10, fluxmetric and magnetometric | 1.90%, 0.33% | 12% each |
+| Rod L/D 50, fluxmetric and magnetometric | 0.67%, 2.07% | 12% each |
+| Turn axial field and finite solenoid centre field | 0.014%, 0.021% | 0.1% each |
+| Helmholtz fractional field drop | 1.37% | 3% |
+| Coaxial-turn mutual inductance | 0.088% | 0.1% |
+| Air toroid and gapped-ring inductance | 11.86%, 10.63% | 30%, 15% |
+| Magnet pair force and uniform-field torque | 0.078%, below 10⁻⁶% | 1%, 10⁻⁶% |
+| Saturating sphere moment, low and high field | 6.39%, 1.91% | 15%, 5% |

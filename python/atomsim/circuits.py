@@ -352,7 +352,7 @@ def magnetic_netlist(result, law, name="wound_core"):
     return "\n".join(lines+[f".ends {name}", ""])
 
 
-def fluxgate_readout(result, law, frequency, peak, phase, resistance, coil_constant, slope, *, device="cpu"):
+def fluxgate_readout(result, law, frequency, peak, phase, resistance, coil_constant, slope, *, samples_per_period=1024, device="cpu"):
     """A driven three-winding fluxgate, tuned pickup, phase detector and field null.
 
     Winding order is drive, pickup, feedback. The external field points along x.
@@ -361,6 +361,9 @@ def fluxgate_readout(result, law, frequency, peak, phase, resistance, coil_const
     import electronsim as es
     if device != "cpu":
         raise ValueError("the readout runs on the host")
+    if frequency <= 0 or samples_per_period < 16:
+        raise ValueError("provide positive drive frequency and at least 16 steps per period")
+    circuit_step=1/(frequency*samples_per_period)
     mu0=4e-7*np.pi
     omega=4*np.pi*frequency
     l=np.asarray(result.core_rom["air_inductance"])
@@ -402,7 +405,7 @@ Cint integ 0 1
 Rint integ 0 1e10
 """ + comp
     def simulate(net, duration):
-        tr=es.Circuit(net).tran(1/(frequency*128),duration,uic=True)
+        tr=es.Circuit(net).tran(circuit_step,duration,uic=True)
         if tr.time[-1] < duration*(1-1e-8):
             raise RuntimeError("fluxgate circuit stopped before the requested time")
         return tr
@@ -448,7 +451,7 @@ Rint integ 0 1e10
                 tuned_noise=np.linalg.norm([winding,tuned_amp,5e-12]),scale=measured_scale,range=rail/abs(scale),
                 bandwidth=bandwidth,linearity=linearity,step_5ut=u5,amp_noise=amp,winding_noise=winding,
                 noise_1hz=np.linalg.norm([amp,winding,5e-12]),noise_white=np.linalg.norm([amp,winding,2e-12]),
-                netlist=deck(0.,closed=True,field_step=5e-6)+".tran 5u 65m uic\n.end\n")
+                netlist=deck(0.,closed=True,field_step=5e-6)+f".tran {circuit_step:.13g} 65m uic\n.end\n")
 
 
 def amr_netlist(arms, supply, gain=100., frequency=1000., temperature=300.):
