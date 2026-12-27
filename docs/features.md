@@ -20,10 +20,9 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 | Capability | Quantities |
 |---|---|
 | [Open-space magnetostatics](modules/magnetostatics.md) | Total H, B and M, tensor permeability, saturation, permanent magnets, wire paths, winding linkage and biased inductance matrices, force and torque |
-
 | [Wound cores](modules/magnetic-cores.md) | Local field- or flux-driven hysteresis, tape loss, sector and voxel reductions, multiport circuit and transient |
-
 | [Fluxgate](modules/fluxgate.md) | Pickup trace and spectrum, readout, compensation and noise budget |
+| [Permalloy bridge](modules/amr.md) | Single-domain rotation, strap fields, switching, noise and bridge readout |
 
 ## Structural mechanics
 

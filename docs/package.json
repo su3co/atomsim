@@ -20,6 +20,7 @@
     ]},
     {"id": "sensors", "title": "Sensors", "pages": [
       {"file": "docs/modules/fluxgate.md", "title": "Fluxgate magnetometer", "summary": "Ribbon core, second harmonic, tuned pickup, feedback and noise."},
+      {"file": "docs/modules/amr.md", "title": "Permalloy bridge", "summary": "Strip magnetization, current straps, offset cancellation and intrinsic noise."},
       {"file": "docs/modules/magnetic-cores.md", "title": "Wound cores in time", "summary": "Local hysteresis, lamination loss and field-derived multiwinding circuits."},
       {"file": "docs/modules/magnetostatics.md", "title": "Magnetostatics", "summary": "Free-space fields, magnetic materials, wound cores, inductance and force."},
       {"file": "docs/modules/resonator-losses.md", "title": "Losses and noise in circuit models", "summary": "The loss budget of each mode, package pressure and temperature, and thermal motion in the circuit."},

@@ -449,3 +449,26 @@ Rint integ 0 1e10
                 bandwidth=bandwidth,linearity=linearity,step_5ut=u5,amp_noise=amp,winding_noise=winding,
                 noise_1hz=np.linalg.norm([amp,winding,5e-12]),noise_white=np.linalg.norm([amp,winding,2e-12]),
                 netlist=deck(0.,closed=True,field_step=5e-6)+".tran 5u 65m uic\n.end\n")
+
+
+def amr_netlist(arms, supply, gain=100., frequency=1000., temperature=300.):
+    """Four bridge arms switched between solved set and reset states, with synchronous readout.
+
+    The two rows give the four resistances in ohms after the respective strap pulses.
+    Read v(out) for the amplified right-minus-left voltage and v(demod) after reversal.
+    """
+    states = np.asarray(arms, dtype=float)
+    if states.shape != (2, 4) or np.any(states <= 0) or not np.isfinite(states).all():
+        raise ValueError("provide two four-arm resistance states in ohms")
+    if not np.isfinite(frequency) or frequency <= 0:
+        raise ValueError("flip frequency must be positive")
+    deck = pressure_bridge_netlist(states[0], supply, gain, temperature)
+    port = (("exc","left"), ("left","0"), ("exc","right"), ("right","0"))
+    period = 1 / frequency
+    lines = ["* Switched permalloy bridge and synchronous detector",
+             f"Vflip flip 0 pulse(0 1 {period/2} {period*1e-5} {period*1e-5} {period/2-period*1e-5} {period})"]
+    for i, (a,b) in enumerate(port):
+        lines.append(f"Barm{i} {a} {b} I = v({a},{b})/({states[0,i]:.14g}+({states[1,i]-states[0,i]:.14g})*v(flip))")
+    lines.extend(line for line in deck.splitlines() if not line.startswith(("*","Ra ","Rb ","Rc ","Rd ")))
+    lines.append("Bdemod demod 0 V = (2*v(flip)-1)*v(out)")
+    return "\n".join(lines) + "\n"

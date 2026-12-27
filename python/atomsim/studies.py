@@ -812,6 +812,16 @@ def _standalone_model():
     return {"grid": {"x": [], "y": [], "z": []}, "bodies": []}
 
 
+def amr(strip, bridge, fields, *, straps=(), currents=(), device="cpu"):
+    """Follow the magnetization minimum of an in-plane barber-pole strip bridge.
+
+    Supply applied B in tesla in field-history order, strip dimensions in metres
+    (length x, width y, thickness z), and optional strap currents in amperes.
+    """
+    return run(_standalone_model(), dict(type="amr",strip=strip,bridge=bridge,fields=[list(b) for b in fields],
+                                         straps=list(straps),currents=[list(i) for i in currents]),device)
+
+
 def fluxgate(ring, windings, law, *, fields, frequency, peak, samples=256, periods=4,
              imbalance=0., shock=0., feedback_current=0., device="cpu"):
     """Current-driven ring, open pickup, dc external field along x (T).
