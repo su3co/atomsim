@@ -128,7 +128,7 @@ fn summary(out: &Output) {
     if let Some(obj) = out.meta.as_object() {
         for (k, v) in obj {
             if k == "grid" {
-                println!("grid: {} nodes", v["nodes"]);
+                if let Some(nodes) = v.get("nodes") { println!("grid: {nodes} nodes"); }
                 continue;
             }
             let s = v.to_string();
@@ -157,8 +157,11 @@ fn run(args: &[String]) -> Result<()> {
     let out = atomsim_core::run::run(&spec, &dev, gpu)?;
     summary(&out);
     let dir = opt(args, "--out").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::Path::new(path).with_extension(""));
-    let grid = atomsim_core::Model::build(&spec.model)?.grid;
-    atomsim_core::io::write_output(&dir, &out, &grid)?;
+    let grid = match &spec.model.grid {
+        atomsim_core::model::GridSpec::Lines { x, y, z } if x.is_empty() && y.is_empty() && z.is_empty() => None,
+        _ => Some(atomsim_core::Model::build(&spec.model)?.grid),
+    };
+    atomsim_core::io::write_output(&dir, &out, grid.as_ref())?;
     println!("wrote {} ({:.2} s)", dir.display(), t0.elapsed().as_secs_f64());
     Ok(())
 }
@@ -289,6 +292,28 @@ mod tests {
 
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn writes_feedback_search_coil_without_spatial_fields() {
+        let dir = std::env::temp_dir().join(format!("atomsim-feedback-cli-{}", std::process::id()));
+        let path = dir.join("study.json");
+        let results = dir.join("output");
+        std::fs::create_dir_all(&results).unwrap();
+        std::fs::write(results.join("fields.vtk"), "old spatial grid").unwrap();
+        let spec = serde_json::json!({
+            "model":{"grid":{"x":[],"y":[],"z":[]},"bodies":[]},
+            "study":{"type":"search_coil","frequencies":[1./std::f64::consts::TAU],
+                "coil":{"area":3.,"resistance":2.,"inductance":4.,"capacitance":0.25,"load":4.,
+                    "temperature":300.,"voltage_noise":0.,"current_noise":0.,
+                    "feedback":{"gain":4.,"resistance":2.,"inductance":2.,"mutual":2.,"area":1.}}}
+        });
+        std::fs::write(&path, spec.to_string()).unwrap();
+        run(&[path.display().to_string(), "--device".into(), "cpu".into(), "--out".into(), results.display().to_string()]).unwrap();
+        let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(results.join("meta.json")).unwrap()).unwrap();
+        assert!((meta["transfer"][0][0].as_f64().unwrap()-164./85.).abs()<1e-12);
+        assert!(!results.join("fields.vtk").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -27,14 +27,23 @@ pub fn write_npy(path: &Path, a: &Array) -> Result<()> {
 }
 
 /// Write the results of a study into a folder: `meta.json`, one `.npy` per
-/// array, and `fields.vtk` with every nodal and element field.
-pub fn write_output(dir: &Path, out: &Output, grid: &Grid) -> Result<()> {
+/// array, and, for spatial grids, `fields.vtk` with every nodal and element field.
+pub fn write_output<'a>(dir: &Path, out: &Output, grid: impl Into<Option<&'a Grid>>) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     std::fs::write(dir.join("meta.json"), serde_json::to_string_pretty(&out.meta)?)?;
     for (name, a) in &out.arrays {
         write_npy(&dir.join(format!("{name}.npy")), a)?;
     }
-    write_vtk(&dir.join("fields.vtk"), out, grid)
+    let vtk = dir.join("fields.vtk");
+    if let Some(grid) = grid.into() {
+        return write_vtk(&vtk, out, grid);
+    }
+    // A reused output directory may hold a field file from a spatial run.
+    match std::fs::remove_file(vtk) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Write the nodal and element fields of an output as a legacy VTK

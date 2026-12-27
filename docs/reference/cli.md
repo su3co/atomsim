@@ -41,3 +41,5 @@ command does not have, an option without its value. Nothing runs then.
 `validate` runs on the CPU unless a device is named. `ATOMSIM_WORKER` is
 the command of a worker when it is not `atomsim` on the path, `ATOMSIM_SSH`
 the command that reaches another machine (default `ssh -o BatchMode=yes`).
+
+Standalone winding and sensor studies use empty grid axes. `atomsim run` saves their metadata and any arrays in the output folder. A VTK field file is produced for a spatial grid.
