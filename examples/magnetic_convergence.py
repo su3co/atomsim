@@ -6,12 +6,13 @@ import numpy as np
 import atomsim as am
 
 
-def measure(shape, aspect, n, nz, padding, device, exterior_scale=6.):
+def measure(shape, aspect, n, nz, padding, device, exterior_scale=6., chi=None):
     half = np.array([1., 1., aspect])
     axes = [(np.arange(-padding, count+padding+1)*2/count-1)*rad
             for count, rad in zip([n, n, nz], half)]
     body = am.Sphere([0, 0, 0], 1) if shape == "sphere" else am.Cylinder([0, 0], 1, [-aspect, aspect])
-    chi = 10000. if shape == "rod" and aspect == 10 else 100000.
+    if chi is None:
+        chi = 10000. if shape == "rod" and aspect == 10 else 100000.
     model = {"grid": {k: x.tolist() for k, x in zip("xyz", axes)},
              "materials": {"core": {"magnetic": {"permeability": chi+1}}},
              "bodies": [dict(body, material="core")]}
@@ -63,6 +64,11 @@ if __name__ == "__main__":
             for n, nz, pad in [(10, 101, 4), (12, 129, 8), (16, 161, 8), (20, 201, 10)]:
                 values = measure("rod", aspect, n, nz, pad, args.device)
                 print("rod", aspect, n, nz, pad, *["%.8g" % x for x in values], flush=True)
+        # The later two-dimensional table has no entry at χ = 100,000
+        # for this aspect ratio. Also compare at its tabulated χ = 999.
+        for chi in [100000., 999., 1e8]:
+            values = measure("rod", 50, 24, 241, 12, args.device, chi=chi)
+            print(f"rod 50 24 241 12 (chi={chi:g})", *["%.8g" % x for x in values], flush=True)
     else:
         print("shape L/D transverse axial exterior_spans mean_Hz(A/m) moment(A m²) Nm Nmid")
         for shape, aspect in [("sphere", 1), ("rod", 10), ("rod", 50)]:
