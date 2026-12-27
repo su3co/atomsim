@@ -482,3 +482,9 @@ Run `python examples/four_detector_horizon.py --device cpu` for the [four-detect
 [Wound ring](../../examples/wound_ring.py) compares a nanocrystalline loop, estimates tape losses and exports a dynamic transformer subcircuit.
 
 [Fluxgate](../../examples/fluxgate.py) saves field-dependent waveforms and spectra and writes the compensated magnetometer circuit.
+
+[AMR bridge](../../examples/amr_bridge.py) compares the KMZ 1020 A with the strip calculation and writes a switched instrumentation-amplifier netlist.
+
+[Satellite magnetometer](../../examples/satellite_magnetometer.py) calibrates three digitized AMR axes over temperature and computes the separation required from a continuously driven torquer.
+
+[Search coil](../../examples/search_coil.py) compares a rod's predicted resonance and noise spectrum with a measured instrument. [Resonant magnetometer](../../examples/resonant_magnetometer.py) uses the mechanical reduced model to estimate capacitive response and Brownian field noise.

@@ -7,6 +7,19 @@ and returns the study as the file the command line runs
 (`am.modal(..., device="spec").save("study.json")`), for a queue, another
 machine or a program that runs atomsim for you.
 
+## Magnetics
+
+`am.magnetostatic` takes magnetic material laws, an applied field and winding paths on a rectilinear grid. For example, a cube with relative permeability 100 can be excited by a current loop.
+
+```python
+model = am.Model(cell=0.001)
+model.add(am.Box([-0.001]*3, [0.001]*3), am.Material("core", magnetic={"permeability": 100}))
+coil = dict(paths=[am.magnetics.circle([0, 0, 0], 0.003)], turns=8, wire_radius=0.0001, current=0.1)
+field = am.magnetostatic(model, applied=[0, 0, 1], windings=[coil], device="cpu")
+```
+
+Field and flux histories are available through `am.magnetic_history`, `am.wound_core` and `am.wound_ring`. The sensor studies are `am.fluxgate`, `am.amr`, `am.magnetic_head` and `am.search_coil`. A mechanical ROM can include Lorentz drive and a capacitive pickup. Each study also accepts a JSON specification through the CLI. [Field studies](../modules/magnetostatics.md), [winding circuits](../modules/magnetic-cores.md), [sensor examples](examples.md).
+
 ## Solid mechanics
 
 ### Static

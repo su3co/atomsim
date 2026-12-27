@@ -2,7 +2,6 @@
 import argparse
 from pathlib import Path
 import numpy as np
-import electronsim as es
 import atomsim as am
 
 MU0 = 4e-7*np.pi
@@ -12,6 +11,7 @@ BRIDGE = dict(supply=5.,temperature=293.15,noise_frequency=1.)
 
 
 def run(device, netlist=None):
+    import electronsim as es
     def solve(b, strip=STRIP, bridge=BRIDGE, **kw):
         return am.amr(strip,bridge,b,device=device,**kw)
     def slope(strip=STRIP, easy=0.):
@@ -48,7 +48,7 @@ def run(device, netlist=None):
             currents=[[pulse,0],[0,0],[-pulse,0],[0,0]])
     deck=am.circuits.amr_netlist(np.asarray(r.arms)[[1,3]],BRIDGE['supply'])
     if netlist:
-        Path(netlist).write_text(deck)
+        Path(netlist).write_text(deck+".tran 1u 4m\n.end\n")
     tr=es.Circuit(deck).tran(1e-6,.004)
     sample=[.00325,.00375]
     raw=np.interp(sample,tr.time,tr['v(out)'])

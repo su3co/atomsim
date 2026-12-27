@@ -16,6 +16,7 @@ thiserror.workspace = true
 num-complex.workspace = true
 log.workspace = true
 faer.workspace = true
+rustfft = "6.4.1"
 
 [dev-dependencies]
 approx = "0.5"

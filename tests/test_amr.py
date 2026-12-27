@@ -1,9 +1,10 @@
 import atomsim as am
-import electronsim as es
+import pytest
 import numpy as np
 
 
 def test_flipping_removes_static_bridge_offset():
+    es=pytest.importorskip("electronsim")
     strip=dict(size=[770e-6,20e-6,50e-9],ms=8e5,induced_field=600.,r0=1700.,
                delta_r=25.,carrier_density=8.5e28,strips_per_arm=16,hooge=.016)
     bridge=dict(supply=3.,temperature=295.,noise_frequency=1.,mismatch=[.002,0,0,0])

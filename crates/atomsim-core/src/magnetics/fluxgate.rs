@@ -15,10 +15,16 @@ pub struct Excitation {
 }
 pub fn spectrum(values:&[f64])->Vec<Complex64> {
     let n=values.len();
-    (0..=n/2).map(|k| {
-        let scale=if k==0 || (2*k==n) {1.} else {2.};
-        (0..n).map(|j|Complex64::from_polar(values[j],-TAU*(j*k) as f64/n as f64)).sum::<Complex64>()*scale/n as f64
-    }).collect()
+    if n==0 { return vec![]; }
+    let mut bins:Vec<_>=values.iter().map(|&x|Complex64::new(x,0.)).collect();
+    let fft=rustfft::FftPlanner::new().plan_fft_forward(n);
+    fft.process(&mut bins);
+    bins.truncate(n/2+1);
+    for (k,bin) in bins.iter_mut().enumerate() {
+        let scale=if k==0 || 2*k==n {1.} else {2.};
+        *bin*=scale/n as f64;
+    }
+    bins
 }
 pub struct Acquisition {
     pub pickup:Vec<f64>, pub spectra:Vec<f64>, pub saturation:Vec<f64>,

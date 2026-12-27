@@ -12,7 +12,7 @@ def metrics(h, b):
     def crossings(x, y):
         i = np.flatnonzero(x[:-1]*x[1:] < 0)
         return np.mean(np.abs(y[i] - x[i]*(y[i+1]-y[i])/(x[i+1]-x[i])))
-    return crossings(b,h), crossings(h+1e-14,b), abs(np.trapezoid(h,b))
+    return crossings(b,h), crossings(h+1e-14,b), abs(np.sum((h[1:]+h[:-1])*np.diff(b)/2))
 
 
 def circuit_geometry(device):
