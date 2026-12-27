@@ -1,6 +1,6 @@
 # Examples
 
-Twenty scripts in `examples/`. Each prints its results next to a
+Twenty-four scripts in `examples/`. Each prints its results next to a
 closed-form value where there is one; the test suite runs all of them. The
 numbers below are the output of the scripts on a CPU.
 
@@ -468,3 +468,5 @@ Run `python examples/measured_pressure_bridge.py --device cpu` to compare the [d
 Run `python examples/measured_thermopile_strip.py --device cpu` for the [vacuum strip thermopile](../modules/thermopile.md), with separate electrical and optical responsivity measurements.
 
 Run `python examples/measured_birdbath_gyroscope.py --device cpu` with SciPy for the [whole-angle gyroscope](../modules/vibratory-gyroscope.md) resonance and turntable scale factor.
+
+Run `python examples/measured_accelerometer_array.py --device cpu` for the [perforated SOI array](../modules/comb-accelerometer.md), including separate changes to the etched gaps, beam section and rotor slots.

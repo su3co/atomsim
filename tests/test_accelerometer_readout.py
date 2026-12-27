@@ -27,3 +27,32 @@ def test_literature_comparison_uses_measured_references():
     frequency,sensitivity = acc.published()
     assert (frequency[2],sensitivity[2]) == (2050.,5.4)
     assert frequency[1]>0 and sensitivity[1]>0
+
+
+def test_perforated_array_and_etched_sidewalls():
+    """Matsui et al., A sub-micron-gap SOI capacitive accelerometer array utilizing
+    size effect (2015), Figs. 7–9. https://engineering.purdue.edu/oxidemems/conferences/transducers2015/PDFs/Papers/556_5028.pdf
+    Spring profile: Matsui and Tsuchiya (2016), Kyoto report F-15-KT-0094, Fig. 3b.
+    """
+    import numpy as np
+    import measured_accelerometer_array as array
+
+    rect = array.spring_section(np.array([.3, .3]))
+    assert rect["iz"] == pytest.approx(5*.3**3*1e-24/12, rel=1e-12, abs=0)
+    assert rect["iy"] == pytest.approx(.3*5**3*1e-24/12, rel=1e-12, abs=0)
+    depth = np.linspace(0, 1, 4001)
+    near, far = (np.interp(depth, np.linspace(0, 1, len(gap)), gap)
+                 for gap in (array.NEAR_GAP, array.FAR_GAP))
+    gradient = array.EPS*5*25*200*np.trapezoid(16/near**2-15/far**2, depth)
+    assert array.capacitance_gradient(True) == pytest.approx(gradient, rel=1e-6)
+
+    frequency, slope = array.figures(device="cpu")
+    assert slope == pytest.approx(.99, rel=.2)
+    # Single-mode consistency of the separately assembled static and modal studies.
+    modal_slope = array.G*array.capacitance_gradient(True)*1e15/(2*np.pi*frequency*1000)**2
+    assert slope == pytest.approx(modal_slope, rel=.01)
+    etched_frequency, etched_slope = array.figures(profiled_spring=True, device="cpu")
+    assert etched_frequency < frequency
+    assert etched_slope > slope
+    filled_frequency, _ = array.figures(perforated=False, device="cpu")
+    assert filled_frequency < frequency

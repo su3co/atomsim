@@ -1,0 +1,98 @@
+"""Matsui et al., Transducers 2015, eqs. (2–5) and Figs. 6–9."""
+import numpy as np
+
+import atomsim as am
+from _common import device, table
+
+UM = 1e-6
+FINGERS = 16
+HEIGHT = 5.0  # µm
+RHO = 2329.0  # kg/m³, crystalline silicon
+G = 9.80665
+EPS = 8.8541878128e-12
+
+# Nine equally spaced depths, from top to bottom. Scale bars in source figures.
+# Conference paper Fig. 7b, two adjacent near and far gaps, 38 pixels/µm.
+NEAR_GAP = np.array([16, 22.5, 24, 24.5, 24.5, 24.5, 25, 24.5, 26])/38
+FAR_GAP = np.array([42, 48, 50.5, 50.5, 51, 51, 51, 52, 55])/38
+# Process report F-15-KT-0094 Fig. 3b, two adjacent spring legs, 41 pixels/µm.
+SPRING_WIDTH = np.array([17, 8.5, 7.5, 7, 7.5, 7, 7, 7, 6])/41
+
+
+def rotor_area(perforated):
+    """Area in µm² of the backbone, both finger banks and the release slots."""
+    backbone = 71 * 20
+    fingers = 2 * FINGERS * 25 * 1.8
+    slots = 6 * 7 * 10.2 * .8 if perforated else 0.
+    return backbone + fingers - slots
+
+
+def spring_section(width):
+    """Integrate the area and centroidal inertias of a symmetric tapered section."""
+    # Three-point Gauss integration on each linear portion is exact through degree 5.
+    u, weights = np.polynomial.legendre.leggauss(3)
+    dz = HEIGHT * UM / (len(width) - 1)
+    z = dz * (np.arange(len(width)-1)[:, None] + (u+1)/2)
+    w = UM * (width[:-1, None] + np.diff(width)[:, None] * (u+1)/2)
+    da = weights * dz/2 * w
+    area = da.sum()
+    centroid = (z * da).sum()/area
+    iz = (w**2 * da).sum()/12
+    # Torsion is decoupled from the in-plane mode. Use the narrow-strip limit.
+    return dict(area=area, iy=((z-centroid)**2 * da).sum(), iz=iz, j=4*iz)
+
+
+def capacitance_gradient(profiled):
+    """Array differential dC/dx in F/m, using the sidewalls in eq. (2)."""
+    def mean_inverse_square(width):
+        # Integral over normalized depth when the gap interpolates linearly.
+        return np.mean(1/(width[:-1] * width[1:]))
+    near = mean_inverse_square(NEAR_GAP) if profiled else 1/.5**2
+    far = mean_inverse_square(FAR_GAP) if profiled else 1/1.2**2
+    return 100 * 2 * EPS * HEIGHT * 25 * (FINGERS*near - (FINGERS-1)*far)
+
+
+def figures(perforated=True, profiled_gap=True, profiled_spring=False, device="cpu"):
+    """Return the in-plane pole in kHz and the quasistatic array slope in fF/g."""
+    if device not in ("auto", "cpu"):
+        raise ValueError("this frame study uses the CPU")
+    # E along <110>. Poisson's ratio does not enter the in-plane bending problem.
+    silicon = am.Material("device silicon", young=169e9, density=RHO, poisson=.22)
+    frame = am.Frame(silicon, shear=False)
+    mass = rotor_area(perforated) * HEIGHT * UM**3 * RHO
+    centre = frame.node(0, 0)
+    frame.mass(centre, mass)
+    # Reflection symmetry decouples translation along x from other rotor DOFs.
+    frame.fix(centre, "yzabc")
+    width = SPRING_WIDTH if profiled_spring else np.array([.3, .3])
+    section = spring_section(width)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            x = sx * 35.5
+            pts = [(x+sx*1.4, sy*10), (x+sx*1.4, sy*35), (x, sy*35), (x, sy*10)]
+            nodes = [frame.node(px*UM, py*UM) for px, py in pts]
+            for start, end in zip(nodes, nodes[1:]):
+                frame.line(start, end, 6, section=section)
+            frame.fix(nodes[0])
+            frame.link(centre, nodes[-1])
+    displacement = frame.static([am.Acceleration([G, 0, 0])]).displacement[centre, 0]
+    frequency = frame.modal(1).frequencies[0]
+    return frequency/1000, abs(displacement) * capacitance_gradient(profiled_gap) * 1e15
+
+
+if __name__ == "__main__":
+    dev = device()
+    rows = []
+    for name, settings, measured in [
+        ("etched gaps, reported spring width", {}, (60., .99)),
+        ("mask gaps", dict(profiled_gap=False), (None, None)),
+        ("SEM spring section", dict(profiled_spring=True), (None, None)),
+        ("filled slots", dict(perforated=False), (None, None)),
+    ]:
+        frequency, sensitivity = figures(device=dev, **settings)
+        rows.extend([(name+" resonance", frequency, measured[0], "kHz"),
+                     (name+" array slope", sensitivity, measured[1], "fF/g")])
+    # Consistency check only: substitute the reported peak in the single-mode limit.
+    conditional = G / (2*np.pi*60e3)**2 * capacitance_gradient(True) * 1e15
+    rows.append(("array slope conditional on measured peak", conditional, .99, "fF/g"))
+    table("Matsui et al. 10 by 10 accelerometer array at 20 °C", rows)

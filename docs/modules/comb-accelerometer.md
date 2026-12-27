@@ -28,3 +28,24 @@ The separate calculation uses Li et al.'s Table 2 dimensions, two guided beams, 
 | Differential capacitance scale | 12.01 fF/g | 5.4 fF/g | +122% |
 
 J. Li et al. (2024), *A Micromachined Silicon-on-Glass Accelerometer with an Optimized Comb Finger Gap Arrangement*, Tables 2 and 4. [Article](https://doi.org/10.3390/mi15091173).
+
+## Perforated SOI array
+
+Matsui et al. measured a 10 × 10 array at 20 °C using a 20 Hz shaker and a switched-capacitor readout. The paper also identifies a peak near 60 kHz in the zero-g noise spectrum. Its separate design estimates are 51.9 kHz and 1.05 fF/g. The example compares against the experiment. [Matsui et al. (2015), *A sub-micron-gap SOI capacitive accelerometer array utilizing size effect*, Table 2 and Figs. 6–9](https://engineering.purdue.edu/oxidemems/conferences/transducers2015/PDFs/Papers/556_5028.pdf).
+
+| Quantity | Measured | Computed with etched gaps and reported spring width | Difference |
+|---|---:|---:|---:|
+| Axial resonance | ≈60 kHz | 48.10 kHz | −19.84% |
+| Differential capacitance slope, complete array | 0.99 fF/g | 0.7932 fF/g | −19.88% |
+
+The layout approximation has a 71 × 20 µm backbone, six columns of seven 10.2 × 0.8 µm release slots, and two rows of sixteen 25 × 1.8 µm moving fingers. Four U-shaped springs carry the rotor. Each has two 25 µm legs, a 1.4 µm return and a 5 µm SOI device layer. The backbone, slots and return dimensions are estimates from the figures. The 2016 design paper confirms a 0.3 µm spring width and 25 µm beam length. The frame includes the inertia of each beam. It assumes single-crystal silicon beams along ⟨110⟩ with Young’s modulus 169 GPa and density 2329 kg/m³. [Tsuchiya et al. (2016), Table 1](https://doi.org/10.1299/jsmemecj.2016.J2210106), [Hopcroft, Nix and Kenny (2010), *What is the Young’s Modulus of Silicon?*](https://doi.org/10.1109/JMEMS.2009.2039697), [Ioffe Institute, silicon at 300 K](https://www.ioffe.ru/SVA/NSM/Semicond/Si/basic.html).
+
+The array slope is the static displacement per g times the differential gradient. For sidewall length ℓ, electrode height h and N moving fingers in each bank, the gradient is 100 × 2ε₀ℓh [N⟨1/d₁²⟩ − (N−1)⟨1/d₂²⟩]. Angle brackets average over the height. The example samples the gaps in Fig. 7b at nine equally spaced depths and integrates a linear gap between adjacent samples. The widths come from the mean of two adjacent periods using the 1 µm scale bar. Finite finger ends, fringing above and below the layer, and variability among the hundred units are omitted.
+
+| One change from the model above | Frequency (kHz) | Slope (fF/g) |
+|---|---:|---:|
+| Replace etched gaps with 0.5 and 1.2 µm mask values | 48.10 | 1.278 |
+| Replace the rectangular spring section with its SEM outline | 27.70 | 2.388 |
+| Fill the rotor release slots | 45.15 | 0.900 |
+
+The spring comparison integrates area and bending inertia across the apparent widths of two legs in Fig. 3b of the process report. The image does not identify the die used in the shaker test. The etched gaps explain the decrease from the mask slope. Resolving the spring taper or filling the slots reduces the predicted resonance, increasing the frequency discrepancy. Substituting the measured 60 kHz peak into the single-mode displacement g/(2πf)² gives 0.5078 fF/g with these gaps. That conditional check shows that a change in spring stiffness alone cannot reproduce both observations in this sidewall model. The frequency gate remains open. [Matsui and Tsuchiya (2016), *SOI capacitive accelerometer using 10×10 arrayed sensors of 80 µm×80 µm*, Fig. 3b](https://nsn.kyoto-u.ac.jp/system/reports/readfile/F-15-KT-0094_2_2016-04-25_15_20_33.pdf).

@@ -23,6 +23,7 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 | [Deposited pressure diaphragm](modules/pressure-readout.md) | Tension-stiffened laminate with patterned gauges and an absolute-pressure bridge compared with measured sensitivity |
 | [Vacuum strip thermopile](modules/thermopile.md) | Electrical and blackbody responsivity with patterned telluride legs, radiative losses and thin-film absorption |
 | [Whole-angle gyroscope](modules/vibratory-gyroscope.md) | Measured shell dimensions, wineglass frequency and angle reconstruction with sixteen electrodes |
+| [Perforated SOI accelerometer](modules/comb-accelerometer.md) | U-shaped suspension, perforated proof mass and differential capacitance from etched electrode profiles |
 | [Pressure readouts](modules/pressure-readout.md) | Four-implant bridge, dopant and temperature scaling, pressure resolution, finite-strain diaphragm contact and capacitive readout |
 | [Differential accelerometer](modules/comb-accelerometer.md) | Polygon combs, three-axis capacitance sensitivity, modulated readout and thermal noise |
 | [Vibratory gyroscope](modules/vibratory-gyroscope.md) | Planar pickup matrix, regulated drive, rate and quadrature, noise budget, temperature drift, mode matching and overlapping Allan deviation |
