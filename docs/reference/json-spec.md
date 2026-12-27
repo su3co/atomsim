@@ -55,7 +55,7 @@ e-matrix), `conductor`, `conductivity`, `thermal_conductivity`,
 `heat_capacity`, `expansion` (three values), `loss_factor`, `residual_stress`
 (six values), `sound_speed`, `viscosity`, `dielectric_loss`, `piezo_loss`,
 `tc_stiffness` (two values), `tc_resistivity`, `tc_thermal_conductivity`,
-`emissivity`, `phase_change` (melting temperature, latent heat, half width
+`seebeck` (V/K at 293.15 K and slope in V/K²), `emissivity`, `phase_change` (melting temperature, latent heat, half width
 of the melting range), `heat_ratio`, `narrow`, `porous`, `electrostriction`
 (two values), `ferroelectric`, `piezoresistive` (6 x 6), `plasticity`,
 `hyperelastic`, `viscoelastic` (pairs of share and time), `creep`, `fatigue`,
@@ -93,6 +93,7 @@ optional.
 | `thermal` | `bcs`, `dt`, `steps`, `probes`, `initial` (0), `reference` (293.15: the absolute temperature of the study's zero), `velocity` (three components: the material moves through the grid) |
 | `flow` | `bcs` (`type`: `pressure` (`region`, `face`, `value`), `velocity` (`region`, `value`), `slip` (`region`, `face`)), `fixed`, `loads`, `two_way` (false), `heat` (thermal conditions) |
 | `thermoviscous` | `bcs` (as for `flow`), `freqs`, `probes`, `fields` |
+| `thermoelectric` | `terminals` (driven or floating), `bcs` (absolute kelvin), optional `dt` in seconds, `steps` (1), `initial` (293.15 K). [Transport equations](../modules/thermopile.md) |
 | `joule` | `terminals`, `bcs`, `fixed`, `reference` |
 | `acoustic` | `analysis` (`modal`, `harmonic`, `transient`), `bcs`, `n_modes`, `freqs`, `structure`, `fixed`, `loads`, `damping`, `probes`, `fields`; for `harmonic`: `pml` (`{"thickness": [[lo, hi]] * 3, "strength": 6}`), `flow` (three components), `far_field` (`{"surface": region, "points": [...], "baffle": ["z", 0]}`); for `transient`: `signal`, `dt`, `steps` or `duration`, `snapshots` |
 | `rays` | `sources` (`{"origin", "count", "directions", "axis", "half_angle"}`), `receivers` (`{"center", "radius"}`), `max_time`, `absorption` (0), `speed_gradient`, `min_power` (1e-6), `paths` (false) |
