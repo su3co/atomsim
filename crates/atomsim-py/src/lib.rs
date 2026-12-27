@@ -116,10 +116,29 @@ fn command(py: Python<'_>, args: Vec<String>) -> i32 {
     py.detach(|| atomsim_cli::run_command(&args))
 }
 
+/// Frequencies and Coriolis projection from a quadratic meridional mesh.
+#[pyfunction]
+fn harmonic_shell(py: Python<'_>, points: Vec<[f64;2]>, fixed: Vec<usize>, harmonic: usize, young: f64, poisson: f64, density: f64) -> PyResult<[f64;3]> {
+    py.detach(move || atomsim_core::revolution::harmonic(&points,&fixed,harmonic,young,poisson,density)).map_err(err)
+}
+
+#[pyfunction]
+fn film_absorptance(wavelength: Vec<f64>, indices: Vec<Vec<[f64;2]>>, thickness: Vec<f64>, sheets: Vec<f64>, mu: f64, tm: bool) -> PyResult<Vec<f64>> {
+    if indices.len()!=thickness.len() || indices.iter().any(|n| n.len()!=wavelength.len()) {
+        return Err(PyValueError::new_err("each layer needs an index for every wavelength"));
+    }
+    wavelength.iter().enumerate().map(|(i,w)| {
+        let layers: Vec<_> = indices.iter().zip(&thickness).map(|(n,d)| (atomsim_core::film_optics::Index::new(n[i][0],n[i][1]),*d)).collect();
+        atomsim_core::film_optics::absorptance(*w,&layers,&sheets,mu,tm).map_err(err)
+    }).collect()
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("cuda", cfg!(feature = "cuda"))?;
+    m.add_function(wrap_pyfunction!(film_absorptance, m)?)?;
+    m.add_function(wrap_pyfunction!(harmonic_shell, m)?)?;
     m.add_function(wrap_pyfunction!(run, m)?)?;
     m.add_function(wrap_pyfunction!(devices_list, m)?)?;
     m.add_function(wrap_pyfunction!(library_material, m)?)?;

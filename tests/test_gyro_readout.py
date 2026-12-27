@@ -72,10 +72,23 @@ def test_birdbath_pair_and_angular_gain():
     """Woo et al. (2014), Whole-angle-mode micromachined fused-silica birdbath
     resonator gyroscope, https://engineering.purdue.edu/oxidemems/conferences/mems2014/PDFs/Papers/006_0714.pdf .
     """
-    pytest.importorskip("scipy")
     from measured_birdbath_gyroscope import electrode_angle, solve
     frequency, gain = solve(device="cpu")
     assert frequency == pytest.approx((10.454+10.464)/2, rel=.05)
     assert gain == pytest.approx(.27, rel=.20)
     for angle in (-.7, .3):
         assert electrode_angle(angle) == pytest.approx(angle, abs=1e-8)
+
+
+def test_shell_frequency_split_and_circuit():
+    """Ring and hemisphere references: Wei et al. (2019), doi:10.3390/s19071690.
+    Turntable reference: Woo et al. (2014), MEMS 2014, pp. 20–23 (source URL in test above).
+    """
+    from measured_birdbath_gyroscope import shell, pickup
+    plus = shell(thickness_error=.001,device="cpu")
+    minus = shell(thickness_error=-.001,device="cpu")
+    assert np.allclose(plus["frequencies"],minus["frequencies"][::-1])
+    assert plus["angular_gain"] < 0
+    pytest.importorskip("electronsim")
+    angle,signal = pickup(.18,plus["frequency"])
+    assert angle == pytest.approx(.18,abs=1e-8) and signal>0

@@ -77,3 +77,24 @@ def index_grid(result, index, spacing, background=1.0, displacement=None, min=No
     f = np.where(inside, fill[i, j, k], 0.0)
     eps = f * eps_of[material[i, j, k]] + (1.0 - f) * float(background) ** 2
     return {"min": lo.tolist(), "max": hi.tolist(), "n": np.sqrt(eps)}
+
+
+def film_absorptance(wavelength, layers=(), sheet_admittances=None, cosine=1., polarization="s"):
+    """Absorbed power fraction in a coherent stack in air. Use metres for
+    wavelength and thickness. Each layer is (index n+ik, thickness), with a
+    scalar index or a spectrum on the wavelength grid. At each interface the
+    optional sheet admittance is the vacuum impedance divided by ohms/square.
+    The first layer faces the source. The incidence cosine is positive.
+    """
+    from . import _core
+    wave = np.asarray(wavelength, dtype=float)
+    if polarization not in ("s", "p"):
+        raise ValueError("polarization must be s or p")
+    indices, thicknesses = [], []
+    for index, thickness in layers:
+        nk = np.broadcast_to(np.asarray(index, complex), wave.shape).ravel()
+        indices.append(np.column_stack((nk.real, nk.imag)))
+        thicknesses.append(thickness)
+    sheets = np.zeros(len(indices)+1) if sheet_admittances is None else sheet_admittances
+    return np.asarray(_core.film_absorptance(wave.ravel(), indices, thicknesses, sheets,
+                                             cosine, polarization=="p")).reshape(wave.shape)

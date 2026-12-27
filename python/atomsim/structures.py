@@ -312,3 +312,24 @@ class Multibody:
         `angular_velocity`, `energy` (kinetic, potential) and
         `angular_momentum`, recorded every `every` steps."""
         return _run({"type": "multibody", "bodies": self.bodies, "joints": self.joints, "springs": self.springs, "forces": self.forces, "gravity": self.gravity, "dt": dt, "steps": steps, "every": every})
+
+
+def harmonic_shell(mesh, *, young, poisson, density, harmonic=2, fixed=(), thickness_error=0., device="cpu"):
+    """Lowest elastic pair of a solid of revolution for harmonic n >= 2.
+
+    mesh[station, through_wall, (radius,z)] is in metres, with 2e+1
+    stations and three equally spaced points across each wall section.
+    'fixed' contains flattened node indices. The pair frequencies in Hz
+    include a first-order fractional thickness error e*cos(2*n*azimuth).
+    Angular gain is signed standing-wave angle per body angle.
+    """
+    mesh = np.asarray(mesh, dtype=float)
+    if device not in ("cpu", "auto") or mesh.ndim!=3 or mesh.shape[1:]!=(3,2):
+        raise ValueError("the host shell study needs a (stations, 3, 2) meridian mesh")
+    if not np.allclose(mesh[:,1],(mesh[:,0]+mesh[:,2])/2,rtol=1e-12,atol=1e-16):
+        raise ValueError("the thickness coordinate must be affine")
+    if not np.isfinite(thickness_error) or abs(thickness_error)>=1:
+        raise ValueError("expected a small fractional thickness error")
+    f,g,df = _core.harmonic_shell(mesh.reshape(-1,2),fixed,harmonic,young,poisson,density)
+    return dict(frequency=f, frequencies=np.array([f+df*thickness_error,f-df*thickness_error]),
+                angular_gain=g)

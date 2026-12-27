@@ -51,3 +51,16 @@ The array slope is the static displacement per g times the differential gradient
 The spring comparison integrates area and bending inertia across the apparent widths of two legs in Fig. 3b of the process report. The image does not identify the die used in the shaker test. The etched gaps explain the decrease from the mask slope. Resolving the spring taper or filling the slots reduces the predicted resonance, increasing the frequency discrepancy. Substituting the measured 60 kHz peak into the single-mode displacement g/(2πf)² gives 0.5078 fF/g with these gaps. That conditional check shows that a change in spring stiffness alone cannot reproduce both observations in this sidewall model. The frequency gate remains open. [Matsui and Tsuchiya (2016), *SOI capacitive accelerometer using 10×10 arrayed sensors of 80 µm×80 µm*, Fig. 3b](https://nsn.kyoto-u.ac.jp/system/reports/readfile/F-15-KT-0094_2_2016-04-25_15_20_33.pdf).
 
 One operating-condition check adds an air film at an assumed 101.3 kPa and 20 °C. A depth-resolved linear isothermal Reynolds calculation uses the etched near and far gaps, 18.1 µPa·s viscosity and an open top. At the reported peak, the in-phase gas stiffness of one rotor is 0.0205 N/m with the bottom vented and 0.401 N/m with its bottom sealed. The rigid-rotor estimate for raising 48.10 kHz to 60 kHz requires another 1.489 N/m. Neither vent condition supplies the difference. This calculation omits slip and flow past the finger ends. The chamber pressure and the actual bottom vent impedance are unknown. [Bao and Yang (2007), *Squeeze film air damping in MEMS*](https://doi.org/10.1016/j.sna.2007.01.008).
+
+### Inputs and their effect on the Matsui comparison
+
+| Input | Origin | One change and its effect (kHz, fF/g) |
+|---|---|---|
+| Array size, finger count, thickness, finger length and width, nominal gaps | Matsui, device table and drawing | Mask gaps give (48.10, 1.278) |
+| 25 µm spring legs and 0.3 µm nominal width | Companion design paper, Tsuchiya | Width ± one process-image pixel gives (42.37, 1.022) and (54.06, 0.628) |
+| Near and far sidewall profiles | Estimated at nine depths in Matsui Fig. 7b | Both outlines ± one pixel give (48.10, 0.877) and (48.10, 0.720) |
+| Spring sidewall profile | Estimated from a different process cross-section | Replacing nominal width gives (27.70, 2.388) |
+| Backbone and release slots | Estimated from the plan view | Backbone width 19 to 21 µm gives (48.78, 0.771) to (47.44, 0.815). Slot area scaled by 0.8 or 1.2 gives (47.46, 0.815) or (48.76, 0.772) |
+| U-turn spacing | Estimated, 1.4 µm | 1.2 to 1.6 µm gives (48.35, 0.785) to (47.85, 0.802) |
+| Density, longitudinal modulus | Ioffe and Hopcroft above, with ⟨110⟩ beam direction assumed | In-plane frequency scales as √E, capacitance slope as 1/E. Poisson ratio and torsional constant decouple by symmetry |
+| Ambient pressure, viscosity, end venting | Room air estimate in the separate gas check | Open and sealed bottom give 0.0205 and 0.401 N/m against 1.489 N/m needed |

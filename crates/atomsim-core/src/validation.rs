@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "tensioned-diaphragm", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "tensioned-diaphragm", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer", "harmonic-shell", "film-absorptance"]
 }
 
 /// Run one case (see [`names`]).
@@ -1471,6 +1471,36 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 chk("displacement of the frame at the surface", u.data[at].hypot(u.data[at + 1]), exact[2].norm(), 5e-3, "m"),
             ]
         }
+        "harmonic-shell" => {
+            let mut ring = vec![];
+            for i in 0..9 { for j in [-1.,0.,1.] { ring.push([0.01+j*5e-5,i as f64*3e-4/8.]); }}
+            let [f,g,_] = crate::revolution::harmonic(&ring,&[],2,70e9,0.2,2200.)?;
+            let ring_hz = (70e9_f64/2200.*1e-8/12.*36./5.).sqrt()/(2.*PI*0.01_f64.powi(2));
+            // Wei et al., Sensors 19 (2019) 1690, eqs. 31–32 and Table 1.
+            // Scale their thin-shell result to t/R=.002 using f proportional to t.
+            let mut shell = vec![];
+            for i in 0..=120 {
+                let theta = i as f64*PI/240.;
+                for r in [0.00999,0.01,0.01001] { shell.push([r*theta.sin(),r*theta.cos()]); }
+            }
+            let [freq,gain,_] = crate::revolution::harmonic(&shell,&[],2,76.7e9,0.17,2200.)?;
+            vec![chk("thin ring: in-plane bending frequency",f,ring_hz,0.002,"Hz"),
+                 chk("thin ring: standing-wave precession",g,-0.4,0.002,"rad/rad"),
+                 chk("hemisphere: thin-shell frequency",freq,9197.*20./700.,0.025,"Hz"),
+                 chk("hemisphere: standing-wave precession",gain,-0.2770,0.005,"rad/rad")]
+        }
+        "film-absorptance" => {
+            use crate::film_optics::{Index,absorptance};
+            let index = Index::new(2.,0.25);
+            let phase = (Index::I*index*(2.*PI*0.2)).exp();
+            let r01 = (1.-index)/(1.+index);
+            let denom = 1.-r01*r01*phase*phase;
+            let r = r01*(1.-phase*phase)/denom;
+            let t = (1.-r01*r01)*phase/denom;
+            vec![chk("single film: absorbed fraction",absorptance(1e-6,&[(index,0.2e-6)],&[0.,0.],1.,false)?,
+                     1.-r.norm_sqr()-t.norm_sqr(),1e-10,""),
+                 chk("resistive sheet: matched free-standing absorber",absorptance(1e-6,&[],&[2.],1.,false)?,0.5,1e-10,"")]
+        }
         other => anyhow::bail!("unknown validation case {other:?}; the cases are: {}", names().join(", ")),
     })
 }
@@ -1499,6 +1529,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 112);
+        assert_eq!(checks, 118);
     }
 }

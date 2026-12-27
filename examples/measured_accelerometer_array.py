@@ -19,11 +19,11 @@ FAR_GAP = np.array([42, 48, 50.5, 50.5, 51, 51, 51, 52, 55])/38
 SPRING_WIDTH = np.array([17, 8.5, 7.5, 7, 7.5, 7, 7, 7, 6])/41
 
 
-def rotor_area(perforated):
+def rotor_area(perforated, slot_scale=1., backbone_width=20.):
     """Area in µm² of the backbone, both finger banks and the release slots."""
-    backbone = 71 * 20
+    backbone = 71 * backbone_width
     fingers = 2 * FINGERS * 25 * 1.8
-    slots = 6 * 7 * 10.2 * .8 if perforated else 0.
+    slots = 6 * 7 * 10.2 * .8 * slot_scale if perforated else 0.
     return backbone + fingers - slots
 
 
@@ -42,13 +42,13 @@ def spring_section(width):
     return dict(area=area, iy=((z-centroid)**2 * da).sum(), iz=iz, j=4*iz)
 
 
-def capacitance_gradient(profiled):
+def capacitance_gradient(profiled, gap_offset=0.):
     """Array differential dC/dx in F/m, using the sidewalls in eq. (2)."""
     def mean_inverse_square(width):
         # Integral over normalized depth when the gap interpolates linearly.
         return np.mean(1/(width[:-1] * width[1:]))
-    near = mean_inverse_square(NEAR_GAP) if profiled else 1/.5**2
-    far = mean_inverse_square(FAR_GAP) if profiled else 1/1.2**2
+    near = mean_inverse_square(NEAR_GAP+gap_offset) if profiled else 1/.5**2
+    far = mean_inverse_square(FAR_GAP+gap_offset) if profiled else 1/1.2**2
     return 100 * 2 * EPS * HEIGHT * 25 * (FINGERS*near - (FINGERS-1)*far)
 
 
@@ -75,24 +75,25 @@ def gas_stiffness(gap, frequency, closed_bottom=False, cells=64):
     return 25*UM*dz*pressure_per_metre.sum()
 
 
-def figures(perforated=True, profiled_gap=True, profiled_spring=False, device="cpu"):
+def figures(perforated=True, profiled_gap=True, profiled_spring=False, device="cpu", *, slot_scale=1.,
+            gap_offset=0., width_offset=0., return_span=1.4, backbone_width=20.):
     """Return the in-plane pole in kHz and the quasistatic array slope in fF/g."""
     if device not in ("auto", "cpu"):
         raise ValueError("this frame study uses the CPU")
     # E along <110>. Poisson's ratio does not enter the in-plane bending problem.
     silicon = am.Material("device silicon", young=169e9, density=RHO, poisson=.22)
     frame = am.Frame(silicon, shear=False)
-    mass = rotor_area(perforated) * HEIGHT * UM**3 * RHO
+    mass = rotor_area(perforated,slot_scale,backbone_width) * HEIGHT * UM**3 * RHO
     centre = frame.node(0, 0)
     frame.mass(centre, mass)
     # Reflection symmetry decouples translation along x from other rotor DOFs.
     frame.fix(centre, "yzabc")
     width = SPRING_WIDTH if profiled_spring else np.array([.3, .3])
-    section = spring_section(width)
+    section = spring_section(width+width_offset)
     for sx in (-1, 1):
         for sy in (-1, 1):
             x = sx * 35.5
-            pts = [(x+sx*1.4, sy*10), (x+sx*1.4, sy*35), (x, sy*35), (x, sy*10)]
+            pts = [(x+sx*return_span, sy*10), (x+sx*return_span, sy*35), (x, sy*35), (x, sy*10)]
             nodes = [frame.node(px*UM, py*UM) for px, py in pts]
             for start, end in zip(nodes, nodes[1:]):
                 frame.line(start, end, 6, section=section)
@@ -100,7 +101,7 @@ def figures(perforated=True, profiled_gap=True, profiled_spring=False, device="c
             frame.link(centre, nodes[-1])
     displacement = frame.static([am.Acceleration([G, 0, 0])]).displacement[centre, 0]
     frequency = frame.modal(1).frequencies[0]
-    return frequency/1000, abs(displacement) * capacitance_gradient(profiled_gap) * 1e15
+    return frequency/1000, abs(displacement) * capacitance_gradient(profiled_gap,gap_offset) * 1e15
 
 
 if __name__ == "__main__":

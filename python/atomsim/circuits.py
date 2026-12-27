@@ -20,6 +20,12 @@ from pathlib import Path
 import numpy as np
 
 
+def charge_amplifier(name, sense, output, capacitance, resistance=1e9, open_loop_gain=1e6):
+    """Inverting voltage amplifier with parallel feedback C and bleed R."""
+    return (f"E{name} {output} 0 0 {sense} {open_loop_gain}\n"
+            f"C{name} {output} {sense} {capacitance}\nR{name} {output} {sense} {resistance}")
+
+
 def bvd_netlist(name, rm, lm, cm, c0, nodes=("p", "n")):
     """SPICE subcircuit of a Butterworth-Van Dyke resonator."""
     a, b = nodes

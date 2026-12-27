@@ -127,8 +127,14 @@ Output of `atomsim validate` on the CPU:
 | Its phase | -3.115437 rad | -3.115439 rad | 0.000 % |
 | Pressure at the surface of the foam | 191.7672 mPa | 191.7639 mPa | 0.002 % |
 | Displacement of the frame at the surface | 78.81341 nm | 78.81350 nm | 0.000 % |
+| Free ring, n=2 bending frequency | 695.378 Hz | 695.398 Hz | 0.003 % |
+| Free ring, signed angular gain | −0.399990 | −0.400000 | 0.002 % |
+| Thin hemisphere, frequency | 259.740 Hz | 262.771 Hz | 1.154 % |
+| Thin hemisphere, signed angular gain | −0.276990 | −0.277000 | 0.004 % |
+| Absorption of a single lossy film | 0.425261 | 0.425261 | 0.000 % |
+| Free-standing matched resistive sheet | 0.500000 | 0.500000 | 0.000 % |
 
-116 of 116 checks pass their tolerance (three are not listed: that the
+122 of 122 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
@@ -364,3 +370,6 @@ The `acceleration-pickup` case projects an axially accelerated rod onto its firs
 The `doped-bridge` case checks the normalized silicon shear piezocoefficient against the modified Richter fit at 300 K and 10¹⁸ acceptors/cm³.
 
 The `thermoelectric-leg` case checks the optimum adiabatic Peltier drop and balances terminal electrical power against the heat rejected at the hot bath. [Equations and test conditions](modules/thermopile.md).
+
+
+The harmonic shell checks use a free ring with ω² = E I n²(n²−1)²/[ρ A R⁴(n²+1)] and a hemisphere with t/R = 0.002. The [shell study](modules/vibratory-gyroscope.md) gives the independent thin-shell source, gain convention and finite-thickness discrepancy. The optical checks use the single-slab Fresnel solution and a sheet with resistance equal to half the vacuum impedance.

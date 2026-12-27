@@ -107,12 +107,8 @@ def bench(sub, rate=0.0, bias=VB, drive=DRIVE, turn=None):
 Vb tm 0 dc {bias}
 Vd dp 0 dc 0 ac {drive} sin(0 {drive} {{fdrive}})
 Ed dn 0 dp 0 -1
-Ep op 0 0 sp 1e6
-Cp op sp {CF}
-Rp op sp 1g
-En on 0 0 sn 1e6
-Cn on sn {CF}
-Rn on sn 1g
+{am.circuits.charge_amplifier("p", "sp", "op", CF)}
+{am.circuits.charge_amplifier("n", "sn", "on", CF)}
 Eo out 0 op on 1
 Vw wz 0 {turning}
 X1 tm tm dp dn sp sn 0 0 wz gyro

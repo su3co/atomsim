@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Added harmonic solid-of-revolution modes, angular gain and pair splitting. The birdbath example reads sixteen charge amplifiers.
+- Added coherent absorbing film stacks and resistive sheets. The vacuum strip example now solves coupled thermoelectric fields with radiation from both faces.
 - Added a perforated capacitive accelerometer comparison with separate etch-profile and release-slot calculations.
 - Added a fused-silica whole-angle gyroscope comparison using published shell and electrode geometry.
 - Added the measured vacuum strip thermopile with separate electrical and infrared responsivity comparisons.

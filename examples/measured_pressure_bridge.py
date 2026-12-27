@@ -11,15 +11,17 @@ POISSON = np.array([.23, .23, .17, .23])
 THICKNESS = np.array([1.2, .6, .4, .2])*UM
 
 
-def meanders():
+def meanders(y_shift=0., turn=4.):
     """Return horizontal and vertical portions in µm. The outer gauges cross the rim."""
     gauges = []
     for x0, y0 in [(-3.4, 54), (22., 126), (22., 206), (47.4, 278)]:
-        rails = [(x0, y0+8*j, x0+16, y0+8*j+4) for j in range(4)]
+        y0 += y_shift
+        pitch = 4+turn
+        rails = [(x0, y0+pitch*j, x0+16, y0+pitch*j+4) for j in range(4)]
         links = []
         for j in range(3):
             x = x0 if j%2 else x0+12
-            links.append((x, y0+8*j+4, x+4, y0+8*j+8))
+            links.append((x, y0+pitch*j+4, x+4, y0+pitch*j+pitch))
         gauges.append((rails, links))
     return gauges
 
@@ -38,12 +40,13 @@ def gauge_stress(forces, moments):
     return (strain[...,:2]+(centre[1]-z0)*strain[...,2:]) @ q[1].T
 
 
-def sensitivity(stress=100e6, step=3., device="cpu"):
+def sensitivity(stress=100e6, step=3., device="cpu", *, oxide_stress=0., poly_stress=0.,
+                cap_stress=None, y_shift=0., turn=4., pi_long=1.56e-10, pi_cross=-.44e-10):
     """Small-signal bridge mV/MPa under 3.3 V excitation."""
     if device not in ("auto", "cpu"):
         raise ValueError("the layered plate study runs on the CPU")
     import electronsim as es
-    gauges = meanders()
+    gauges = meanders(y_shift,turn)
     rects = np.array([r for gauge in gauges for group in gauge for r in group])
     def lines(length, edges):
         return np.unique(np.clip(np.r_[np.arange(0, length, step), edges, length], 0, length))*UM
@@ -53,7 +56,7 @@ def sensitivity(stress=100e6, step=3., device="cpu"):
     regions = rects.reshape(-1,2,2)*UM
     for i,name in enumerate(["base nitride","gauge","oxide","cap nitride"]):
         film = am.Material(name, young=YOUNG[i], poisson=POISSON[i],
-                           residual_stress=stress if i in (0,3) else 0.)
+                           residual_stress=[stress,poly_stress,oxide_stress,stress if cap_stress is None else cap_stress][i])
         plate.layer(film, THICKNESS[i], regions=regions if i in (1,2) else ())
     result = plate.static([plate.pressure(1.)], prestress=[am.ResidualStress()])
     sigma = gauge_stress(result.forces, result.moments)
@@ -64,7 +67,6 @@ def sensitivity(stress=100e6, step=3., device="cpu"):
     for gauge in gauges:
         fractional = 0.
         for j,rectangles in enumerate(gauge):
-            pi_long, pi_cross = 1.56e-10, -0.44e-10
             local = pi_long*sigma[...,j]+pi_cross*sigma[...,1-j]
             for x0,y0,x1,y1 in rectangles:
                 active = (xx>x0)&(xx<x1)&(yy>y0)&(yy<y1)

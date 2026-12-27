@@ -467,6 +467,8 @@ Run `python examples/measured_pressure_bridge.py --device cpu` to compare the [d
 
 Run `python examples/measured_thermopile_strip.py --device cpu` for the [vacuum strip thermopile](../modules/thermopile.md), with separate electrical and optical responsivity measurements.
 
-Run `python examples/measured_birdbath_gyroscope.py --device cpu` with SciPy for the [whole-angle gyroscope](../modules/vibratory-gyroscope.md) resonance and turntable scale factor.
+Run `python examples/measured_birdbath_gyroscope.py --device cpu` with the circuits extra for the [whole-angle gyroscope](../modules/vibratory-gyroscope.md) resonance and turntable scale factor.
 
 Run `python examples/measured_accelerometer_array.py --device cpu` for the [perforated SOI array](../modules/comb-accelerometer.md), including separate changes to the etched gaps, beam section and rotor slots.
+
+Run `python scripts/sensor_assumptions.py` for the one-at-a-time geometry, material and readout sweeps of all four published devices.

@@ -49,3 +49,18 @@ Run `python examples/measured_pressure_bridge.py --device cpu` with the circuits
 | Sensitivity check with only the nitride tension removed | — | 57.18 mV/MPa | — |
 
 The model assigns the reported 100 MPa deposition stress to both nitride layers. Oxide and polysilicon carry zero initial stress as their stresses are unreported. Gauge positions across the narrow span follow Fig. 2 and the stress-integration limits. Their coordinates along the long span are estimated. The model omits local release-hole plugs and contact metal. Refining the maximum cell size from 4 to 2 µm changes the slope from 48.03 to 48.01 mV/MPa.
+
+### Inputs and their effect on the Ni comparison
+
+The last column gives one change at a time from 48.053 mV/MPa. The ranges on assumed layout and stress describe sensitivity cases. The paper gives no wafer distributions for them. Run `python scripts/sensor_assumptions.py` to reproduce the four device tables.
+
+| Input | Origin | Result over the stated range (mV/MPa) |
+|---|---|---|
+| Span, layer order and thicknesses, nitride and polysilicon moduli and Poisson ratios, 3.3 V, sheet and arm resistances, rail dimensions | Ni, Table 1 and process section | Fixed |
+| Base nitride stress 100 MPa | Ni | Releasing both nitride stresses gives 57.18 |
+| Cap nitride, same stress as base | Estimate | 0 to 200 MPa gives 49.14 to 47.01 |
+| Oxide stiffness and Poisson ratio | Comparable thermal oxide, Chu and MIT references above | Fixed |
+| Oxide stress zero | Estimate, tested against the cited oxide data | −300 to −350 MPa gives 48.24 to 48.27 |
+| Polysilicon stress zero | Estimate | −100 to +100 MPa gives 48.20 to 47.91 |
+| Meander layout and long-axis positions | Estimated from Fig. 2. The table reports 16 µm for the turning part without the turn coordinates | Shifting all gauges −24 or +24 µm gives 46.92 or 46.97. Changing the connecting lengths from 4 to 3 or 5 µm gives 46.82 or 49.14 |
+| Longitudinal and transverse piezocoefficients | Ni quotes another film in Table 1, ref. 19 | Varying longitudinal π from 1.25 to 1.87 × 10⁻¹⁰/Pa gives 38.11 to 57.99. Varying transverse π from −0.35 to −0.53 × 10⁻¹⁰/Pa gives 48.45 to 47.65 |

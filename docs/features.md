@@ -21,8 +21,8 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 |---|---|
 | [Thermoelectric transport and thermopiles](modules/thermopile.md) | Coupled Seebeck, Peltier and Thomson transport, steady and transient heat balance, detector noise and infrared horizon crossing |
 | [Deposited pressure diaphragm](modules/pressure-readout.md) | Tension-stiffened laminate with patterned gauges and an absolute-pressure bridge compared with measured sensitivity |
-| [Vacuum strip thermopile](modules/thermopile.md) | Electrical and blackbody responsivity with patterned telluride legs, radiative losses and thin-film absorption |
-| [Whole-angle gyroscope](modules/vibratory-gyroscope.md) | Measured shell dimensions, wineglass frequency and angle reconstruction with sixteen electrodes |
+| [Vacuum strip thermopile](modules/thermopile.md) | Coupled thermoelectric strip with spectral film absorption and two radiating faces |
+| [Whole-angle gyroscope](modules/vibratory-gyroscope.md) | Harmonic solid-of-revolution modes, pair splitting, angular gain and sixteen charge amplifiers |
 | [Perforated SOI accelerometer](modules/comb-accelerometer.md) | U-shaped suspension, perforated proof mass and differential capacitance from etched electrode profiles |
 | [Pressure readouts](modules/pressure-readout.md) | Four-implant bridge, dopant and temperature scaling, pressure resolution, finite-strain diaphragm contact and capacitive readout |
 | [Differential accelerometer](modules/comb-accelerometer.md) | Polygon combs, three-axis capacitance sensitivity, modulated readout and thermal noise |

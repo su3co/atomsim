@@ -113,3 +113,13 @@ def test_foote_vacuum_pixel():
     assert 0 < emission <= 2
     pytest.importorskip("electronsim")
     assert detectivity(optical) == pytest.approx(1.4e9, rel=.20)
+
+
+def test_distributed_strip_heat_balance_and_absorber():
+    """Foote, Jones & Caillat (2000), US6046398A, Table 1, absorptivity 0.5."""
+    from measured_thermopile_strip import detector, stack_absorption
+    heated, optical = detector(device="cpu")
+    reference = detector(fin="distributed",device="cpu")
+    assert heated == pytest.approx(reference[0],rel=.015)
+    assert optical == pytest.approx(reference[1],rel=.001)
+    assert stack_absorption(180.,300.)[0] == pytest.approx(.5,rel=.15)
