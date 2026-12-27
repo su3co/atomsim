@@ -46,7 +46,7 @@ def stack_absorption(sheet_ohms, temp, gray=False):
 
 
 def detector(radiating=True, sheet_ohms=180., gray=False, device="cpu", leg=250e-6,
-             conductivities=(3.,2.1), front=True, cells=48, fin=False, centre_sheet=0.):
+             conductivities=(3.,2.1), front=True, cells=48, fin=False, centre_sheet=0., temp=300., power=1e-9):
     """Small-signal, steady open-circuit V/W, electrical heating and uniform IR.
 
     One homogenized series pair spans the strip. Its cross-section preserves
@@ -54,7 +54,9 @@ def detector(radiating=True, sheet_ohms=180., gray=False, device="cpu", leg=250e
     the membrane. Open-circuit voltage adds over eleven series pairs.
     """
     length, width, pitch, depth, pairs = 1500e-6,71e-6,75e-6,1e-6,11
-    temp, rho = 300.,2.7e-5
+    rho = 2.7e-5
+    if temp <= 0 or power <= 0:
+        raise ValueError("use positive bath temperature and absorbed test power")
     line_area = 3e-12
     nitride = width*np.dot([130e-9,500e-9],conductivities)
     axial = nitride + pairs*line_area*6e-8*temp/rho
@@ -103,7 +105,6 @@ def detector(radiating=True, sheet_ohms=180., gray=False, device="cpu", leg=250e
     if radiating:
         bath += [am.Radiation(am.Region(),face,temp,float(eps)) for face,eps in zip(("z-","z+"),emission)]
     # Small applied power keeps radiation in its linear range.
-    power = 1e-9
     def voltage(loads):
         r = am.thermoelectric(m,terminals,bath+loads,initial=temp,device=device)
         return pairs*abs(r.terminal_voltage[1])/power

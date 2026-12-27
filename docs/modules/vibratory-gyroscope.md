@@ -142,7 +142,7 @@ The elastic calculation uses biquadratic solids in the meridional section. The r
 
 The host study `am.harmonic_shell` assembles consistent mass and elastic energy of quadratic solids for a specified circumferential harmonic. Its signed gain is (2/n)∫ρUV / ∫ρ(U²+V²+W²). A negative gain means the pattern lags the rotating body. The turntable table uses its magnitude. At a free wall the first variation of the eigenvalue is the surface integral of the boundary displacement times (ε:C:ε − ω²ρ|u|²) for unit modal mass. A fractional thickness error e cos(2nφ) shifts the two standing waves oppositely. The model gives an 8.22 Hz split for an assumed e = 0.001. Woo measured 10 Hz. This assumed error is a sensitivity calculation and the measured split does not determine its amplitude.
 
-Sixteen parallel-plate sector pickups supply jωVbias ΔC to separate charge amplifiers in electronsim. At 10° body rotation the highest sector reads 12.88 µV. The calculation samples a prescribed rim oscillation. It omits the sustaining drive and the evolution of the free pattern under split and damping.
+Sixteen parallel-plate sector pickups supply jωVbias ΔC to separate charge amplifiers in electronsim. At 10° body rotation the highest in-phase sector signal is 12.88 µV. The calculation samples a prescribed rim oscillation. It omits the sustaining drive and the evolution of the free pattern under split and damping.
 
 | Input | Origin | One change and its effect |
 |---|---|---|
@@ -152,7 +152,8 @@ Sixteen parallel-plate sector pickups supply jωVbias ΔC to separate charge amp
 | Semi-elliptical profile, rigid clamp | Estimates | Depth proportional to sin(θ) raised to 0.85 or 1.15 gives 10.934 or 10.558 kHz. Extending the clamp by two meridian stations changes 10.76864 to 10.76907 kHz |
 | Silica elastic modulus, density, Poisson ratio | Heraeus material reference above | Room-temperature isotropic solid |
 | 17° active arc | Estimate from Fig. 3 | 14° to 20° gives 10.66 to 15.07 µV. Recovered angle stays at 2.558° |
-| 1 V bias, 1 nm amplitude, 70 µm effective pickup height, 0.2 pF and 1 GΩ feedback, amplifier gain 10⁶ | Readout assumptions | Doubling the bias, small displacement or height doubles charge. Common filtering scales all sectors equally. The absolute voltage is a prediction |
+| 1 V bias, 1 nm rim amplitude, 70 µm effective pickup height | Readout assumptions | Taking 0.5–2 V or 0.5–2 nm produces 6.44–25.76 µV. Heights of 35–105 µm give 6.44–19.32 µV |
+| 0.2 pF and 1 GΩ feedback, amplifier gain 10⁶ | Circuit assumptions | 0.1–0.4 pF gives 25.34–6.47 µV. A 0.5–2 GΩ bleed gives 12.67–12.93 µV. Gain 10⁴–10⁶ gives 12.8776–12.8789 µV. All these common changes preserve the recovered 2.558° angle |
 | Fourth-harmonic wall error | Assumed, zero to 0.1% | Split increases from zero to 8.22 Hz to first order. Axisymmetric meridian refinement from 24 to 48 elements gives 10.815 to 10.751 kHz |
 
 For an independent test the thin free ring gives the Bryan lag magnitude 2/(n²+1). The thin hemisphere uses a published shell-theory frequency and signed precession factor. The reference scales linearly with thickness in the thin limit. At the publication's full 0.7 mm thickness a free shell with the same radii gives 8.185 kHz versus the paper's 9.197 kHz (−11.0%). The theory suppresses membrane strain and the paper's solid model includes a stem and fillets. Reducing only the wall to 20 µm gives 259.74 Hz versus 262.77 Hz from the thin-wall scaling. [Wei et al. (2019), *The Synthesis Model of Flat-Electrode Hemispherical Resonator Gyro*, Eqs. 31–32 and Table 1](https://doi.org/10.3390/s19071690).

@@ -29,7 +29,7 @@ def solve(section_count=36, thickness_gradient=.038, device="cpu"):
     return pair["frequency"]/1000, abs(pair["angular_gain"])
 
 
-def sector_charge(angle, arc=17.):
+def sector_charge(angle, arc=17., amplitude=1e-9):
     """Reconstruct the standing-wave azimuth from circumferential sense charge.
 
     A unit bias, nanometre rim amplitude and common height normalize the
@@ -41,7 +41,7 @@ def sector_charge(angle, arc=17.):
     theta, weights = np.polynomial.legendre.leggauss(8)
     phase = azimuth[:,None]+half_width*theta
     # Differential capacitance per metre of active wall, for each finite arc.
-    travel = 1e-9*np.cos(2*(phase-angle))
+    travel = amplitude*np.cos(2*(phase-angle))
     charge = 8.8541878128e-12*radius*half_width*((travel/(gap*(gap-travel)))@weights)
     return azimuth,charge
 
@@ -53,14 +53,15 @@ def electrode_angle(angle):
     return np.arctan2(sine,cosine)/2
 
 
-def pickup(angle, frequency, arc=17., height=70e-6, bias=1.):
+def pickup(angle, frequency, arc=17., height=70e-6, bias=1., *, amplitude=1e-9,
+           feedback=0.2e-12, bleed=1e9, open_loop_gain=1e6):
     """AC electrode current = j omega Vbias delta-C, into sixteen charge amplifiers."""
     import electronsim as es
-    azimuth, per_height = sector_charge(angle, arc)
+    azimuth, per_height = sector_charge(angle, arc, amplitude)
     lines = []
     for i,dq in enumerate(per_height*height*bias):
         lines.append(f"I{i} 0 s{i} ac {2*np.pi*frequency*abs(dq)} {90 if dq>=0 else -90}")
-        lines.append(am.circuits.charge_amplifier(str(i), f"s{i}", f"o{i}", 0.2e-12))
+        lines.append(am.circuits.charge_amplifier(str(i), f"s{i}", f"o{i}", feedback, bleed, open_loop_gain))
     ac = es.Circuit("\n".join(lines)).ac("lin",1,frequency,frequency)
     v = np.array([-ac[f"v(o{i})"][0].real for i in range(len(azimuth))])
     return np.arctan2(v@np.sin(2*azimuth), v@np.cos(2*azimuth))/2, np.max(abs(v))
