@@ -372,11 +372,12 @@ def magnetic_netlist(result, law, name="wound_core", *, branch_time=1e-9):
     return "\n".join(lines+[f".ends {name}", ""])
 
 
-def fluxgate_readout(result, law, frequency, peak, phase, resistance, coil_constant, slope, *, samples_per_period=1024, device="cpu"):
+def fluxgate_readout(result, law, frequency, peak, phase, resistance, coil_constant, slope, *, samples_per_period=1024, tuned_only=False, device="cpu"):
     """A driven three-winding fluxgate, tuned pickup, phase detector and field null.
 
     Winding order is drive, pickup, feedback. The external field points along x.
-    Noise inputs correspond to the OPA211 and a separate measured 2714A core.
+    Noise contributions cover the winding and OPA211. Intrinsic core noise is unknown.
+    Set tuned_only to measure the tuned voltage slope without the feedback sweep.
     """
     import electronsim as es
     if device != "cpu":
@@ -437,9 +438,17 @@ Rint integ 0 1e10
     delta=1e-6
     tuned_complex=(tuned_phasor(delta)-tuned_phasor(-delta))/(2*delta)
     tuned=abs(tuned_complex)
+    if tuned_only:
+        return dict(capacitance=cap,tuned_slope=tuned)
     zero=tuned_phasor(0.)
     tuned_levels=np.array([1.,5.,10.,25.,50.,125.])*1e-6
     tuned_errors=[float(np.real((tuned_phasor(b)-zero)/(b*tuned_complex))-1) for b in tuned_levels]
+    # Use the ordinary coefficient of determination for the same field span
+    # as the published measurement, with an intercept and uniform field steps.
+    fit_fields=np.linspace(-125e-6,125e-6,11)
+    fit_values=np.real(np.array([tuned_phasor(b) for b in fit_fields])*np.exp(-1j*np.angle(tuned_complex)))
+    fit=np.polyfit(fit_fields,fit_values,1)
+    tuned_r2=1-np.sum((fit_values-np.polyval(fit,fit_fields))**2)/np.sum((fit_values-fit_values.mean())**2)
     # Measure the actual feedback step and static transfer at three levels.
     # Cycle averages reject residual carrier in the reported dc control voltage.
     def closed_step(b):
@@ -468,9 +477,9 @@ Rint integ 0 1e10
     amp=np.sqrt(2)*np.hypot(1.1e-9,1.7e-12*abs(resistance+1j*omega*l[1,1]))/slope
     tuned_amp=np.sqrt(2)*np.hypot(1.1e-9/tuned,1.7e-12*abs(resistance+1j*omega*l[1,1])/slope)
     return dict(capacitance=cap,tuned_slope=tuned,tuned_errors=tuned_errors,tuned_levels=tuned_levels,
-                tuned_noise=np.linalg.norm([winding,tuned_amp,5e-12]),scale=measured_scale,range=rail/abs(scale),
+                tuned_r2=tuned_r2,tuned_noise=None,tuned_electronics_noise=np.hypot(winding,tuned_amp),scale=measured_scale,range=rail/abs(scale),
                 bandwidth=bandwidth,linearity=linearity,step_5ut=u5,amp_noise=amp,winding_noise=winding,
-                noise_1hz=np.linalg.norm([amp,winding,5e-12]),noise_white=np.linalg.norm([amp,winding,2e-12]),
+                noise_1hz=None,noise_white=None,electronics_noise=np.hypot(amp,winding),
                 netlist=deck(0.,closed=True,field_step=5e-6)+f".tran {circuit_step:.13g} 65m uic\n.end\n")
 
 

@@ -1,43 +1,56 @@
 # Ring-core fluxgate
 
-`python examples/fluxgate.py --device cpu --netlist head.cir --output pickup.npz` runs the field model and the readout. The NPZ contains the last drive period for each field and the corresponding peak-voltage complex spectrum (last index real, imaginary). The SPICE file is a closed-loop magnetometer with a 5 µT field step. It runs with electronsim and its second-order Gear integrator.
+`python examples/fluxgate.py --device cpu --netlist head.cir --output pickup.npz` writes last-cycle pickup waveforms and complex peak-voltage spectra, along with an electronsim circuit for a 5 µT feedback step. The drive reverses tangential magnetization each half-cycle. An applied field shifts the reversals around the ring. Winding reciprocity gives the linked flux, its derivative gives pickup voltage, and the complex second harmonic gives the reported slope. External fields are in tesla in the example and A/m at the subcircuit pins.
 
-Tangential saturation reverses each half-cycle. An x-directed external field shifts the time of the reversals differently around the ring. The transverse pickup flux is computed by reciprocity from the sector magnetization and the winding field. Differentiating flux produces the pickup voltage. `am.fluxgate` steps the three-winding core and resolves the field-dependent second harmonic with a complex Fourier coefficient. Its `fields` are in tesla, while the external field pins of the dynamic subcircuit are in A/m.
+## Published sensor
 
-## Published comparison
+Tanrıseven et al. describe a PEEK former of 15/19.6 mm inner/outer diameter and 4.5 mm height, six layers of 15 µm × 3.175 mm 2714A ribbon, a 126-turn drive of 300 µm wire and a 575-turn pickup of 200 µm wire. The complete head is 35.2 × 35.2 × 16.3 mm. The pickup is tuned by a parallel capacitor. The authors give neither the mean pickup turn and winding span nor the capacitance. They report 505 mV RMS at 1.086 kHz in the laboratory test and 31 mA without an amplitude convention in the abstract. The SR830 displays RMS, so the peak complex Fourier amplitude is divided by √2 for the voltage comparison. [Tanrıseven et al. (2015), §§II–III and Figs. 2–4](https://www.researchgate.net/publication/283725155_Highly_Sensitive_Reliable_Fluxgate_Magnetometer_Implementation). [SR830 manual, signal inputs and displays](https://www.thinksrs.com/downloads/pdfs/manuals/SR830m.pdf).
 
-The 2015 device has a Metglas 2714A ribbon wound around a PEEK former and a tuned pickup. Its laboratory lock-in and its microprocessor readout have different noise levels. The sensitivity comparison uses the lock-in and interprets the reported volts as RMS. The authors give the excitation voltage in RMS but do not explicitly state the output-amplitude convention. [Tanrıseven et al. (2015), *Highly Sensitive Reliable Fluxgate Magnetometer Implementation*, §III.A and Figs. 2–4](https://www.researchgate.net/publication/283725155_Highly_Sensitive_Reliable_Fluxgate_Magnetometer_Implementation).
+| Observable | Published | Model |
+|---|---:|---:|
+| Local tuned slope | 241 V/T | 909.3 V/T RMS at 64 sectors, 909.0 at 128 (+277%) |
+| Straight-line fit over ±125 µT | R² = 0.99998 | R² = 0.98224 for 11 uniformly spaced fields at 12 sectors |
+| Tuned positive endpoint relative to the small-field slope | — | −42.1% at 125 µT |
 
-| Quantity | Measurement | Package | Difference |
-|---|---:|---:|---:|
-| Tuned second harmonic slope | 241 V/T | 356.4 V/T RMS | +47.9% |
-| Input noise at 1 Hz, laboratory lock-in | 463 pT/√Hz | 7.41 pT/√Hz, tuned budget | −98.4% |
-| Output linearity | R² = 0.99998 over ±125 µT | −22.3% endpoint deviation at +125 µT from the local slope | Different measures of linearity |
+The calculation starts with a 31 mA **peak** current, 15 mm pickup span and 26 × 8 mm mean turn. The 12-sector open slope is 813.2 V/T peak (575.0 RMS), with all sectors reaching at least 97.2% of Ms. The 12-sector tuned slope is 1,305 V/T peak (922.7 RMS). The capacitor is 935.5 nF, selected from the air pickup inductance at twice the drive frequency. The zero-field winding resistance is 21.46 Ω. The open and tuned outputs both deviate less than 1% through 10 µT and exceed 1% by 25 µT.
 
-Peak-voltage slopes are 189.6 V/T open and 504.0 V/T tuned. The worst-driven sector reaches 97.2% of Ms. The open and tuned sweeps both remain within 1% through 10 µT and exceed it at 25 µT. The tuning capacitor is chosen from the air inductance before running the circuit. Revising drive amplitude, core pinning and pickup dimensions changes the predicted slope as shown below. The noise proxy comes from another measurement with a different drive mode. The model excludes drive noise, environmental pickup and tape-stress variation. It does not reproduce the reported noise floor.
+## Angular resolution and ring demagnetization
 
-| Input | Provenance | Value or effect of variation |
-|---|---|---|
-| Former, ribbon, drive wire and winding | Device paper | 15/19.6 mm inner/outer diameter × 4.5 mm former, six 15 µm × 3.175 mm layers, 126 turns of 300 µm wire |
-| Pickup and head | Device paper | 575 turns of 200 µm wire, 35.2 × 35.2 × 16.3 mm overall |
-| Drive | Device paper, interpreted | 1.086 kHz sine, 31 mA assumed peak; interpreting it as RMS raises the open slope to 258 V/T peak |
-| Pickup envelope | Estimate within published exterior | 15 mm axial span, 26 × 8 mm mean turn. Spans of 12–18 mm give 199–179 V/T; widths of 22–32 mm give 194–185 V/T peak. Heights of 6–12 mm give 203–169 V/T peak |
-| Winding representation | Discretization | Five packs of 115 pickup turns, 12 angular core sectors. The separate turns' copper length sets the 21.46 Ω resistance at room temperature |
-| Ms and magnetic scale | Device paper | Bs ≈ 0.57 T, relative permeability about 10⁵. Ms = Bs/μ₀ and a = Ms/(3 × 10⁵) use the low-field anhysteretic slope |
-| Irreversible law | Estimate, with independent coercivity reference | k = 8 A/m, c = 0.2, α = 0. Changing k to 4–12 A/m gives 211–115 V/T; changing c to 0.05–0.4 gives 186–196 V/T. Raising α to 2 × 10⁻⁶ gives 192 V/T. These parameters are not a measured Jiles–Atherton fit of this core. [Materials 12 (2019), Table 1, commercial 2714A properties](https://www.mdpi.com/1996-1944/12/18/2908) |
-| Laboratory electronics | Design assumptions | First-order amplifier gain 20, 45 MHz gain-bandwidth, 10 pF input, 160 Hz demodulator filter. The untuned compensation loop uses a 100 Ω sense resistor and a ±2.5 V current command. Rail and sense resistance set the range directly |
-| Compensation winding and former | Added design inputs | 100 turns around a 34 × 16 mm mean turn, 22 mm winding length. Dilation of this winding at an assumed 47 ppm/K gives a local scale coefficient of +41.38 ppm/K with the core fixed |
-| Amplifier noise | Part data, typical near carrier | 1.1 nV/√Hz and 1.7 pA/√Hz. Winding impedance converts current noise to voltage. The gain-bandwidth and input capacitance enter the circuit. [Texas Instruments, OPA211 data sheet](https://www.ti.com/lit/ds/symlink/opa211.pdf) |
-| Core-noise proxy | Independent measurement, separate excitation technique | 5 pT/√Hz at 1 Hz, 2 pT/√Hz used for the white term. These are upper levels reported at 1 and 10 Hz for slit 2714A in a biased orthogonal sensor. They are input assumptions when transferred to a ring. [Sasada, evaluation of amorphous ribbons](https://www.magnetics.jp/kouenkai/2018/doc/program/14aD-11.pdf) |
-| Thermal offset drift | Independent measurement, separate device | 0.17 nT/K transferred from a bias-flipped orthogonal sensor. [Coroli (2016), temperature experiment](https://dspace.cvut.cz/bitstream/handle/10467/65316/F3-BP-2016-Coroli-Iurie-Excitation_unit_for_orthogonal_fluxgate_with_dc_bias_flipping.pdf) |
+Sectorwise constant magnetization concentrates angular charge on flat end faces. With that representation the open slope increased from 113.6 to 636.5 V/T peak from 8 to 64 sectors. The present model interpolates between angular material states. Their differences distribute the charge along the intervening arcs. For an x-directed applied field, the tangent projection m varies sinusoidally. The local first-harmonic factor is mᵀDm/(mᵀm), where D is the computed pole matrix. The measured thin-ring relation 1.826 A/d² gives **0.001346** for ribbon cross-section A = 0.090 × 3.175 mm² and mean diameter d = 19.69 mm. This empirical relation compares the local tangential response around the ring. [Primdahl et al. (2002)](https://doi.org/10.1088/0957-0233/13/8/312). [De Graef and Beleggia (2006), cosine model and empirical coefficient](https://www.sciencedirect.com/science/article/pii/S0304885306001600).
 
-## Feedback, offset and noise
+| Angular sectors | First-harmonic D | Open slope, V/T peak |
+|---:|---:|---:|
+| 8 | 0.0011559 | 810.21 |
+| 12 | 0.0012128 | 813.19 |
+| 16 | 0.0012345 | 813.32 |
+| 24 | 0.0012507 | 813.01 |
+| 32 | 0.0012565 | 812.74 |
+| 48 | 0.0012608 | 812.53 |
+| 64 | 0.0012624 | 812.40 |
+| 96 | 0.0012635 | 812.35 |
+| 128 | 0.0012639 | 812.33 |
 
-The ratio of pickup response per feedback ampere to response per external tesla gives **3.642 mT/A** from the winding fields. The field step through the untuned electronsim circuit gives **0.02735 V/µT**. Its 2.5 V output limit predicts ±91.0 µT of nulling authority. The ±30 and ±60 µT circuit sweep gives **0.188% full-scale deviation**. Differentiating the cycle-averaged 5 µT step and transforming it gives a **23.0 Hz** first −3 dB crossing. These are predictions of the added readout. The file contains a transconductance drive, pickup resistance and preamplifier, cosine detector at 2f, low pass, integrator, supply-limited feedback stage and feedback sense resistor.
+At 128 sectors the factor is 6.1% below the empirical value. From 64 to 128 sectors the open slope changes 0.008% and the tuned slope 0.034%. Raising the 64-sector time resolution from 256 to 512 points per cycle changes the open slope from 812.40 to 812.46 V/T peak and the tuned slope from 909.55 to 909.30 V/T RMS. The example always runs this angular study. Use `--sectors` to change the resolution of the geometry trials and feedback circuit.
 
-The untuned input-referred white terms are 4.40 pT/√Hz winding Johnson noise and 8.27 pT/√Hz amplifier noise. With the transferred core term they give 10.61 pT/√Hz at 1 Hz and 9.57 pT/√Hz in the white region. The calculation folds two white sidebands into the cosine detector. In a centered head, opposite halves cancel a 0.5% drive amplitude imbalance to numerical precision. Shifting the drive winding 0.10 mm in y and applying that imbalance gives **−22.5 nT** of offset. The core remembers a 0.5 mT shock during the first cycle; after further saturating cycles its equivalent offset is below 0.001 nT. Real magnetic domains that survive saturation are outside the uniaxial model.
+## Drive, pickup and material assumptions
 
+| Trial at 12 sectors | Open slope, V/T peak |
+|---|---:|
+| 12 / 18 mm pickup span | 852 / 767 |
+| 22 / 32 mm pickup width | 833 / 794 |
+| 6 / 12 mm pickup height | 871 / 724 |
+| 25 pickup packs instead of five | 809 |
+| 31 mA RMS instead of peak | 840 |
+| 505 mV RMS at the winding terminals, 0.461 Ω calculated copper | 982 |
+| Pinning k = 4 / 12 A/m | 811 / 629 |
+| Reversible fraction c = 0.05 / 0.4 | 805 / 821 |
+| Molecular field coefficient α = 2 × 10⁻⁶ | 812 |
+| Interpret the stated DC permeability as the initial virgin slope | 891 |
 
-## Circuit time resolution
+The voltage-driven trial draws 1.005 A RMS. The published voltage and current therefore cannot both describe this model's ideal source and copper winding alone. Driver impedance, current waveform and the point at which voltage was measured matter. The reference gives Bs around 0.57 T and DC relative permeability around 10⁵. We use Ms = Bs/μ₀ and a = Ms/(3 × 10⁵) for the anhysteretic slope, with assumed k = 8 A/m, c = 0.2 and α = 0. The 8 A/m coercivity used to motivate the pinning trial is a secondary table attributed to the manufacturer. The alloy bulletin supplies no coercivity. These parameters have no measured loop fit for this specimen. Angular refinement, the RMS convention and the tested pickup dimensions leave a substantial sensitivity miss. Its unique cause is unresolved. [2714A material comparison, Table 1](https://www.mdpi.com/1996-1944/12/18/2908).
 
-The headline circuit values use electronsim revision `dd9ad99` and a maximum step of 1/1,024 excitation periods. Released electronsim 0.1.2 runs the same deck. At successively finer integration steps its tuned sensitivity is 280.52, 331.41 and 343.31 V/T RMS (128, 512 and 1,024 steps). The development revision gives 358.70, 356.44 and 356.39 V/T RMS. At 1,024 steps the release gives 22.79 Hz bandwidth, 0.194% nonlinearity and 7.46 pT/√Hz tuned noise. The solver and step-size spread is smaller than the disagreement with the instrument. Set `samples_per_period` on `am.circuits.fluxgate_readout` to repeat the refinement.
+## Added feedback readout and noise
+
+The example's compensation winding has 100 turns around a 34 × 16 mm mean turn over 22 mm length. Its field constant is 3.650 mT/A. The untuned circuit uses gain 20, 45 MHz gain-bandwidth, 10 pF input, a 160 Hz detector filter, 100 Ω sense resistance and ±2.5 V output. It gives 0.02728 V/µT, ±91.25 µT nulling authority, 22.76 Hz bandwidth and 0.196% full-scale deviation across ±60 µT. Expanding the former at an assumed 47 ppm/K gives a modeled +41.6 ppm/K scale coefficient. Coroli's orthogonal wire sensor gave 0.17 nT/K on the first uncorrected run and below 0.015 nT/°C after gain correction from −17 to +54 °C. Ring offset drift remains unmeasured. A centered 0.5% drive imbalance and the residual after a 0.5 mT first-cycle shock each give less than 0.001 nT of equivalent offset. Adding 0.10 mm drive miscentring to the imbalance gives −15.55 nT. [Coroli (2016), temperature experiment](https://dspace.cvut.cz/bitstream/handle/10467/65316/F3-BP-2016-Coroli-Iurie-Excitation_unit_for_orthogonal_fluxgate_with_dc_bias_flipping.pdf).
+
+The laboratory and on-board measurements were respectively 0.463 and 1.18 nT/√Hz at 1 Hz. Neither isolates the core. The 5 and 2 pT/√Hz figures previously transferred from a biased orthogonal 2714A sensor use a different excitation mode. Total input field noise for this parallel ring remains **unpredicted**. For the added design alone, the two-sideband electronics calculation gives 1.025 pT/√Hz from copper and 1.928 pT/√Hz from the assumed OPA211, 2.184 in quadrature, or 1.590 for the tuned electronics. These values exclude core, drive and environmental noise. [Sasada, orthogonal ribbon measurements](https://www.magnetics.jp/kouenkai/2018/doc/program/14aD-11.pdf). [TI OPA211 data sheet](https://www.ti.com/lit/ds/symlink/opa211.pdf).

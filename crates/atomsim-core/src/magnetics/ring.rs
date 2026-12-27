@@ -1,5 +1,5 @@
-//! Annular-sector reduction of the free-space field equation. Uniform
-//! tangential magnetization in a sector has poles only on its two ends.
+//! Annular-sector reduction of the free-space field equation. Piecewise linear
+//! tangential magnetization produces a distributed angular charge.
 //! A circulating mode therefore has exactly zero demagnetizing energy.
 use super::*;
 use serde::{Deserialize,Serialize};
@@ -23,19 +23,37 @@ pub fn reduce(shape:&Ring,windings:&[Winding])->Result<RingRom> {
     let step=2.*PI/n as f64;
     let volume=0.5*(ro+ri)*step*area;
     let segments:Vec<_>=windings.iter().map(Winding::segments).collect::<Result<_>>()?;
-    // Mean inverse separation of points on two end faces. For a shared
-    // face the analytic Duffy triangle integrals remove the 1/r singularity.
-    let duffy=|a:f64,b:f64| 0.5*(b/a).asinh()/b-1./(6.*(a.hypot(b)+a));
-    let mut pole=vec![0.;n];
-    pole[0]=4.*(duffy(width,height)+duffy(height,width));
-    for k in 1..=n/2 {
-        let s=(0.5*k as f64*step).sin();
+    // A continuous angular hat basis gives constant charge between adjacent
+    // coefficients. Average the Coulomb kernel over both charged arcs. The
+    // difference of their angles has a triangular density. Integrate the
+    // two axial coordinates analytically before the radial quadrature.
+    let inverse_distance=|angle:f64| {
+        let chord=2.*(angle/2.).sin();
         let mut mean=0.;
-        for (u,wu) in GAUSS { for (v,wv) in GAUSS { for (p,wp) in GAUSS { for (q,wq) in GAUSS {
-            let (r,t)=(ri+u*width,ri+v*width);
-            mean+=wu*wv*wp*wq/((r-t).powi(2)+4.*r*t*s*s+((p-q)*height).powi(2)).sqrt();
-        }}}}
-        pole[k]=mean; pole[n-k]=mean;
+        for (p,wp) in GAUSS { for (q,wq) in GAUSS {
+            let (r,t)=(ri+width*p,ri+width*q);
+            let d=((r-t).powi(2)+r*t*chord*chord).sqrt();
+            mean+=wp*wq*2./height*((height/d).asinh()-height/(height.hypot(d)+d));
+        }}
+        mean
+    };
+    let mut pole=vec![0.;n];
+    for k in 0..=n/2 {
+        let mut mean=0.;
+        // Cluster quadrature near coinciding faces at zero separation.
+        let cuts=[0.,0.00001,0.0001,0.001,0.01,0.05,0.2,0.5,1.];
+        for j in [k as isize-1,k as isize] {
+            for bounds in cuts.windows(2) { for (t,wt) in GAUSS {
+                let delta=bounds[1]-bounds[0];
+                let u=bounds[0]+delta*t;
+                // Reflect the [-1,0] interval so the quadrature clusters at zero.
+                let pos=if j<0 {u} else {j as f64+u};
+                let weight=if j<0 {1.-u} else {1.-(pos-k as f64).abs()};
+                mean+=delta*wt*weight*inverse_distance(step*pos);
+            }}
+        }
+        pole[k]=mean;
+        pole[(n-k)%n]=mean;
     }
     let demag=(0..n).map(|i|(0..n).map(|j| {
         let d=(n+i-j)%n;
@@ -44,19 +62,26 @@ pub fn reduce(shape:&Ring,windings:&[Winding])->Result<RingRom> {
     let mut coupling=vec![vec![0.;windings.len()];n];
     let mut tangents=vec![[0.;3];n];
     for i in 0..n {
-        let (a,b)=(i as f64*step,(i+1) as f64*step);
-        tangents[i]=[(b.cos()-a.cos())/step,(b.sin()-a.sin())/step,0.];
-        for (p,wp) in GAUSS { for (q,wq) in GAUSS { for (t,wt) in GAUSS {
+        let phi0=(i as f64+0.5)*step;
+        let sinc=(step/2.).sin()/(step/2.);
+        tangents[i]=[-phi0.sin()*sinc*sinc,phi0.cos()*sinc*sinc,0.];
+        // Project external winding fields onto the same hat functions.
+        // Resolve the discrete drive turns even for coarse material meshes.
+        let panels=128usize.div_ceil(n);
+        for (p,wp) in GAUSS { for (q,wq) in GAUSS {
             let r=ri+width*p;
             let z=height*(q-0.5);
-            let phi=a+step*t;
-            let unit=[-phi.sin(),phi.cos(),0.];
-            let point=[r*phi.cos(),r*phi.sin(),z];
-            let weight=wp*wq*wt*2.*r/(ri+ro);
-            for (j,w) in windings.iter().enumerate() {
-                coupling[i][j]+=weight*dot(unit,winding::field(w,&segments[j],point));
-            }
-        }}}
+            for panel in 0..2*panels { for (t,wt) in GAUSS {
+                let u=(panel as f64+t)/panels as f64-1.;
+                let phi=phi0+step*u;
+                let unit=[-phi.sin(),phi.cos(),0.];
+                let point=[r*phi.cos(),r*phi.sin(),z];
+                let weight=wp*wq*wt*(1.-u.abs())*2.*r/((ri+ro)*panels as f64);
+                for (j,w) in windings.iter().enumerate() {
+                    coupling[i][j]+=weight*dot(unit,winding::field(w,&segments[j],point));
+                }
+            }}
+        }}
     }
     let air_inductance=air_matrix(windings,&segments)?;
     Ok(RingRom { volumes:vec![volume;n],tangents,demag,coupling,air_inductance,
