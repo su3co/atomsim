@@ -1,4 +1,4 @@
-"""Small-signal winding measurements on the laminated permalloy fluxgate, sensor 1.
+"""Winding measurements on a laminated fluxgate and drive field of a PCB ring.
 
 Yağlıdere and Güneş (2017), Calculation of Fluxgate Sensor Parameters,
 Tables 1–3, Eqs. 3–4. All dimensional quantities below are in SI.
@@ -53,6 +53,18 @@ def run(device, sectors=64):
                      bodies=[dict(body, material='core')])
         field = am.magnetostatic(model, applied=[0, 0, 0], windings=[pickup], device=device)
         print(f"pickup with isotropic core, {n} cells across: {1e6*field.inductance[0][0]:.5g} uH")
+
+    # In a complete annulus, the circumferentially averaged drive H depends
+    # only on enclosed ampere-turns. Via placement affects the local ripple.
+    pcb = dict(inner_radius=.0035, outer_radius=.005, height=22e-6, sectors=sectors)
+    exact = 40/(np.pi*(pcb['inner_radius']+pcb['outer_radius']))
+    for clearance in [.0003, .0008]:
+        paths = am.magnetics.toroid([0, 0, 0], pcb['inner_radius']-clearance,
+                                    pcb['outer_radius']+clearance, pcb['height']+2*clearance, 40)
+        port = am.wound_ring(pcb, [dict(paths=paths, wire_radius=10e-6)], device=device)
+        mean_field = np.mean(port.core_rom['coupling'])
+        print(f"PCB drive, {1e3*clearance:.1f} mm contour clearance: {mean_field:.3f} A/m/A,"
+              f" Amperian mean {exact:.3f}, published 1450 (Tipek et al., section II)")
 
 
 if __name__ == "__main__":

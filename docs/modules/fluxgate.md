@@ -81,6 +81,14 @@ Table 3 labels the air row mH. Eq. 7 with the reported geometry and nonuniformit
 
 For the PCB ring of Tipek et al., the untuned and tuned sensitivities are separately measured, and the tuning capacitor and excitation current are specified. The paper does not give the dynamic magnetic law of the embedded core or a dimensioned pickup cross-section. Transferring that tuning capacitor to the six-wrap sensor would not identify its unknown impedance or the cause of the sensitivity gap. [Tipek et al. (2005), §§II–III](https://doi.org/10.1109/JSEN.2005.859239).
 
+A second comparison isolates the excitation field of the Tipek PCB ring. For an annulus, Ampère’s law fixes the circumferentially averaged H at each radius. Weighting by magnetic volume gives $H/I=N/[\pi(r_i+r_o)]$. The numerical winding coupling from `am.wound_ring` gives 1497.93 A/m/A for both integration contours, versus the paper’s 1450 A/m/A (+3.3%). The analytic and numerical volume means coincide to the printed precision. The slight difference from the source survives changes of via clearance. A local winding field and a volume average need not coincide. The authors describe a sensitivity plateau starting near 1.8 A peak-to-peak under pulse drive. The corresponding peak volume-mean drive field is 1.348 kA/m, or 1.305 kA/m using their quoted conversion. These values translate the observed plateau current; an independent saturation prediction would require the embedded material law. [Tipek et al. (2005), §§II and IV.A and Fig. 5](https://doi.org/10.1109/JSEN.2005.859239).
+
+| PCB excitation input | Value | Basis |
+|---|---|---|
+| Winding and core | 40 linked turns, 7/10 mm inner/outer diameter, two 22 µm permalloy layers | §II. The mean applies separately to each layer |
+| Current for field conversion | 1 A | §II |
+| Quadrature geometry | Two contours with 0.3 and 0.8 mm clearance, numerical wire radius 10 µm | Assumed for integration. Both contours enclose the ring and give the same mean |
+
 ## Three-axis small-satellite design
 
 `python examples/design_fluxgate.py --device cpu` sizes three independent, orthogonal single-axis heads. The requirement per axis is ±60 µT and no more than 5 pT/√Hz at 1 Hz. The three heads and their electronics together have a 350 mW bus budget at simultaneous full field and a 65 g mass budget. The boom is outside this allocation. This is a design requirement, not a specification of a flown instrument.
