@@ -44,8 +44,9 @@ def run(device):
         print(f"Resolved loop at {n} samples/cycle: {hc:.7g} A/m, {br:.7g} T, {area:.7g} J/m3")
 
     # Pop & Caltun (2011), Acta Physica Polonica A 120, 491, Table I.
-    # Fig. 1 normalizes H by its peak. The measured coercive half-width
-    # and Table I estimate the horizontal scale independently of the fit.
+    # Fig. 1 normalizes H by its peak. The coercive half-width read from
+    # the figure and Table I give the 0.76 MA/m peak, good to about 10%.
+    # Table I does not say whether its Hc and Mr are measured or fitted.
     ferrite=dict(ms=414800.,a=33661.,k=18964.,c=.00009,alpha=.176)
     h,b=cycle(ferrite,760000.)
     m=b/(4e-7*np.pi)-h
@@ -53,17 +54,6 @@ def run(device):
     print(f"CoFe2O4 sample 1: M=0 at {hc:.6g} A/m vs 18480; Mr {mr:.6g} vs 174100 A/m")
     print(f"Ferrite tip {m.max()/ferrite['ms']:.4f} Ms vs about 0.90, loss {metrics(h,b)[2]:.5g} vs about 35000 J/m3")
 
-    # Wang et al. (2009), COMPEL 28, 493, Tables IV and V.
-    steel=dict(ms=1497000.,a=474.6,k=138.7,c=.374,alpha=.0009081)
-    h,b=cycle(steel,394.4)
-    m=b/(4e-7*np.pi)-h
-    start=np.argmin(h)
-    for field,measured in [(245.,685600.),(313.3,805000.),(394.4,913900.)]:
-        # Ascending branch from its negative tip to the next positive tip.
-        hh=np.r_[h[start:],h[:np.argmax(h)+1]]
-        mm=np.r_[m[start:],m[:np.argmax(h)+1]]
-        computed=np.interp(field,hh,mm)
-        print(f"Transformer at {field:g} A/m: {computed:.7g} vs {measured:g} A/m ({100*(computed/measured-1):+.2f}%)")
     for freq in (1e3,1e4,1e5):
         tape=am.tape_loss(20e-6,1.2e-6,3e4,freq,.2,device=device)
         print(f"Assumed 20 um tape at {freq:g} Hz: skin depth {1e6*tape.skin_depth:.3g} um, classical loss {tape.loss_density:.3g} W/m3")

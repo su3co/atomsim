@@ -10,11 +10,9 @@
 - Added prestressed diaphragm statics, four-arm piezoresistive bridges, doping and temperature dependence, and touch-mode capacitive readout. Examples compare a deposited nitride bridge with measurement and exercise temperature compensation in a one-bar absolute pressure circuit.
 - Added thermoelectric transport with floating electrodes and a pressure-dependent thermopile detector. Coherent optics for absorbing films and resistive sheets set the two-face radiation and incident heating in a vacuum strip compared with electrical and infrared measurements.
 - Added a sampled horizon crossing and a four-detector static Earth sensor with a coated germanium window, spectral film absorption and published atmospheric profiles. The example reports one-axis attitude error across altitude, season and detector noise.
-- Fixed high-permeability closed cores with an interface-fitted scalar-potential solver, graded exterior air and winding circulation integrated along mesh edges. Magnetic models can exceed 2,400 cells.
-- Added open-space magnetostatics for magnetic bodies and windings, with saturation, permanent magnets, inductance, force and torque.
-- Follow the continuous hysteresis branch through field and flux reversals, record discontinuous jumps for loss integration, and preserve the attracting branch in wound-core circuits.
-- Added field- and flux-driven core hysteresis, classical lamination loss, annular and grid-based winding models, and multiwinding magnetic circuits.
-- Added a search-coil noise spectrum and Lorentz-force pickup on the mechanical reduced model, with measured device comparisons.
+- Added open-space magnetostatics for magnetic bodies and windings: an interface-fitted scalar-potential solver with graded exterior air, saturation, permanent magnets, inductance, force and torque.
+- Added field- and flux-driven core hysteresis that follows the continuous branch through reversals and records jumps for loss integration, classical lamination loss, annular and grid-based winding models, and multiwinding magnetic circuits.
+- Added a search-coil noise spectrum and Lorentz-force pickup on the mechanical reduced model, with comparisons against published devices.
 - Added a three-axis AMR head with a digitized readout and a satellite design example with thermal calibration and torquer disturbance.
 - Added a permalloy bridge with strip rotation, flipping and offset straps, noise and an instrumentation-amplifier circuit.
 - Added a ring-core fluxgate example with a tuned pickup, closed-loop circuit and comparison with a six-wrap amorphous sensor.

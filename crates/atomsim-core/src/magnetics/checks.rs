@@ -63,7 +63,7 @@ pub fn checks() -> Result<Vec<Check>> {
         let out=solve_geometry(&rod,z,&[],z,&spec.bodies,exterior_scale())?;
         check(name,out.meta["magnetic_bodies"]["core"]["demagnetizing_factor"].as_f64().unwrap(),nm,0.02,"");
     }
-    // Helsing & Perfekt, Applied Numerical Mathematics 67 (2013),
+    // Helsing & Perfekt, Appl. Comput. Harmon. Anal. 34 (2013) 445,
     // Table 1, https://arxiv.org/abs/1203.5997, conductor limit.
     let cube=geometry([1.;3],[13;3],json!([{"type":"box","min":[-1,-1,-1],"max":[1,1,1],"material":"core"}]),
                       json!({"permeability":1000001.}))?;

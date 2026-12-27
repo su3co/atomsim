@@ -64,7 +64,9 @@ def run(device):
         detuning=1/np.hypot(48.8*(1-ratio**2),ratio)
         measured_ratio=8459./8468.
         source_detuning=1/np.hypot(48.8*(1-measured_ratio**2),measured_ratio)
-        print(f"Source two-gap lumped slope {cap_slope*1e15:.3f} fF/T, {nominal*1e3:.3f} mV/T at resonance; measured carrier factor {source_detuning:.4f}")
+        ac_ratio=8459./8478.
+        ac_detuning=1/np.hypot(48.8*(1-ac_ratio**2),ac_ratio)
+        print(f"Source two-gap lumped slope {cap_slope*1e15:.3f} fF/T, {nominal*1e3:.3f} mV/T at resonance; carrier factor {source_detuning:.4f} with the vibrometer's 8468 Hz, {ac_detuning:.4f} with the AC fit's 8478 Hz")
         print(f"Driving the approximated mode at 8459 Hz gives {sensitivity*detuning*1e3:.3f} mV/T; if the high mover bias were +10 V the electrode difference would be 7.5 V")
     return r
 
