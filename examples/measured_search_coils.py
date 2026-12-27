@@ -30,6 +30,18 @@ def field_model(length, shaft, tip, winding_length, radius, turns, packs, wire, 
     return np.asarray(result.incremental_area)[:, 2], np.asarray(result.incremental_inductance)
 
 
+def published_noise(f, turns=2350, section=np.pi*.002**2, mu=420., r=48., l=.306, m=.003,
+                    c=150e-12, rfb=1e4, gain=10**(50.7/20), en=3.3e-9, inoise=20e-15):
+    """Coillot et al. (2015), Eqs. 24-32 with a real permeability, in T/sqrt(Hz)."""
+    w = 2*np.pi*f
+    thermal = 4*1.380649e-23*300.
+    passive = (1-l*c*w**2)**2
+    numerator = passive + (c*w*r)**2
+    z2 = ((r+(m*w)**2/rfb)**2 + (l*w)**2)/(passive + ((r+(m*w)**2/rfb)*c*w + gain*m*w/rfb)**2)
+    psd = gain**2*(thermal*r + (en**2 + z2*inoise**2)*numerator) + thermal*rfb*(w*m*gain/rfb)**2
+    return np.sqrt(psd)/(turns*section*gain*mu*w)
+
+
 def run(device, resolution=6, cap_depth=.002):
     for flight in (True, False):
         if flight:
@@ -73,6 +85,10 @@ def run(device, resolution=6, cap_depth=.002):
             bare, _ = field_model(length, shaft, tip, span, radius, turns, packs, wire,
                                   secondary, cap_depth, resolution, device, collectors=False)
             print(f"  Effective area with / without end collectors {area[0]/bare[0]:.5g}")
+            flat = 20*np.log10(area[0]*r_feedback/fb["mutual"]*1e-9)
+            formula = 20*np.log10(r_feedback*length/(4e-7*np.pi*secondary)*1e-9)
+            print(f"  First-stage gain in the flat band {flat:.2f} dBV/nT,"
+                  f" published formula with unit correction {formula:.2f} dBV/nT")
         alternatives = {"geometry": coil, "double series R": dict(coil, resistance=2*resistance)}
         if flight:
             alternatives["measured primary RLC"] = dict(coil, resistance=1107., inductance=10.95,
@@ -87,6 +103,17 @@ def run(device, resolution=6, cap_depth=.002):
             gain = 20*np.log10(np.linalg.norm(result.transfer, axis=1)*1e-9) + post_db
             for freq, db, noise in zip(freqs, gain, result.noise_density):
                 print(f"  {label:23s} {freq:6.0f} Hz {db:8.3f} dBV/nT {noise*1e15:9.3f} fT/sqrt(Hz)")
+        if not flight:
+            for freq, noise in zip(freqs, published_noise(np.array(freqs))):
+                print(f"  {'paper Eqs. 24-32':23s} {freq:6.0f} Hz {'':14s} {noise*1e15:9.3f} fT/sqrt(Hz)")
+            # Input voltage noise read from the paper's Fig. 5 at three frequencies.
+            lumped = alternatives["paper lumped estimates"]
+            for freq, measured in ((1500., 5.9e-9), (5000., 4.3e-9), (10000., 3.45e-9)):
+                for label, circuit in (("geometry", coil), ("paper lumped estimates", lumped)):
+                    noise = am.search_coil(dict(circuit, voltage_noise=measured), [freq],
+                                           device=device).noise_density[0]
+                    print(f"  {label:23s} {freq:6.0f} Hz with {measured*1e9:.2f} nV/sqrt(Hz)"
+                          f" {noise*1e15:9.3f} fT/sqrt(Hz)")
 
 
 if __name__ == "__main__":

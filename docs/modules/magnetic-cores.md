@@ -42,7 +42,7 @@ The Remagraph measurement and its fitted material law appear together in Rupnik,
 | Tip induction (T) | 1.490 | 1.500 | +0.65% |
 | Loop integral ∮H dB (J/m³ per cycle) | 176.0 | 177.4 | +0.81% |
 
-The measured values come from the centerline of the solid vector path, calibrated against the printed ticks. Linear interpolation locates the intercepts. Trapezoids in path order, including the short closing segment at the positive tip, give the area. Half the line width corresponds to about 3 A/m or 0.008 T. Treat the area as a figure reading accurate to about 10%. The paper's Table 13 reports its **calculated** loss. Substituting either measured field tip for the mean changes the predicted area by less than 0.02 J/m³. Refining from 1,000 to 4,000 intervals changes it by less than 0.001 J/m³. Neither accounts for the remanence difference.
+The measured values come from the centerline of the solid vector path, calibrated against the printed ticks. Linear interpolation locates the intercepts. Trapezoids in path order, including the short closing segment at the positive tip, give the area. Half the line width corresponds to about 3 A/m or 0.008 T. Treat the area as a figure reading accurate to about 10%. The paper's Table 13 reports its **calculated** loss, 177 J/m³, which the package reproduces (177.4). The authors note that their fitted loop for this steel departs from the measurement mainly at the knee, which lies next to the remanence. Substituting either measured field tip for the mean changes the predicted area by less than 0.02 J/m³. Refining from 1,000 to 4,000 intervals changes it by less than 0.001 J/m³. Neither accounts for the remanence difference.
 
 ## Tape and winding reduction
 

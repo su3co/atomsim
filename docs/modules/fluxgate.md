@@ -97,7 +97,7 @@ A second comparison isolates the excitation field of the Tipek PCB ring. For an 
 |---|---|
 | Material | 2714A, saturation induction 0.57 T, density 7.59 g/cm³, resistivity 1.42 µΩ m. Metglas technical bulletin, p. 1 |
 | Ribbon and drive frequency | Six wraps of 15 µm × 3.175 mm, operated at 1.086 kHz, adopted from Tanrıseven et al., §II |
-| Magnetic law | Ms = Bs/μ₀. The reported DC permeability of about 10⁵ sets the assumed anhysteretic slope. Assumed c = 0.2, α = 0 and k = 8 A/m bracketed by 4 and 12 A/m because the dynamic loop for the design core is unavailable |
+| Magnetic law | Ms = Bs/μ₀. The DC permeability of about 10⁵ that Tanrıseven et al. report for this ribbon (§II.A) sets the assumed anhysteretic slope. The maker's bulletin gives a maximum DC permeability of 1,000,000 annealed and above 80,000 as cast. Assumed c = 0.2, α = 0 and k = 8 A/m bracketed by 4 and 12 A/m because the dynamic loop for the design core is unavailable |
 | Core and windings swept | Inner radii 6, 8, 10 mm. Drive 96 or 144 turns, 18 or 36 mA peak sine. Pickup 350 or 600 turns. Compensation 60 or 120 turns. All are design choices |
 | Winding construction | Assumed copper diameters 150, 120 and 180 µm in drive, pickup and compensation windings. Rectangular pickup and compensation turns are distributed across 1.4 and 2.0 inner radii. Assumed insulated pitches 140 and 210 µm set the number of layers and their mean perimeter. Copper density 8960 kg/m³ and resistivity 1.724 × 10⁻⁸ Ω m assumed at room temperature |
 | Detection | Untuned pickup and cosine demodulator at twice the drive frequency. One OPA211 per axis, 1.1 nV/√Hz and 1.7 pA/√Hz at 1 kHz, assumed flat over the two sidebands; 3.6 mA typical supply current. TI electrical characteristics §§6.6–6.7 |
