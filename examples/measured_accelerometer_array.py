@@ -52,6 +52,29 @@ def capacitance_gradient(profiled):
     return 100 * 2 * EPS * HEIGHT * 25 * (FINGERS*near - (FINGERS-1)*far)
 
 
+def gas_stiffness(gap, frequency, closed_bottom=False, cells=64):
+    """Complex single-face stiffness (N/m) of an air-filled finger gap at 20 °C."""
+    # Linear isothermal Reynolds equation through the device depth. No end leakage
+    # along the 25 µm finger. Top is open. Bottom vents into the released cavity.
+    ambient, viscosity = 101325., 1.81e-5
+    omega = 2*np.pi*frequency
+    edges = np.linspace(0, 1, cells+1)
+    centres = (edges[1:]+edges[:-1])/2
+    depths = np.linspace(0, 1, len(gap))
+    dz = HEIGHT*UM/cells
+    faces = np.interp(edges, depths, gap)*UM
+    widths = np.interp(centres, depths, gap)*UM
+    conductance = ambient*faces**3/(12*viscosity*dz**2)
+    # The boundary faces are half a cell away from the adjacent pressure unknowns.
+    conductance[0] *= 2
+    conductance[-1] *= 0 if closed_bottom else 2
+    off_diag = -conductance[1:-1]
+    operator = (np.diag(conductance[:-1] + conductance[1:] + 1j*omega*widths)
+                + np.diag(off_diag, 1) + np.diag(off_diag, -1))
+    pressure_per_metre = np.linalg.solve(operator, np.full(cells, 1j*omega*ambient))
+    return 25*UM*dz*pressure_per_metre.sum()
+
+
 def figures(perforated=True, profiled_gap=True, profiled_spring=False, device="cpu"):
     """Return the in-plane pole in kHz and the quasistatic array slope in fF/g."""
     if device not in ("auto", "cpu"):
@@ -95,4 +118,13 @@ if __name__ == "__main__":
     # Consistency check only: substitute the reported peak in the single-mode limit.
     conditional = G / (2*np.pi*60e3)**2 * capacitance_gradient(True) * 1e15
     rows.append(("array slope conditional on measured peak", conditional, .99, "fF/g"))
+    rotor_mass = rotor_area(True)*HEIGHT*UM**3*RHO
+    pole, _ = figures(device=dev)
+    missing_stiffness = rotor_mass*(2*np.pi*1000)**2*(60**2-pole**2)
+    rows.append(("rotor stiffness increment to 60 kHz", missing_stiffness, None, "N/m"))
+    for closed, name in [(False, "vented bottom"), (True, "closed bottom")]:
+        near = gas_stiffness(NEAR_GAP, 60000, closed_bottom=closed)
+        far = gas_stiffness(FAR_GAP, 60000, closed_bottom=closed)
+        film = 2*(FINGERS*near + (FINGERS-1)*far)
+        rows.append((name+" gas storage at 60 kHz", film.real, None, "N/m"))
     table("Matsui et al. 10 by 10 accelerometer array at 20 °C", rows)

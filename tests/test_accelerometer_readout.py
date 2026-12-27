@@ -56,3 +56,21 @@ def test_perforated_array_and_etched_sidewalls():
     assert etched_slope > slope
     filled_frequency, _ = array.figures(perforated=False, device="cpu")
     assert filled_frequency < frequency
+
+
+def test_array_vented_gas_against_uniform_strip_solution():
+    """Bao and Yang, Squeeze film air damping in MEMS (2007), linear Reynolds strip."""
+    import numpy as np
+    import measured_accelerometer_array as array
+
+    gap = .6e-6
+    height = array.HEIGHT*array.UM
+    w = 2*np.pi*60e3
+    q = np.sqrt(1j*w*12*1.81e-5/(101325*gap**2))
+    sealed = 101325*25e-6*height/gap
+    for closed_bottom in (False, True):
+        u = q*height if closed_bottom else q*height/2
+        analytic = sealed*(1-np.tanh(u)/u)
+        simulated = array.gas_stiffness([.6, .6], 60e3, closed_bottom=closed_bottom)
+        assert simulated.real == pytest.approx(analytic.real, rel=.002)
+        assert simulated.imag == pytest.approx(analytic.imag, rel=.002)
