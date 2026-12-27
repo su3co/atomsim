@@ -50,7 +50,7 @@ $$
 | Input voltage and current noise | Unreported. Set to zero for a resistor-noise floor | 3.3 nV/√Hz and 20 fA/√Hz, Table 2. White-noise model |
 | Termination, temperature, numerical approximation | Assumed high input impedance (10²⁰ Ω) and 300 K for room-temperature calibration, ideal drive, negligible secondary copper compared with series resistor. 32 representative primary turns | Same input and drive assumptions, 300 K, 25 representative primary turns |
 
-The shaft and each end piece share a fitted interface. Each representative turn has 24 segments and carries an integer number of physical turns. Changing from four to six radial subdivisions per shaft radius changes flight L from 11.123 to 11.097 H and laboratory L from 0.29779 to 0.29713 H. With four subdivisions, doubling end thickness gives 11.561 H and 0.30800 H respectively. The flight winding links 60.60 m²-turn, giving an effective permeability of 229.6 when normalized by shaft area and turns. Neither paper supplies an independent measurement of that quantity. [Jannet et al. (2021), §§4–5, Tables 2–3 and Figs. 5, 9–10](https://doi.org/10.1029/2020JA028543). [Coillot et al. (2015), §§4–5, Tables 1–2 and Figs. 6–7, 10](https://doi.org/10.5194/jsss-4-229-2015).
+The shaft and each end piece share a fitted interface. Each representative turn has 24 segments and carries an integer number of physical turns. Changing from four to six radial subdivisions per shaft radius changes flight L from 11.123 to 11.097 H and laboratory L from 0.29779 to 0.29713 H. With four subdivisions, doubling end thickness gives 11.561 H and 0.30800 H respectively. The flight winding links 60.60 m²-turn, giving an effective permeability of 229.6 when normalized by shaft area and turns. Removing only the flight end collectors on the same grid gives a wound-area ratio of 1.5012, against the factor 1.5 from the authors’ design calculation in §4.2. Their quoted factor has only two significant digits. Neither paper supplies an independent measurement of absolute apparent permeability. [Jannet et al. (2021), §§4–5, Tables 2–3 and Figs. 5, 9–10](https://doi.org/10.1029/2020JA028543). [Coillot et al. (2015), §§4–5, Tables 1–2 and Figs. 6–7, 10](https://doi.org/10.5194/jsss-4-229-2015).
 
 | Quantity | Source | Measured or reference | Model | Difference |
 |---|---|---:|---:|---:|
@@ -60,6 +60,7 @@ The shaft and each end piece share a fitted interface. Each representative turn 
 | Winding L (H) | Table 3 | 10.95 | 11.097 | +1.3% |
 | Winding C (pF) | Table 3 | 48 | 52.388 | +9.1% |
 | Unloaded LC frequency (Hz) | Derived from Table 3 measured L and C | 6942 | 6601 | -4.9% |
+| Solar Orbiter apparent-permeability increase from end collectors | Jannet et al., §4.2, calculation | 1.5 | 1.5012 | +0.08% |
 | Solar Orbiter gain at 100 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | -7.4 | -8.792 | -1.39 dB |
 | Solar Orbiter gain at 500 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | 2.1 | 0.222 | -1.88 dB |
 | Solar Orbiter gain at 1000 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | 2.9 | 1.288 | -1.61 dB |

@@ -5,7 +5,7 @@ import atomsim as am
 
 
 def field_model(length, shaft, tip, winding_length, radius, turns, packs, wire, secondary,
-                cap_depth, resolution, device):
+                cap_depth, resolution, device, collectors=True):
     """The two end pieces occupy the last cap_depth at each end of the shaft."""
     rim = tip / 2
     radial = np.unique(np.r_[np.linspace(0, shaft / 2, resolution + 1),
@@ -18,7 +18,7 @@ def field_model(length, shaft, tip, winding_length, radius, turns, packs, wire, 
         return np.r_[-positive[:0:-1], positive].tolist()
     bodies = [dict(am.Cylinder([0, 0], shaft/2, [-middle, middle]), material="ferrite")]
     for ends in ([-length/2, -middle], [middle, length/2]):
-        bodies.append(dict(am.Cylinder([0, 0], rim, ends), material="ferrite"))
+        bodies.append(dict(am.Cylinder([0, 0], rim if collectors else shaft/2, ends), material="ferrite"))
     model = dict(grid=dict(x=symmetric(radial), y=symmetric(radial), z=symmetric(axial)),
                  bodies=bodies, materials={"ferrite": {"magnetic": {"permeability": 2301.}}})
     def winding(r, n, multiplicity):
@@ -69,6 +69,10 @@ def run(device, resolution=6, cap_depth=.002):
         print(f"{name}: R {resistance:.5g} ohm, L {inductance[0,0]:.5g} H, C {capacitance*1e12:.5g} pF,"
               f" f0 {1/(2*np.pi*np.sqrt(inductance[0,0]*capacitance)):.5g} Hz, winding mu {mu:.5g},"
               f" area {area[0]:.5g} m2, M {fb['mutual']:.5g} H, Lfb {fb['inductance']:.5g} H")
+        if flight:
+            bare, _ = field_model(length, shaft, tip, span, radius, turns, packs, wire,
+                                  secondary, cap_depth, resolution, device, collectors=False)
+            print(f"  Effective area with / without end collectors {area[0]/bare[0]:.5g}")
         alternatives = {"geometry": coil, "double series R": dict(coil, resistance=2*resistance)}
         if flight:
             alternatives["measured primary RLC"] = dict(coil, resistance=1107., inductance=10.95,
