@@ -798,7 +798,7 @@ def ray_acoustics(model, sources, max_time, receivers=(), absorption=0.0, speed_
 
 
 def validate(device="auto", case=None, verbose=True):
-    """Run the closed-form validation cases on a device. Returns a list of
+    """Run the validation cases on a device. Returns a list of
     dicts (name, unit, value, reference, error, passed)."""
     rows = [dict(name=n, unit=u, value=v, reference=r, error=e, passed=p) for n, u, v, r, e, p in _core.validate(device, case)]
     if verbose:

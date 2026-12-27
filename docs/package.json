@@ -27,7 +27,7 @@
       {"file": "docs/modules/earth-horizon.md", "title": "Four-detector Earth sensor", "summary": "Spectral response, atmospheric profiles and one-axis attitude error over altitude and season."}
     ]},
     {"id": "evidence", "title": "Evidence", "pages": [
-      {"file": "docs/validation.md", "title": "Validation", "summary": "Checks against closed-form results, run by one command."},
+      {"file": "docs/validation.md", "title": "Validation", "summary": "Closed forms, independent solutions and measured references, run by one command."},
       {"file": "docs/features.md", "title": "Capabilities", "summary": "What atomsim computes, area by area: models, mechanics, MEMS, acoustics, heat and flow, solvers and devices."}
     ]},
     {"id": "reference", "title": "Reference", "pages": [
