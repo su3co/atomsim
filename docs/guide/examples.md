@@ -449,3 +449,10 @@ ladder filter.
 noise with the damped-oscillator spectrum. Integration gives 0.99999 times
 the equipartition mean square. The same reduction gives the silicon beam's
 frequency drift. [Model, assumptions and references](../modules/resonator-losses.md).
+
+## Gyroscope readout and drift
+
+`python examples/gyroscope_readout.py --device cpu --plot gyro.svg` applies a
+spring-width error in the mask and measures the indicated rate with a
+self-oscillating drive, charge amplifiers and synchronous detectors.
+[Geometry, closed-form checks and comparison with a silicon-on-glass device](../modules/vibratory-gyroscope.md).

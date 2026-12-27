@@ -477,7 +477,9 @@ def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto
     `expansion` sets a common linear dilation for a heterogeneous stack.
     Each entry of `loss_budget["modes"]` lists the individual and combined Q
     (None for zero loss), fractional frequency slope per K, and damping
-    rates with their local temperature coefficients at the pressure knots."""
+    rates with their local temperature coefficients at the pressure knots.
+    A `planar` pickup region projects the full stiffness and mass onto x
+    and y translations there, using the first two modes as a basis."""
     study = {"type": "rom", "fixed": fixed, "terminals": terminals, "domain": domain or Region(), "n_modes": n_modes, "step": step}
     if planar is not None:
         study["planar"] = planar

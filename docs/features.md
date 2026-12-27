@@ -19,6 +19,7 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 
 | | |
 |---|---|
+| [Vibratory gyroscope](modules/vibratory-gyroscope.md) | Planar pickup matrix, regulated drive, rate and quadrature, noise budget, temperature drift, mode matching and overlapping Allan deviation |
 | [Reduced-model losses](modules/resonator-losses.md) | Per-mode loss budget, pressure and temperature sweeps, thermal motion in circuit noise spectra and transients |
 | Linear elasticity | static, eigenfrequency and frequency-domain studies of isotropic and anisotropic solids |
 | Time domain | explicit (central differences, on the device); implicit (Newmark with Rayleigh damping) at any time step |

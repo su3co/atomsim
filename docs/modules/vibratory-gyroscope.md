@@ -1,0 +1,128 @@
+# A vibratory gyroscope from its mask to angular rate
+
+`python examples/gyroscope_readout.py --device cpu` solves the silicon
+mass on four L springs, repeats the reduction with a fabrication error,
+then runs the readout. Add `--plot gyro.svg` for the turn-on and Allan
+curves. The carrier circuit uses electronsim. For the long noise record
+install the [revision with transient noise](resonator-losses.md#noise-seen-by-the-circuit).
+
+![Demodulated rate during oscillator startup and the overlapping Allan deviation](../img/gyroscope_allan.svg)
+
+The 300 µm mass is 25 µm thick, with 2 µm side gaps. Each side facing an
+electrode has a squeeze film, and the underside shears gas over a wall
+4 µm away. The package pressure is 1 kPa. Material loss tangent 0.001 and
+a scalar stiffness slope −60 ppm/K are assumed. Thermoelastic loss comes
+from the modal strain field. The model terminates at fixed anchors.
+
+## Cross coupling and rate
+
+The imperfect mask narrows one 3 µm spring by 0.3 µm and opens the positive
+sense gap by 15 nm. Its two in-plane frequencies separate by 1694.6 Hz and
+the sense capacitances differ by 0.239 fF. The fairly large mask error
+makes the distinction between structural and electrical cross coupling
+measurable.
+
+Give `am.rom` a `planar` pickup region on the mass. The two columns of H
+hold the average x and y displacements there for the first two mass-normalized
+modes Φ. The full fields ΦH⁻¹ give unit translations at the pickup. Projecting
+the assembled stiffness and mass operators onto those fields gives K and M
+in N/m and kg. The zero-rate force proportional to drive displacement is
+`(Kyx − ω² Myx) x`, including the bias softening of the retained modes.
+The Coriolis force per unit rate is `2iω Gyx x`. Their ratio gives the
+quadrature-equivalent rate. This projection needs two independent translations.
+
+| Quantity at 25 °C | Circuit | Independent reference |
+|---|---:|---:|
+| Perfect scale factor, V/(rad/s) | 9.7448e−6 | 9.7448e−6 |
+| Perfect Brownian rate density, rad/s/√Hz | 0.0012427 | 0.0012427 |
+| Imperfect quadrature, rad/s | −2354.13 | −2354.25 |
+| Imperfect in-phase offset, °/s | 56.86 | |
+| Structural cross stiffness, N/m | | 3.77765 |
+
+With the drive regulated to peak displacement X the ideal sense response is
+`2 g ω X / (ωs² − ω² + iω bs)` times the modal-coordinate conversion and
+the differential charge-amplifier gain. For unit modal mass the single-sided
+demodulated Brownian rate density is `sqrt(8 kB T bs)/(2 |g| |vdrive|)`,
+where vdrive is the modal velocity amplitude. For the imperfect mask the
+frozen-carrier noise budget gives 1.407 and 0.679 °/s/√Hz from the modal
+resistors and charge amplifiers. The rate density includes both sidebands.
+
+## Drive, detection and tuning
+
+The drive loop feeds back velocity to sustain oscillation. An integral
+controller and proportional feedback on the squared displacement and
+velocity regulate the swing to 0.1 µm. The feedback pickup is ideal.
+A short electrical burst starts the loop. Two charge amplifiers use
+0.2 pF feedback capacitors and 10 GΩ discharge resistors. Analog multipliers
+mix their differential output with displacement and velocity references,
+then two 100 Hz low-pass filters deliver rate and quadrature. The nonlinear
+time run sweeps five applied rates from −100 to +100 °/s and reports the
+largest interior deviation from the line joining the endpoints. It is 0.444 ppm of full scale. At 1 rad/s the perfect device indicates 1.0007 rad/s with a swing 1.0003 times its set point.
+
+The steady carrier calculations solve the zero phase error and amplitude
+conditions of the drive servo. Biasing both sense electrodes changes the
+electrostatic curvature. The perfect device closes its split at an additional
+25.234 V across the sense gaps. The carrier gain rises by a factor of 380.5,
+including the change of sense polarization. The mechanical demodulated
+bandwidth falls from 1834 to 19.51 Hz. Bandwidth here is the first upper
+−3 dB crossing of the in-phase, two-sideband response at constant swing.
+The unmatched response peaks near its frequency split. Including the 100 Hz output filter gives 101.4 Hz before tuning and 18.83 Hz at match.
+
+| Temperature | Scale, V/(rad/s) | Offset with fixed phase, °/s | Offset with tracked phase, °/s |
+|---|---:|---:|---:|
+| 0 °C | 7.0893e−6 | 34.11 | 56.55 |
+| 25 °C | 7.0944e−6 | 56.86 | 56.86 |
+| 50 °C | 7.0995e−6 | 79.24 | 57.14 |
+
+The fixed demodulator keeps the phase calibrated at 25 °C. The tracked
+case uses ideal knowledge of the complex sensitivity at each temperature.
+Thermal mismatch of the package and electrical gain drift would require
+their own parameters.
+
+## Noise in time
+
+The 512 s, 128 sample/s record uses an equivalent baseband circuit. Its
+independent white sources carry the modal and amplifier noise translated
+from the carrier. A matched pair of biased junctions models the output
+amplifier's shot and flicker current noise. The assumed flicker coefficient
+is 1e−15 with exponent 1, and the noise transimpedance is 2 kΩ. The circuit
+includes the output low-pass pole. This approximation covers slow zero-rate
+noise and omits drive-loop phase noise and package drift.
+
+`am.inertial.allan_deviation` integrates uniformly sampled rates, then
+takes the RMS difference between adjacent cluster averages divided by √2,
+at all overlapping positions. The white interval has slope −1/2. Its
+coefficient in °/√h is 60 σ(τ)√τ for rates in °/s and τ in seconds. Divide
+a flat interval by √(2 ln 2/π) to infer flicker bias instability. The
+example reports a coefficient only when the record contains the relevant
+slope. The imperfect device gives 68.78 °/√h and 3412 °/h in this record. Pure white simulated data gave slope −0.5053 against −0.5 and passed
+the sampling-error test at every averaging time. The optional test compares
+each point with allantools. [IEEE Std 952-2020, Annex C](https://doi.org/10.1109/IEEESTD.2021.9353434).
+
+## Silicon-on-glass device comparison
+
+The Alper, Temiz and Akin (2008) device is built as a two-mode circuit from
+the measured 4065 Hz drive frequency and the reported near-match separation
+of about 200 Hz at 30 V. The input Q values are 9611 and 7284 at 5 mtorr.
+Single-set capacitances are 1.2 and 9.1 pF, and measured gaps are 5.3 and
+5.6 µm for drive and sense. We use pF as stated in the text on page 1424.
+The measured stiffness at bias is converted to zero-bias stiffness before
+applying polarization in the netlist. The model assumes unit angular gain,
+50 µm drive-comb overlap, and 25% of the 4.6 × 4.2 mm footprint moving in
+the 100 µm layer. The 10 µm drive swing is the paper's design example.
+We use the paper's illustrative 1 MΩ and 100 fF preamp and unity downstream
+gain. No output measurement sets a model parameter.
+[Alper, Temiz and Akin, *A Compact Angular Rate Sensor System Using a Fully Decoupled Silicon-on-Glass MEMS Gyroscope*, Table II and section IV](https://doi.org/10.1109/JMEMS.2008.2007274).
+
+| Quantity | Circuit | Published |
+|---|---:|---:|
+| Raw RMS sensitivity, µV/(°/s) | 238.69 | 224 |
+| Output scale, mV/(°/s) | 0.338 | 22.2 |
+| Angle random walk, °/√h | 0.0323 | <0.115 |
+| Bias instability, °/h | 1.15 | 14.3 |
+
+The raw sensitivity is 6.56% high. The post-demodulation scale is 98.5% low
+with the assumed unity gain. The calculated ARW is below the published upper
+bound. The instability is 92% low. The paper does not specify flicker
+parameters for its gain stages, and the model omits phase wander, stress
+drift and package temperature fluctuations.
