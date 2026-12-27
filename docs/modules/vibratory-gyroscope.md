@@ -126,3 +126,18 @@ with the assumed unity gain. The calculated ARW is below the published upper
 bound. The instability is 92% low. The paper does not specify flicker
 parameters for its gain stages, and the model omits phase wander, stress
 drift and package temperature fluctuations.
+
+## Whole-angle fused-silica gyroscope
+
+Woo et al. measured a wineglass mode pair at 10.454 and 10.464 kHz and a standing-wave angle of about 0.27 rad per radian of turntable rotation. The sixteen-electrode birdbath device gives a scale factor in physical angle units, allowing a comparison independent of a downstream amplifier gain. The rate-table test used less than 1 mTorr at room temperature. [Woo, Cho, Boyd and Najafi, 2014, *Whole-angle-mode micromachined fused-silica birdbath resonator gyroscope*, Figs. 3, 5–7](https://engineering.purdue.edu/oxidemems/conferences/mems2014/PDFs/Papers/006_0714.pdf).
+
+Run `python examples/measured_birdbath_gyroscope.py --device cpu` with SciPy. The companion fabrication report gives a 2.5 mm rim radius, 0.5 mm anchor radius and 1.55 mm depth. Its wall law is 70 µm at the rim, decreasing by 0.038 µm per µm of depth. The example uses that law along a semi-elliptical meridian clamped at the anchor. Room-temperature fused silica has modulus 72 GPa, Poisson ratio 0.16 and density 2200 kg/m³. [Cho et al., 2013, *A high-Q birdbath resonator gyroscope*, Table I](https://engineering.purdue.edu/oxidemems/conferences/transducers2013/PDFs/Papers/465_0115.pdf). [Heraeus, *Fused Quartz and Fused Silica for Optical Applications*, mechanical property measurements](https://www.heraeus-conamic.com/media/Media/Documents/Products_and_Solutions/OPT/EN/Data_and_Properties_Optics_fused_silica_EN.pdf).
+
+The elastic calculation uses biquadratic solids in the meridional section. The radial, tangential and axial displacements vary around the rim as U cos(2φ), V sin(2φ) and W cos(2φ). Projecting the Coriolis acceleration onto the orthogonal mode gives the standing-wave scale factor |∫ρUV dV| / ∫ρ(U² + V² + W²) dV. The readout integrates each electrode's changing gap over its angular span and recovers half the phase of the second spatial harmonic. The sixteen sectors are evenly spaced, have a measured mean gap of 13.2 µm and an estimated 17° active arc from Fig. 3. The common charge gain cancels in the angle measurement.
+
+| Quantity | Measured | Computed | Deviation |
+|---|---:|---:|---:|
+| Centre frequency of the pair | 10.459 kHz | 10.769 kHz | +2.96% |
+| Standing-wave angle per body angle | ≈0.27 rad/rad | 0.2558 rad/rad | −5.26% |
+
+The frequency is a structural prediction under vacuum. A refinement from 24 to 48 elements along the meridian gives 10.815 and 10.751 kHz. Holding only the thickness uniform at 70 µm raises the 36-element result to 17.685 kHz. The azimuthally symmetric model describes a mode-matched whole-angle readout. It omits the measured 10 Hz split before tuning, metallization, adhesive compliance and anisotropic loss. The measured decay times of 2.22 and 2.06 s make the shift from damped to undamped frequency negligible at the precision of this comparison.

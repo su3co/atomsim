@@ -66,3 +66,16 @@ def test_published_device_noise_and_sensitivity():
     assert 0 < mech < electronic
     assert abs(raw/224.-1)<0.1
     assert all(np.isfinite(v) and v>0 for v in (system,record["arw"],record["instability"]))
+
+
+def test_birdbath_pair_and_angular_gain():
+    """Woo et al. (2014), Whole-angle-mode micromachined fused-silica birdbath
+    resonator gyroscope, https://engineering.purdue.edu/oxidemems/conferences/mems2014/PDFs/Papers/006_0714.pdf .
+    """
+    pytest.importorskip("scipy")
+    from measured_birdbath_gyroscope import electrode_angle, solve
+    frequency, gain = solve(device="cpu")
+    assert frequency == pytest.approx((10.454+10.464)/2, rel=.05)
+    assert gain == pytest.approx(.27, rel=.20)
+    for angle in (-.7, .3):
+        assert electrode_angle(angle) == pytest.approx(angle, abs=1e-8)
