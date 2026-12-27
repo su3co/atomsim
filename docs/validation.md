@@ -167,6 +167,8 @@ Output of `atomsim validate` on the CPU:
 | core: anhysteretic Langevin limit | 4.706877e5 A/m | 4.706877e5 A/m | 0.000 % |
 | core: repeated minor loop closure | 1.000000e0  | 1.000000e0  | 0.000 % |
 | core: inverse loop at peak field | 3.000000e0 A/m | 3.000000e0 A/m | 0.000 % |
+| core: folded loop energy | 1.773117e1 J/m³ | 1.773140e1 J/m³ | 0.001 % |
+| core: stable loop energy | 4.594895e1 J/m³ | 4.594911e1 J/m³ | 0.000 % |
 | tape: skin depth | 3.183099e-5 m | 3.183099e-5 m | 0.000 % |
 | tape: classical eddy loss | 2.193245e3 W/m³ | 2.193191e3 W/m³ | 0.003 % |
 | ring: internal H for circulating magnetization | 1.000000e0 A/m | 1.000000e0 A/m | 0.000 % |
@@ -179,7 +181,7 @@ Output of `atomsim validate` on the CPU:
 | search coil: Faraday sensitivity | 1.256637e2 V/T | 1.256637e2 V/T | 0.000 % |
 | Lorentz force: linear displacement mode | 5.000000e-1 m | 5.000000e-1 m | 0.000 % |
 
-167 of 167 checks pass their tolerance (three are not listed: that the
+169 of 169 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
