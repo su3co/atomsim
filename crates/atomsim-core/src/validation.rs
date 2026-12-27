@@ -228,8 +228,8 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                     "bcs":[{"type":"temperature","region":{"min":[l,-1,-1]},"value":tc+delta}]}});
             let out = run_json(&spec.to_string(),dev,is_gpu)?;
             let rejected = -out.arrays["heat_reaction"].data.iter().sum::<f64>();
-            vec![chk("no-load Peltier temperature drop",tc+delta-out.arrays["temperature"].data[0],delta,0.002,"K"),
-                 chk("heat rejected by the cooler",rejected,f(&out,"power"),1e-8,"W")]
+            vec![chk("thermoelectric leg: largest temperature drop without a heat load",tc+delta-out.arrays["temperature"].data[0],delta,0.002,"K"),
+                 chk("heat it rejects at the hot end",rejected,f(&out,"power"),1e-8,"W")]
         }
         "thermoelastic" => {
             let (lb, tb, kap, cp, alpha, t0) = (100e-6, 4e-6, 90.0, 700.0, 2.6e-6, 300.0);
@@ -259,7 +259,7 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 "study":{"type":"rom","n_modes":1,"fixed":[{"dofs":"yz"},{"region":{"max":[0,1,1]}}],
                     "terminals":[{"name":"base","region":{"max":[0,1,1]}},{"name":"tip","region":{"min":[l,-1,-1]}}]}});
             let out = run_json(&spec.to_string(), dev, is_gpu)?;
-            vec![chk("axial capacitance sensitivity",out.meta["acceleration_capacitance"][0][0][0].as_f64().unwrap(),
+            vec![chk("a rod under acceleration along its axis: capacitance of its end per unit of acceleration",out.meta["acceleration_capacitance"][0][0][0].as_f64().unwrap(),
                      16.*EPS0*w*t*rho/(PI.powi(3)*e),0.01,"F/(m/s^2)")]
         }
         "planar-pickup" => {
@@ -276,9 +276,9 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let out = run_json(&spec.to_string(), dev, is_gpu)?;
             let p = &out.meta["planar"];
             let k0 = 0.25*1.875104_f64.powi(4)*e*a*b/(12.0*length.powi(3));
-            vec![chk("x stiffness at the beam tip", p["stiffness"][0][0].as_f64().unwrap(), k0*a*a, 0.02, "N/m"),
-                 chk("y stiffness at the beam tip", p["stiffness"][1][1].as_f64().unwrap(), k0*b*b, 0.02, "N/m"),
-                 chk("modal mass at the beam tip", p["mass"][0][0].as_f64().unwrap(), rho*a*b*length/4.0, 0.02, "kg")]
+            vec![chk("pickup at the tip of a cantilever: stiffness along x", p["stiffness"][0][0].as_f64().unwrap(), k0*a*a, 0.02, "N/m"),
+                 chk("stiffness along y", p["stiffness"][1][1].as_f64().unwrap(), k0*b*b, 0.02, "N/m"),
+                 chk("mass of the mode there", p["mass"][0][0].as_f64().unwrap(), rho*a*b*length/4.0, 0.02, "kg")]
         }
         "rom-losses" => {
             use serde_json::json;
@@ -303,15 +303,15 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             let mode = &out.meta["loss_budget"]["modes"][0];
             let w = fi(&out, "lambda", 0).sqrt();
             let phi = out.arrays["modes"].data[3*2+2]; // first node of the plate, above the two gap cells
-            let mut checks = vec![chk("material Q", mode["q_material"].as_f64().unwrap(), 1000.0, 0.001, ""),
-                chk("temperature coefficient of frequency", mode["tcf"].as_f64().unwrap()*1e6, (-60.0+2.6)/2.0, 0.005, "ppm/K")];
+            let mut checks = vec![chk("losses of a reduced model: Q of the material loss", mode["q_material"].as_f64().unwrap(), 1000.0, 0.001, ""),
+                chk("its temperature coefficient of frequency", mode["tcf"].as_f64().unwrap()*1e6, (-60.0+2.6)/2.0, 0.005, "ppm/K")];
             // Veijola et al. (1995), doi:10.1016/0924-4247(95)00995-7.
             // Blech (1983), On Isothermal Squeeze Films, doi:10.1115/1.3254692.
             for (j, p) in pressures.into_iter().enumerate() {
                 let kn: f64 = 68e-9 * 101325.0 / (p * gap);
                 let (c, _) = rigid_plate_film(length, width, gap, 1.81e-5/(1.0+9.638*kn.powf(1.159)), p, w);
                 let gas = mode["damping"][j].as_f64().unwrap() - w/mode["q_material"].as_f64().unwrap();
-                checks.push(chk(["film at 100 Pa", "film at 1 kPa", "film at 10 kPa", "film at 100 kPa"][j], gas/(phi*phi), c, 0.025, "N s/m"));
+                checks.push(chk(["damping of its gas film at 100 Pa", "at 1 kPa", "at 10 kPa", "at 100 kPa"][j], gas/(phi*phi), c, 0.025, "N s/m"));
             }
             checks
         }
@@ -784,9 +784,11 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             ]
         }
         "doped-bridge" => {
-            // Modified Richter model, Sensors 25 (2025), Table A1, doi:10.3390/s25020332.
+            // Modified Richter model: parameters of Ma, Fahrbach and Peiner, Sensors 25, 332 (2025), Table A1,
+            // doi:10.3390/s25020332, who take it from Doll and Pruitt, Piezoresistor Design and Applications (2013).
+            // The reference is that fit evaluated by hand: it guards the coefficients, it is not a measurement.
             let factor = crate::material::p_silicon_factor(1e18,300.)?;
-            vec![chk("p-Si shear piezocoefficient at 300 K, 1e18 acceptors/cm^3",factor*138.1e-11,
+            vec![chk("shear piezoresistive coefficient of p-type silicon at 300 K with 1e18 acceptors per cm^3",factor*138.1e-11,
                      1.127751271686591e-09,1e-5,"1/Pa")]
         }
         "piezoresistor" => {

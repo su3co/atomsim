@@ -30,9 +30,21 @@ Output of `atomsim validate` on the CPU:
 | Thickness-mode anti-resonance | 1.154859 GHz | 1.154653 GHz | 0.018 % |
 | Resistance of a bar | 125.0000 ohm | 125.0000 ohm | 0.000 % |
 | Peak temperature of a Joule-heated bar | 833.333 K | 833.333 K | 0.000 % |
+| Thermoelectric leg: largest temperature drop without a heat load | 16.87500 K | 16.87500 K | 0.000 % |
+| Heat it rejects at the hot end | 10.69453 uW | 10.69453 uW | 0.000 % |
 | First resonance of a closed tube | 171 611 Hz | 171 600 Hz | 0.006 % |
 | Second resonance of a closed tube | 343 288 Hz | 343 200 Hz | 0.026 % |
 | Thermoelastic Q of a flexural beam (Lifshitz-Roukes) | 53 114 | 52 080 | 1.98 % |
+| Losses of a reduced model: Q of the material loss | 1 000.000 | 1 000.000 | 0.000 % |
+| Its temperature coefficient of frequency | -28.70000 ppm/K | -28.70000 ppm/K | 0.000 % |
+| Damping of its gas film at 100 Pa | 0.3712232 uN s/m | 0.3723978 uN s/m | 0.315 % |
+| At 1 kPa | 4.081230 uN s/m | 4.093039 uN s/m | 0.289 % |
+| At 10 kPa | 41.14676 uN s/m | 41.26515 uN s/m | 0.287 % |
+| At 100 kPa | 234.5045 uN s/m | 235.4023 uN s/m | 0.381 % |
+| Pickup at the tip of a cantilever: stiffness along x | 30.87691 N/m | 30.90590 N/m | 0.094 % |
+| Stiffness along y | 17.37631 N/m | 17.38457 N/m | 0.048 % |
+| Mass of the mode there | 4.462080 ng | 4.454400 ng | 0.172 % |
+| A rod under acceleration along its axis: capacitance of its end per unit of acceleration | 1.325004e-30 F s^2/m | 1.325004e-30 F s^2/m | 0.000 % |
 | Squeeze-film Q of a plate on a spring (Reynolds series) | 0.40780 | 0.40713 | 0.165 % |
 | Capacitance of a clamped piezoelectric column | 2.161211 fF | 2.161570 fF | 0.017 % |
 | Its loss tangent with dielectric, coupling and mechanical loss | 0.0253218 | 0.0253193 | 0.010 % |
@@ -68,6 +80,7 @@ Output of `atomsim validate` on the CPU:
 | Strain of the polarization at the top of the loop | 8.048325 nm | 8.048325 nm | 0.000 % |
 | Piezoresistor along <110> under 100 MPa of tension | 7.180000 % | 7.180000 % | 0.000 % |
 | The same pressed from the side | 6.630000 % | 6.630000 % | 0.000 % |
+| Shear piezoresistive coefficient of p-type silicon at 300 K with 1e18 acceptors per cm^3 | 1.127751 /GPa | 1.127751 /GPa | 0.000 % |
 | Small-signal capacitance of a biased plate on a spring | 0.5400339 fF | 0.5407047 fF | 0.124 % |
 | Its capacitance with the plate held | 0.4711740 fF | 0.4711740 fF | 0.000 % |
 | Wave of a swelling inclusion into absorbing layers, three-dimensional: in phase | 15.09377 pm | 15.23579 pm | 0.932 % |
@@ -114,7 +127,7 @@ Output of `atomsim validate` on the CPU:
 | Pressure at the surface of the foam | 191.7672 mPa | 191.7639 mPa | 0.002 % |
 | Displacement of the frame at the surface | 78.81341 nm | 78.81350 nm | 0.000 % |
 
-102 of 102 checks pass their tolerance (three are not listed: that the
+115 of 115 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).
