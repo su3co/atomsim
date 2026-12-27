@@ -812,6 +812,12 @@ def _standalone_model():
     return {"grid": {"x": [], "y": [], "z": []}, "bodies": []}
 
 
+def magnetic_head(strip, bridge, head, fields, *, device="cpu"):
+    """Three oriented, synchronously flipped AMR axes and a midscale-biased ADC."""
+    return run(_standalone_model(), dict(type="magnetic_head", strip=strip, bridge=bridge, head=head,
+                                         fields=[list(b) for b in fields]), device)
+
+
 def amr(strip, bridge, fields, *, straps=(), currents=(), device="cpu"):
     """Follow the magnetization minimum of an in-plane barber-pole strip bridge.
 

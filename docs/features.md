@@ -23,6 +23,7 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 | [Wound cores](modules/magnetic-cores.md) | Local field- or flux-driven hysteresis, tape loss, sector and voxel reductions, multiport circuit and transient |
 | [Fluxgate](modules/fluxgate.md) | Pickup trace and spectrum, readout, compensation and noise budget |
 | [Permalloy bridge](modules/amr.md) | Single-domain rotation, strap fields, switching, noise and bridge readout |
+| [Satellite head](modules/satellite-magnetometer.md) | Three AMR axes, ADC and orbital direction error |
 
 ## Structural mechanics
 

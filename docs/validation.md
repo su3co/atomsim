@@ -168,8 +168,10 @@ Output of `atomsim validate` on the CPU:
 | synchronous pickup: second harmonic phase | 3.100000e-1 rad | 3.100000e-1 rad | 0.000 % |
 | AMR strip: switching astroid | 5.245000e-1 H/Hk | 5.240165e-1 H/Hk | 0.092 % |
 | AMR bridge: zero-field slope | 4.264417e-6 m/A | 4.264417e-6 m/A | 0.000 % |
+| head ADC: offset-binary code | 1.536000e3 count | 1.536000e3 count | 0.000 % |
+| head ADC: bin centre | -4.995117e-1 V | -4.995117e-1 V | 0.000 % |
 
-157 of 157 checks pass their tolerance (three are not listed: that the
+159 of 159 checks pass their tolerance (three are not listed: that the
 electrostrictive slab stays free of stress, that the switch is down at the
 voltages where it should be and nowhere else, and the share of the membrane
 in the mode of the stretched film).

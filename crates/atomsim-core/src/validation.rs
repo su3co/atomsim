@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "tensioned-diaphragm", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer", "harmonic-shell", "film-absorptance", "limb-radiance", "magnetostatic", "magnetic-core", "fluxgate-readout", "amr-bridge"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "tensioned-diaphragm", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer", "harmonic-shell", "film-absorptance", "limb-radiance", "magnetostatic", "magnetic-core", "fluxgate-readout", "amr-bridge", "magnetic-head"]
 }
 
 /// Run one case (see [`names`]).
@@ -1470,6 +1470,7 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 chk("displacement of the frame at the surface", u.data[at].hypot(u.data[at + 1]), exact[2].norm(), 5e-3, "m"),
             ]
         }
+        "magnetic-head" => crate::magnetics::head::checks(),
         "amr-bridge" => crate::magnetics::amr::checks()?,
         "fluxgate-readout" => {
             let voltage:Vec<_>=(0..128).map(|i|0.4*(2.*2.*PI*i as f64/128.+0.31).cos()).collect();
@@ -1545,6 +1546,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 153);
+        assert_eq!(checks, 155);
     }
 }

@@ -6,6 +6,7 @@ mod kernel;
 mod material;
 pub mod history;
 pub mod amr;
+pub mod head;
 pub mod fluxgate;
 pub mod ring;
 mod winding;

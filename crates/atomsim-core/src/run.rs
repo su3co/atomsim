@@ -108,6 +108,7 @@ pub struct Absorbing {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Study {
+    MagneticHead { strip:crate::magnetics::amr::Strip, bridge:crate::magnetics::amr::Bridge, head:crate::magnetics::head::Head, fields:Vec<[f64;3]> },
     Amr { strip:crate::magnetics::amr::Strip, bridge:crate::magnetics::amr::Bridge, fields:Vec<[f64;3]>,
           #[serde(default)] straps:Vec<crate::magnetics::Winding>, #[serde(default)] currents:Vec<Vec<f64>> },
     Fluxgate { ring:crate::magnetics::ring::Ring, windings:Vec<crate::magnetics::Winding>,
@@ -866,7 +867,7 @@ fn modal_meta(out: &mut Out, modes: &ModalResult) {
 /// Run a study. Iterative and time-domain work runs on `dev`; sparse direct
 /// factorisations run on the CPU.
 pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
-    if matches!(spec.study, Study::Amr { .. } | Study::Fluxgate { .. } | Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
+    if matches!(spec.study, Study::MagneticHead { .. } | Study::Amr { .. } | Study::Fluxgate { .. } | Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. }) {
         return run_structure(&spec.study);
     }
     let mut thermal_reference = None;
@@ -1709,7 +1710,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                 other => bail!("acoustic analysis {other:?}: use modal, harmonic or transient"),
             }
         }
-        Study::Amr { .. } | Study::Fluxgate { .. } | Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. } => unreachable!("frames, plates and rigid bodies are run before the grid is built"),
+        Study::MagneticHead { .. } | Study::Amr { .. } | Study::Fluxgate { .. } | Study::MagneticHistory { .. } | Study::TapeLoss { .. } | Study::WoundRing { .. } | Study::Frame { .. } | Study::Plate { .. } | Study::Multibody { .. } => unreachable!("frames, plates and rigid bodies are run before the grid is built"),
         Study::Fatigue { fixed, loads, steady, ratio, blocks, target, incompatible } => {
             use crate::fatigue::{failure_probability, has_curves, lives, point_stresses, point_stresses_with};
             let mech = Mech::new(&model, fixed, *incompatible)?;
@@ -2097,6 +2098,10 @@ fn run_structure(study: &Study) -> Result<Output> {
     meta.insert("device".into(), json!("cpu"));
     let largest = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     match study {
+        Study::MagneticHead {strip,bridge,head,fields} => {
+            meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
+            meta.extend(crate::magnetics::head::compute(strip,bridge,head,fields)?.as_object().unwrap().clone());
+        }
         Study::Amr {strip,bridge,fields,straps,currents} => {
             meta.insert("grid".into(),json!({"x":[],"y":[],"z":[]}));
             meta.extend(crate::magnetics::amr::compute(strip,bridge,fields,straps,currents)?.as_object().unwrap().clone());

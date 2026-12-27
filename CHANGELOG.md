@@ -12,6 +12,7 @@
 - Added a sampled horizon crossing and a four-detector static Earth sensor with a coated germanium window, spectral film absorption and published atmospheric profiles. The example reports one-axis attitude error across altitude, season and detector noise.
 - Added open-space magnetostatics for magnetic bodies and windings, with saturation, permanent magnets, inductance, force and torque.
 - Added field- and flux-driven core hysteresis, classical lamination loss, annular and grid-based winding models, and multiwinding magnetic circuits.
+- Added a three-axis AMR head with a digitized readout and a satellite design example with thermal calibration and torquer disturbance.
 - Added a permalloy bridge with strip rotation, flipping and offset straps, noise and an instrumentation-amplifier circuit.
 - Added a ring-core fluxgate example with a tuned pickup, closed-loop circuit and comparison with a six-wrap amorphous sensor.
 - CPU validation includes ring and hemispherical modes, film and sheet absorption, a spherical viewing cone and a measured silicon shear piezocoefficient. The validation figures group all checks by deviation from reference.
