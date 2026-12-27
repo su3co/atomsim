@@ -69,13 +69,13 @@ One operating-condition check adds an air film at an assumed 101.3 kPa and 20 °
 
 Run `python examples/design_accelerometer.py --device cpu` with SciPy and the circuits extra. The targets are below 50 µg/√Hz, a contiguous DC bandwidth of at least 1 kHz, and ±16 g. A four-beam frame carries a 700 µm square rotor with 48 differential fingers, 95 µm overlap and a 25 µm silicon layer. The design rules are at least 3 µm released beam width and 2 µm clearance. SciPy solves for the longest spring whose 16 g travel occupies 12% of the 3.5 µm gap, giving 570.49 µm. The predicted in-plane resonance is 3080.53 Hz. The force-to-travel check uses four guided beams, k=4Et(w/L)³, including distributed beam inertia.
 
-Opposite 1 V carriers drive the two banks at 50 kHz. Electronsim solves the finite-gain charge amplifier with 2 pF feedback and a 1 GΩ bleed. A one-pole amplifier model uses 11 MHz gain bandwidth. The input-referred budget includes both mixed sidebands, the feedback resistor's simulated thermal noise, and typical 5.1 nV/√Hz and 0.8 fA/√Hz amplifier noise. Extrapolation of white noise to the carrier and 10 pF total input and stray capacitance are assumptions. Gas losses use a long-strip squeeze-film estimate with effective viscosity at 1 Pa, plus assumed intrinsic Q=150. A getter study achieved 0.13 Pa. [TI, *OPAx140*, electrical characteristics](https://www.ti.com/lit/ds/symlink/opa140.pdf). [Demirhan Aydin, Akar and Akin (2024), *Wafer Level Vacuum Packaging of MEMS-Based Uncooled Infrared Sensors*](https://pubmed.ncbi.nlm.nih.gov/39203586/).
+Opposite 1 V carriers drive the two banks at 50 kHz. Electronsim solves the finite-gain charge amplifier with 2 pF feedback and a 1 GΩ bleed. A one-pole amplifier model uses 11 MHz gain bandwidth. The input-referred budget includes both mixed sidebands, the feedback resistor's simulated thermal noise, and typical 5.1 nV/√Hz and 0.8 fA/√Hz amplifier noise. Extrapolation of white noise to the carrier is an assumption. The summing node carries 20 pF: the amplifier's own input capacitance from the same data sheet (10 pF differential and 7 pF common-mode) and an assumed 3 pF of pad and trace. With 10 pF in total, which is less than the amplifier alone presents, the noise would be 21.4 µg/√Hz. Gas losses use a long-strip squeeze-film estimate with effective viscosity at 1 Pa, plus assumed intrinsic Q=150. A getter study achieved 0.13 Pa. [TI, *OPAx140*, electrical characteristics](https://www.ti.com/lit/ds/symlink/opa140.pdf). [Demirhan Aydin, Akar and Akin (2024), *Wafer Level Vacuum Packaging of MEMS-Based Uncooled Infrared Sensors*](https://pubmed.ncbi.nlm.nih.gov/39203586/).
 
 | Predicted quantity | Nominal | 5th–95th percentile |
 |---|---:|---:|
-| Carrier sensitivity | 2.162 mV/g | 1.894–2.448 |
-| Total noise | 21.43 µg/√Hz | 18.95–24.42 |
-| Brownian / electronics noise | 0.86 / 21.41 µg/√Hz | 0.83–0.88 / 18.93–24.40 |
+| Carrier sensitivity | 2.160 mV/g | 1.893–2.445 |
+| Total noise | 37.90 µg/√Hz | 33.50–43.22 |
+| Brownian / electronics noise | 0.86 / 37.89 µg/√Hz | 0.83–0.88 / 33.49–43.21 |
 | First −3 dB point with a fourth-order 1.1 kHz Butterworth filter | 1179 Hz | 1170–1191 |
 | Acceleration at the assumed rigid stop | 80.0 g | 70.9–89.4 |
 | Departure from tangent at 16 g | 1.46% FS | 1.16–1.93% FS |

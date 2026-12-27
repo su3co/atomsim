@@ -368,11 +368,11 @@ in the mode of the stretched film).
 
 The `acceleration-pickup` case projects an axially accelerated rod onto its first sine mode. Its end-to-end capacitance changes by 16 εAρ/(π³E) per m/s².
 
-The `doped-bridge` case uses the measured p-silicon shear coefficient at 30 °C and 1.5 × 10¹⁷ acceptors/cm³. The fit exceeds the measured 118 × 10⁻¹¹ Pa⁻¹ by 4.96%, above the reported 1.8% measurement precision and within the 10% model tolerance. [J. Richter (2008), *Piezoresistivity in Microsystems*, abstract and Chapter 5](https://backend.orbit.dtu.dk/ws/portalfiles/portal/4982303/jacob_richter.pdf).
+The `doped-bridge` case uses the measured p-silicon shear coefficient at 30 °C and 1.5 × 10¹⁷ acceptors/cm³. The fit exceeds the measured 118 × 10⁻¹¹ Pa⁻¹ by 4.96%, above the reported 1.8% uncertainty and within the 10% model tolerance. [J. Richter (2008), *Piezoresistivity in Microsystems*, abstract and Table 3.3](https://backend.orbit.dtu.dk/ws/portalfiles/portal/4982303/jacob_richter.pdf).
 
 The `thermoelectric-leg` case checks the optimum adiabatic Peltier drop and balances terminal electrical power against the heat rejected at the hot bath. [Equations and test conditions](modules/thermopile.md).
 
 
-The harmonic shell checks use a free ring with ω² = E I n²(n²−1)²/[ρ A R⁴(n²+1)] and a hemisphere with t/R = 0.002. The [shell study](modules/vibratory-gyroscope.md) gives the independent thin-shell source, gain convention and finite-thickness discrepancy. The optical checks use the single-slab Fresnel solution and a sheet with resistance equal to half the vacuum impedance.
+The harmonic shell checks use a free ring with ω² = E I n²(n²−1)²/[ρ A R⁴(n²+1)], the classical in-plane bending frequencies of a thin ring (Hoppe, 1871; Love, *A Treatise on the Mathematical Theory of Elasticity*), and a hemisphere with t/R = 0.002. The [shell study](modules/vibratory-gyroscope.md) gives the independent thin-shell source, gain convention and finite-thickness discrepancy. The optical checks use the single-slab Fresnel solution and a sheet with resistance equal to half the vacuum impedance.
 
 The `limb-radiance` case integrates a profile linear in impact parameter over a nadir cone of half-angle 0.3 rad. Solid-angle integration of the sine gives the independent analytic mean. The same cone quadrature samples the published atmospheric profiles in the [four-detector Earth sensor](modules/earth-horizon.md).

@@ -11,7 +11,9 @@ CARRIER, VOLTS, CF, RF = 50e3, 1., 2e-12, 1e9
 TEMP, PRESSURE = 300., 1.
 MIN_WIDTH, MIN_GAP = 3*UM, 2*UM
 # TI OPA140 section 6.7. Use its typical white densities at the carrier.
-EN, IN, GBW, CIN = 5.1e-9, .8e-15, 11e6, 10e-12
+# The summing node carries the amplifier's own input capacitance (10 pF differential and
+# 7 pF common-mode in the same table) plus an assumed 3 pF of pad and trace.
+EN, IN, GBW, CIN = 5.1e-9, .8e-15, 11e6, 20e-12
 
 
 def mechanics(length, width, bottom, device):

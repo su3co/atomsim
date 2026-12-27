@@ -321,7 +321,10 @@ def harmonic_shell(mesh, *, young, poisson, density, harmonic=2, fixed=(), thick
     stations and three equally spaced points across each wall section.
     'fixed' contains flattened node indices. The pair frequencies in Hz
     include a first-order fractional thickness error e*cos(2*n*azimuth).
-    Angular gain is signed standing-wave angle per body angle.
+    Angular gain is signed standing-wave angle per body angle. The pair
+    returned is the lowest of the harmonic: for a ring of square section,
+    or wider along the radius than along the axis, it bends out of the
+    plane and has no gain.
     """
     mesh = np.asarray(mesh, dtype=float)
     if device not in ("cpu", "auto") or mesh.ndim!=3 or mesh.shape[1:]!=(3,2):

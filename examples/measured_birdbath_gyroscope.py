@@ -4,7 +4,7 @@ import atomsim as am
 from _common import device, table
 
 MM = 1e-3
-# Fused silica, room temperature. Heraeus, Properties of Quartz Glass.
+# Fused silica, room temperature. Heraeus, Fused Quartz and Fused Silica for Optical Applications.
 E, NU, RHO = 72e9, .16, 2200.
 
 
