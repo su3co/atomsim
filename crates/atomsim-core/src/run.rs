@@ -808,6 +808,14 @@ fn stress_outputs(out: &mut Out, mech: &Mech, u: &[f64], delta_t: Option<&[f64]>
     out.elem_scalar("von_mises", &vm);
 }
 
+/// Zero-bias static capacitance response to frame acceleration in each direction.
+fn acceleration_capacitance(dc: &[Vec<Vec<f64>>], participation: &[[f64;3]], lambda: &[f64], nt: usize) -> Option<Vec<Vec<[f64;3]>>> {
+    if lambda.iter().any(|&x| x <= 0.0) { return None; }
+    Some((0..nt).map(|i| (0..nt).map(|j| std::array::from_fn(|a|
+        (0..lambda.len()).map(|m| -dc[m][i][j]*participation[m][a]/lambda[m]).sum()
+    )).collect()).collect())
+}
+
 fn modal_meta(out: &mut Out, modes: &ModalResult) {
     out.set("frequencies", json!(modes.freqs));
     out.set("effective_mass", json!(modes.effective_mass));
@@ -1202,6 +1210,7 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             out.set("terminals", json!(terminals.iter().map(|t| t.name.clone()).collect::<Vec<_>>()));
             out.set("lambda", json!(modes.lambda));
             out.set("capacitance", json!(c0));
+            out.set("acceleration_capacitance", json!(acceleration_capacitance(&dc,&participation,&modes.lambda,nt)));
             out.set("dcapacitance", json!(dc));
             out.set("d2capacitance", json!(d2c));
             out.set("coriolis", json!(coriolis));
@@ -2167,6 +2176,14 @@ pub fn run_json<D: Device>(spec: &str, dev: &D, is_gpu: bool) -> Result<Output> 
 mod tests {
     use super::*;
     use crate::device::Cpu;
+
+    #[test]
+    fn capacitance_acceleration_adds_signed_modes() {
+        let dc = vec![vec![vec![2.]],vec![vec![-1.]]];
+        let p = [[1.,0.,-2.],[2.,1.,0.]];
+        assert_eq!(acceleration_capacitance(&dc,&p,&[4.,2.],1).unwrap()[0][0], [0.5,0.5,1.]);
+        assert!(acceleration_capacitance(&dc,&p,&[4.,0.],1).is_none());
+    }
 
     #[test]
     fn modal_study_from_json() {

@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
 }
 
 /// Run one case (see [`names`]).
@@ -230,6 +230,19 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
             )?;
             let w1 = 2.0 * PI * fi(&out, "frequencies", 0);
             vec![chk("thermoelastic Q of a flexural beam (Lifshitz-Roukes)", fi(&out, "q_thermoelastic", 0), lifshitz_roukes_q(160e9, alpha, t0, 2330.0, cp, kap, tb, w1), 0.03, "")]
+        }
+        "acceleration-pickup" => {
+            // With electrodes on the ends of a uniform rod, projection on
+            // sin(pi*x/2L) gives tip motion -16*rho*L^2/(pi^3 E) per acceleration.
+            use serde_json::json;
+            let mat = crate::Material::isotropic("rod", e, 0.0, rho);
+            let spec = json!({"model":{"grid":{"min":[0,0,0],"max":[l,w,t],"cell":[l/32.,w,t]},
+                "materials":{"rod":mat},"bodies":[{"type":"box","min":[0,0,0],"max":[l,w,t],"material":"rod"}]},
+                "study":{"type":"rom","n_modes":1,"fixed":[{"dofs":"yz"},{"region":{"max":[0,1,1]}}],
+                    "terminals":[{"name":"base","region":{"max":[0,1,1]}},{"name":"tip","region":{"min":[l,-1,-1]}}]}});
+            let out = run_json(&spec.to_string(), dev, is_gpu)?;
+            vec![chk("axial capacitance sensitivity",out.meta["acceleration_capacitance"][0][0][0].as_f64().unwrap(),
+                     16.*EPS0*w*t*rho/(PI.powi(3)*e),0.01,"F/(m/s^2)")]
         }
         "planar-pickup" => {
             // Tip translations of a rectangular cantilever in the two bending
@@ -1441,6 +1454,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 107);
+        assert_eq!(checks, 108);
     }
 }

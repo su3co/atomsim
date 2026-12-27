@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added differential accelerometer readout and the zero-bias capacitance response to frame acceleration.
+
 - Added a gyroscope readout with regulated drive, quadrature detection, frequency tuning and overlapping Allan deviation. Planar pickups project full stiffness and mass onto the measured axes.
 
 - Reduced models project material, thermoelastic, anchor and gas-film losses onto their circuit modes. Package pressure and temperature set damping, Brownian noise, resonance and electrode dilation.

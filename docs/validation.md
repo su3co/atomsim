@@ -344,3 +344,5 @@ in the mode of the stretched film).
 - M. A. Hopcroft, W. D. Nix and T. W. Kenny, "What is the Young's modulus of silicon?", J. Microelectromech. Syst. 19, 229 (2010).
 - P. M. Osterberg and S. D. Senturia, "M-TEST: a test chip for MEMS material property measurement using electrostatically actuated test structures", J. Microelectromech. Syst. 6, 107 (1997).
 - T. Veijola et al., "Equivalent-circuit model of the squeezed gas film in a silicon accelerometer", Sens. Actuators A 48, 239 (1995).
+
+The `acceleration-pickup` case projects an axially accelerated rod onto its first sine mode. Its end-to-end capacitance changes by 16 εAρ/(π³E) per m/s².
