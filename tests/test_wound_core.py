@@ -201,3 +201,28 @@ def test_folded_winding_and_its_subcircuit():
     assert tr.time[-1]==pytest.approx(3.)
     currents=wound.currents[-n:,0]
     np.testing.assert_allclose(-np.interp(t[-n:],tr.time,tr["i(vdrive)"]),currents,atol=.005*np.max(abs(currents)))
+
+
+def test_angular_pole_energy_converges_to_continuous_cosine_mode():
+    # For M(theta)=cos(theta), charge is A sin(theta) dtheta. The first
+    # Fourier coefficient of the Coulomb kernel gives D without sector faces.
+    ri,ro,height=.0098,.00989,.003175
+    radial,weights=np.polynomial.legendre.leggauss(10)
+    radii=ri+(ro-ri)*(radial+1)/2
+    u,wu=np.polynomial.legendre.leggauss(96)
+    t=(u+1)/2
+    angle=np.pi*t**2
+    kernel=np.zeros_like(t)
+    for r,wr in zip(radii,weights/2):
+        for s,ws in zip(radii,weights/2):
+            dist=np.sqrt((r-s)**2+4*r*s*np.sin(angle/2)**2)
+            kernel+=wr*ws*2/height*(np.arcsinh(height/dist)-height/(np.hypot(height,dist)+dist))
+    integral=2*np.sum(wu*np.pi*t*np.cos(angle)*kernel)
+    expected=(ro-ri)*height/(4*np.pi*((ro+ri)/2))*integral
+    winding=dict(paths=[am.magnetics.rectangle([0,0,0],[.03,0,0],[0,.03,0])],wire_radius=1e-4)
+    for n in (32,64):
+        ring=dict(inner_radius=ri,outer_radius=ro,height=height,sectors=n)
+        rom=am.wound_ring(ring,[winding],device="cpu").core_rom
+        m=np.array(rom["tangents"])[:,0]
+        factor=m@np.asarray(rom["demag"])@m/(m@m)
+        assert factor==pytest.approx(expected,rel=.01)

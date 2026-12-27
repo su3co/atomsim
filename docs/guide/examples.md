@@ -1,6 +1,6 @@
 # Examples
 
-Thirty-one scripts in `examples/`. Each prints its results next to a
+Thirty-five runnable scripts in `examples/`. Each prints its results next to a
 closed-form value where there is one; the test suite exercises the solver interfaces. The
 numbers below are the output of the scripts on a CPU.
 

@@ -380,10 +380,11 @@ in the mode of the stretched film).
 
 ## Further checks in the unit tests
 
-`cargo test -p atomsim-core` runs 147 tests. Beyond the cases above they cover:
+`cargo test -p atomsim-core` runs 163 unit tests and one integration test. They also cover the following cases.
 
 | Subject | Check |
 |---|---|
+| Magnetics | Fitted-interface volume, the free-space cube self-field and reciprocity, field-driven jump continuation and the RMS Lorentz-force noise reference. Separate Python tests cover stable and folded direct/inverse histories, winding transients and the first angular harmonic of a continuous ring. |
 | Element | six rigid-body modes without force; exact energy of constant strain; exact energy of pure bending with the incompatible modes; the nonlinear element at rest is the linear one to nine digits; its tangent is the slope of its forces for every material law, at finite strain |
 | Materials | Young's modulus of silicon along <100>, <110>, <111>: 130, 169, 188 GPa; invariance of isotropic and hexagonal tensors under rotation |
 | Geometry | exact volumes of boxes and (concave) prisms; cylinders, rings and spheres within 1e-6 and 5e-3; a cone, a barrel and a hollow shell given as surfaces of triangles within 5e-3 of the volume they enclose; a line through an edge that two triangles share filled once, whatever the last bit of a corner; STL files, text and binary |
@@ -423,4 +424,4 @@ The harmonic shell checks use a free ring with ω² = E I n²(n²−1)²/[ρ A R
 
 The `limb-radiance` case integrates a profile linear in impact parameter over a nadir cone of half-angle 0.3 rad. Solid-angle integration of the sine gives the independent analytic mean. The same cone quadrature samples the published atmospheric profiles in the [four-detector Earth sensor](modules/earth-horizon.md).
 
-The [magnetostatic checks](modules/magnetostatics.md) compare the field and moment of smooth ellipsoids, the volume demagnetizing factors of finite cylinders, and the induced moment of a cube against published references. Winding checks include closed high-permeability circuits, a finite gap against finer three-dimensional meshes, a close-wound solenoid and an air toroid. The magnetostatics page also reports the mid-slice rod factors and their grid dependence.
+The [magnetostatic checks](modules/magnetostatics.md) compare the field and moment of smooth ellipsoids, the volume demagnetizing factors of finite cylinders, and the induced moment of a cube against published references. Winding checks include closed high-permeability circuits, a finite gap against finer three-dimensional meshes, a close-wound solenoid and an air toroid. The magnetostatics page also reports the mid-slice rod factors and their grid dependence. Two additional checks compare stable and folded hysteresis loop energies against a separate effective-field integration, each with a 0.5% tolerance. [Constitutive law and circuit checks](modules/magnetic-cores.md).
