@@ -419,6 +419,17 @@ pub enum Study {
         #[serde(default)]
         fields: Vec<usize>,
     },
+    /// Charge and heat conservation with Seebeck, Peltier and Thomson effects.
+    Thermoelectric {
+        terminals: Vec<Terminal>,
+        bcs: Vec<ThermalBc>,
+        #[serde(default)]
+        dt: Option<f64>,
+        #[serde(default = "one_step")]
+        steps: usize,
+        #[serde(default = "initial_kelvin")]
+        initial: f64,
+    },
     /// Electro-thermo-mechanical chain: current flow, Joule heat,
     /// temperature, thermal expansion. With a temperature coefficient of
     /// the resistivity, current and temperature are solved together.
@@ -683,6 +694,7 @@ fn million() -> f64 {
     1e6
 }
 
+fn initial_kelvin() -> f64 { crate::material::T_REF }
 fn one_step() -> usize {
     1
 }
@@ -1493,6 +1505,38 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
                     }
                     out.nodal("temperature", &last, 1);
                 }
+            }
+        }
+        Study::Thermoelectric { terminals, bcs, dt, steps, initial } => {
+            anyhow::ensure!(initial.is_finite() && *initial>0., "initial temperature is in positive kelvin");
+            anyhow::ensure!(dt.is_none_or(|v| v.is_finite() && v>0.) && *steps>0, "provide positive time step and step count");
+            let solver = crate::thermal::thermoelectric::Coupled::new(&model,terminals)?;
+            let mut t = vec![*initial; model.grid.n_nodes()];
+            let count = if dt.is_some() {*steps} else {1};
+            let mut voltages = Vec::new();
+            let mut currents = Vec::new();
+            for idx in 0..count {
+                let state = solver.advance(bcs,&t,*dt)?;
+                voltages.extend_from_slice(&state.volts);
+                currents.extend_from_slice(&state.currents);
+                if idx+1==count {
+                    out.set("terminal_voltage",json!(state.volts));
+                    out.set("currents",json!(state.currents));
+                    out.set("power",json!(state.power));
+                    out.nodal("potential",&state.potential,1);
+                    out.nodal("temperature",&state.temperature,1);
+                    out.nodal("heat_reaction",&state.heat_reaction,1);
+                    out.elem_scalar("joule_heat",&state.joule);
+                    out.elem_scalar("thomson_heat",&state.thomson);
+                    out.elemental("peltier_flux",&state.peltier_flux);
+                }
+                t = state.temperature;
+            }
+            out.set("terminals",json!(terminals.iter().map(|t| &t.name).collect::<Vec<_>>()));
+            if let Some(dt) = dt {
+                out.arrays.insert("time".into(),Array { shape:vec![count],data:(1..=count).map(|s| s as f64*dt).collect() });
+                out.arrays.insert("voltage_history".into(),Array { shape:vec![count,terminals.len()],data:voltages });
+                out.arrays.insert("current_history".into(),Array { shape:vec![count,terminals.len()],data:currents });
             }
         }
         Study::Joule { terminals, bcs, fixed, incompatible, reference } => {

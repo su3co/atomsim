@@ -667,6 +667,20 @@ def thermal(model, bcs, dt=None, steps=0, probes=None, initial=0.0, reference=No
                        "velocity": None if velocity is None else [float(v) for v in velocity]}, device)
 
 
+def thermoelectric(model, terminals, bcs, dt=None, steps=1, initial=293.15, device="auto"):
+    """Solve electric and heat transport with absolute temperatures in K.
+
+    Material `seebeck=[S0, slope]` specifies V/K at 293.15 K and V/K².
+    A floating electrode is equipotential with zero total current. Other
+    electrodes prescribe voltage. Joule and Thomson fields are in W/m³,
+    Peltier heat flux in W/m² and prescribed-temperature reactions in W
+    (positive into the body). A time step requests backward Euler and returns
+    the history of each terminal voltage and current.
+    """
+    return run(model, {"type":"thermoelectric","terminals":list(terminals),"bcs":list(bcs),
+                       "dt":dt,"steps":steps,"initial":initial},device)
+
+
 def joule(model, terminals, bcs, fixed=(), reference=None, device="auto"):
     """Thermal actuator chain: current between the terminals, Joule heat,
     temperature and, with `fixed`, thermal expansion and stress. Where a

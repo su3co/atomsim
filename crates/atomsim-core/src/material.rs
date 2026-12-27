@@ -82,6 +82,9 @@ pub struct Material {
     /// `rho (1 + a dT)`.
     #[serde(default)]
     pub tc_resistivity: f64,
+    /// Absolute Seebeck coefficient (V/K) at 293.15 K and slope (V/K²).
+    #[serde(default)]
+    pub seebeck: [f64; 2],
     /// Temperature coefficient of the thermal conductivity (1/K).
     #[serde(default)]
     pub tc_thermal_conductivity: f64,
@@ -376,6 +379,7 @@ impl Default for Material {
             piezo_loss: 0.0,
             tc_stiffness: [0.0; 2],
             tc_resistivity: 0.0,
+            seebeck: [0.0; 2],
             tc_thermal_conductivity: 0.0,
             emissivity: 0.0,
             phase_change: None,
@@ -397,6 +401,12 @@ impl Default for Material {
 }
 
 impl Material {
+    /// Seebeck, Peltier and Thomson coefficients at absolute temperature t.
+    pub fn thermopower(&self, t: f64) -> [f64; 3] {
+        let s = self.seebeck[0] + self.seebeck[1]*(t-T_REF);
+        [s, t*s, t*self.seebeck[1]]
+    }
+
     pub fn is_solid(&self) -> bool {
         self.stiffness.is_some()
     }

@@ -21,6 +21,9 @@ use crate::model::{FaceDir, Model, Region, face_area, face_center, neighbour};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
+#[path = "thermoelectric.rs"]
+pub mod thermoelectric;
+
 fn eye(k: f64) -> [[f64; 3]; 3] {
     [[k, 0.0, 0.0], [0.0, k, 0.0], [0.0, 0.0, k]]
 }
@@ -285,6 +288,15 @@ impl<'m> Thermal<'m> {
     /// time step of `dt` from the field `old`, stored as sensible and latent
     /// heat, less the heat supplied. Zero at the solution.
     fn residual(&self, s: &Setup, k: &BlockOp<f64>, t: &[f64], step: Option<(&[f64], f64)>) -> Vec<f64> {
+        let mut r = self.full_residual(s,k,t,step);
+        for (value,free) in r.iter_mut().zip(&s.free) {
+            if !free { *value = 0.0; }
+        }
+        r
+    }
+
+    /// Includes the reactions at prescribed-temperature boundaries.
+    fn full_residual(&self, s: &Setup, k: &BlockOp<f64>, t: &[f64], step: Option<(&[f64], f64)>) -> Vec<f64> {
         let n = t.len();
         let mut r = k.apply_vec(t);
         for i in 0..n {
@@ -302,11 +314,6 @@ impl<'m> Thermal<'m> {
             }
             for l in &self.latent {
                 r[l.node] += l.heat * (l.liquid(t[l.node] + self.reference) - l.liquid(old[l.node] + self.reference)) / dt;
-            }
-        }
-        for i in 0..n {
-            if !s.free[i] {
-                r[i] = 0.0;
             }
         }
         r

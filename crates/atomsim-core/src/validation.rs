@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "thermoelectric-leg", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
 }
 
 /// Run one case (see [`names`]).
@@ -212,6 +212,24 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 is_gpu,
             )?;
             vec![chk("first resonance of a closed tube", fi(&out, "frequencies", 1), 343.2 / (2.0 * lt), 0.002, "Hz"), chk("second resonance of a closed tube", fi(&out, "frequencies", 2), 343.2 / lt, 0.005, "Hz")]
+        }
+        "thermoelectric-leg" => {
+            // No-load optimum, Qcold = S Tc I - I²R/2 - K dT = 0.
+            // Goupil et al. (2011), doi:10.3390/e13081481.
+            use serde_json::json;
+            let (s,sigma,k,tc) = (150e-6,5e4,3.,300.);
+            let delta = s*s*sigma/k*tc*tc/2.;
+            let mut mat = crate::Material::default();
+            mat.conductivity=sigma; mat.thermal_conductivity=k; mat.seebeck=[s,0.];
+            let spec = json!({"model":{"grid":{"min":[0,0,0],"max":[l,w,t],"cell":[l/24.,w,t]},
+                "materials":{"leg":mat},"bodies":[{"type":"box","min":[0,0,0],"max":[l,w,t],"material":"leg"}]},
+                "study":{"type":"thermoelectric","terminals":[{"name":"cold","region":{"max":[0,1,1]},"voltage":s*(tc+delta)},
+                    {"name":"hot","region":{"min":[l,-1,-1]}}],
+                    "bcs":[{"type":"temperature","region":{"min":[l,-1,-1]},"value":tc+delta}]}});
+            let out = run_json(&spec.to_string(),dev,is_gpu)?;
+            let rejected = -out.arrays["heat_reaction"].data.iter().sum::<f64>();
+            vec![chk("no-load Peltier temperature drop",tc+delta-out.arrays["temperature"].data[0],delta,0.002,"K"),
+                 chk("heat rejected by the cooler",rejected,f(&out,"power"),1e-8,"W")]
         }
         "thermoelastic" => {
             let (lb, tb, kap, cp, alpha, t0) = (100e-6, 4e-6, 90.0, 700.0, 2.6e-6, 300.0);
@@ -1460,6 +1478,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 109);
+        assert_eq!(checks, 111);
     }
 }
