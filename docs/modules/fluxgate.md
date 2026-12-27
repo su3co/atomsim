@@ -54,3 +54,29 @@ The voltage-driven trial draws 1.005 A RMS. The published voltage and current th
 The example's compensation winding has 100 turns around a 34 × 16 mm mean turn over 22 mm length. Its field constant is 3.650 mT/A. The untuned circuit uses gain 20, 45 MHz gain-bandwidth, 10 pF input, a 160 Hz detector filter, 100 Ω sense resistance and ±2.5 V output. It gives 0.02728 V/µT, ±91.25 µT nulling authority, 22.76 Hz bandwidth and 0.196% full-scale deviation across ±60 µT. Expanding the former at an assumed 47 ppm/K gives a modeled +41.6 ppm/K scale coefficient. Coroli's orthogonal wire sensor gave 0.17 nT/K on the first uncorrected run and below 0.015 nT/°C after gain correction from −17 to +54 °C. Ring offset drift remains unmeasured. A centered 0.5% drive imbalance and the residual after a 0.5 mT first-cycle shock each give less than 0.001 nT of equivalent offset. Adding 0.10 mm drive miscentring to the imbalance gives −15.55 nT. [Coroli (2016), temperature experiment](https://dspace.cvut.cz/bitstream/handle/10467/65316/F3-BP-2016-Coroli-Iurie-Excitation_unit_for_orthogonal_fluxgate_with_dc_bias_flipping.pdf).
 
 The laboratory measurement was 0.463 nT/√Hz at 1 Hz. With the instrument's own electronics as the lock-in amplifier the paper gives 1.18 nT/√Hz and no frequency. Neither isolates the core. The 5 and 2 pT/√Hz figures previously transferred from a biased orthogonal 2714A sensor use a different excitation mode. Total input field noise for this parallel ring remains **unpredicted**. For the added design alone, the two-sideband electronics calculation gives 1.025 pT/√Hz from copper and 1.928 pT/√Hz from the assumed OPA211, 2.184 in quadrature, or 1.590 for the tuned electronics. These values exclude core, drive and environmental noise. [Sasada, orthogonal ribbon measurements](https://www.magnetics.jp/kouenkai/2018/doc/program/14aD-11.pdf). [TI OPA211 data sheet](https://www.ti.com/lit/ds/symlink/opa211.pdf).
+
+## Independent check of the drive and pickup windings
+
+Run `python examples/measured_ring_windings.py --device cpu`. Yağlıdere and Güneş measured the small-signal ports of a laminated permalloy ring (sensor 1). They inferred its permeability from the drive inductance. The pickup inductance provides an independent comparison. [*Calculation of Fluxgate Sensor Parameters* (2017), Tables 1–3 and Eqs. 3–8](https://www.eleco.org.tr/openconf_2017/modules/request.php?a=Accept+as+Lecture&action=view.php&file=1%2F95.pdf&id=95&module=oc_proceedings).
+
+| Model input | Value | Location |
+|---|---|---|
+| Ring OD, ID, magnetic height | 12.17, 8.81, 1.20 mm | Table 1, four 0.30 mm laminations, §2 |
+| Drive former OD, ID, height | 13.65, 7.70, 2.80 mm | Table 1 |
+| Drive turns, wire, resistance per metre | 102, 0.20 mm, 0.5383 Ω/m | Tables 1–2 |
+| Pickup former length, width, height | 15.10, 20.00, 5.00 mm | Table 1 |
+| Pickup turns, wire, resistance per metre | 36, 0.40 mm, 0.1689 Ω/m | Tables 1–2 |
+| Leads, relative permeability | 0.200 m per winding, 19,610 | Eqs. 3–4, Table 2 (100 Hz drive measurement) |
+| Placement and constitutive model | Centered, uniformly spaced turns on the former, linear solid annulus | Fig. 2 and Eqs. 3–4 for the wire centerline. Uniform pitch and zero interlaminar spacing assumed in the absence of a winding-placement record. |
+
+| Quantity | Measured, Table 3 | Package | Difference |
+|---|---:|---:|---:|
+| Drive resistance (Ω) | 0.82 | 0.786 | −4.2% |
+| Pickup resistance (Ω) | 0.27 | 0.348 | +28.7% |
+| Air pickup inductance (µH) | 9.1 (unit inferred) | 8.80 | −3.3% |
+| Assembled pickup inductance (µH) | 18.00 | 14.58 (tangential), 16.46 (3-D) | −19.0%, −8.6% |
+| Drive inductance (mH), consistency check | 15.82 (Table 2) | 15.69 | −0.84% |
+
+Table 3 labels the air row mH. Eq. 7 with the reported geometry and nonuniformity factor yields µH, also consistent with the assembled winding. Using the printed winding resistance per metre and Eq. 4 gives 0.348 Ω, while the paper prints 0.26 Ω as its calculation. Removing the leads still gives 0.314 Ω. Increasing the annular reduction from 64 to 128 sectors changes assembled inductance by 0.001 µH. Allowing all three magnetization components in the field solver gives 16.57 and 16.46 µH at 20 and 32 cells across. The paper gives small-signal permeability and winding data but no excitation history, major loop or measured second-harmonic transfer for this head.
+
+For the PCB ring of Tipek et al., the untuned and tuned sensitivities are separately measured, and the tuning capacitor and excitation current are specified. The paper does not give the dynamic magnetic law of the embedded core or a dimensioned pickup cross-section. Transferring that tuning capacitor to the six-wrap sensor would not identify its unknown impedance or the cause of the sensitivity gap. [Tipek et al. (2005), §§II–III](https://doi.org/10.1109/JSEN.2005.859239).

@@ -488,3 +488,5 @@ Run `python examples/four_detector_horizon.py --device cpu` for the [four-detect
 [Satellite magnetometer](../../examples/satellite_magnetometer.py) calibrates three digitized AMR axes over temperature and computes the separation required from a continuously driven torquer.
 
 [Search coil](../../examples/search_coil.py) compares a rod's predicted resonance and noise spectrum with a measured instrument. [Resonant magnetometer](../../examples/resonant_magnetometer.py) uses the mechanical reduced model to estimate capacitive response and Brownian field noise.
+
+[Measured ring windings](../../examples/measured_ring_windings.py) compares a fluxgate’s measured small-signal port inductances and copper resistances with its winding geometry.
