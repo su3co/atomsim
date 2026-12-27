@@ -19,6 +19,7 @@ the unit tests. The [studies guide](guide/studies.md) shows each in use.
 
 | | |
 |---|---|
+| [Thermoelectric transport and thermopiles](modules/thermopile.md) | Coupled Seebeck, Peltier and Thomson transport, steady and transient heat balance, detector noise and infrared horizon crossing |
 | [Pressure readouts](modules/pressure-readout.md) | Four-implant bridge, dopant and temperature scaling, pressure resolution, finite-strain diaphragm contact and capacitive readout |
 | [Differential accelerometer](modules/comb-accelerometer.md) | Polygon combs, three-axis capacitance sensitivity, modulated readout and thermal noise |
 | [Vibratory gyroscope](modules/vibratory-gyroscope.md) | Planar pickup matrix, regulated drive, rate and quadrature, noise budget, temperature drift, mode matching and overlapping Allan deviation |

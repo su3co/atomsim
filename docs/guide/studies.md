@@ -753,3 +753,7 @@ the fraction per metre by which the speed of sound rises along x, y and z
 end, time, power and number of reflections, the arrivals at the receivers
 (`arrival_time`, `arrival_power`: an echogram) and the `intensity` there
 per watt of the source; `paths=True` returns the paths.
+
+## Thermoelectric studies
+
+`am.thermoelectric(model, terminals, bcs, dt=None, steps=1, initial=293.15)` uses absolute temperatures. A floating electrode in this study has zero total current. Fields include temperature, potential, Joule and Thomson heat densities, Peltier heat flux and nodal heat reactions. A time step adds terminal voltage and current histories. [Transport equations and conventions](../modules/thermopile.md).

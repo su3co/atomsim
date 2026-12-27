@@ -460,3 +460,5 @@ self-oscillating drive, charge amplifiers and synchronous detectors.
 The [comb accelerometer](../modules/comb-accelerometer.md) runs with `python examples/accelerometer_readout.py --device cpu` and the released circuits extra.
 
 Run `python examples/pressure_readout.py --device cpu` for the [diaphragm bridge and touch-mode capacitance](../modules/pressure-readout.md).
+
+Run `python examples/thermopile_horizon.py --device cpu --plot horizon.svg` for the [radial thermopile and noisy horizon crossing](../modules/thermopile.md).

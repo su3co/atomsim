@@ -348,3 +348,5 @@ in the mode of the stretched film).
 The `acceleration-pickup` case projects an axially accelerated rod onto its first sine mode. Its end-to-end capacitance changes by 16 εAρ/(π³E) per m/s².
 
 The `doped-bridge` case checks the normalized silicon shear piezocoefficient against the modified Richter fit at 300 K and 10¹⁸ acceptors/cm³.
+
+The `thermoelectric-leg` case checks the optimum adiabatic Peltier drop and balances terminal electrical power against the heat rejected at the hot bath. [Equations and test conditions](modules/thermopile.md).

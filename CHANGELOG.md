@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added conservative thermoelectric transport with floating electrodes, a pressure-dependent thermopile detector and a sampled infrared horizon crossing.
+
 - Added a four-arm pressure bridge, doped-silicon piezocoefficient factor and touch-mode capacitive readout.
 
 - Added differential accelerometer readout and the zero-bias capacitance response to frame acceleration.

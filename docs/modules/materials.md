@@ -114,3 +114,5 @@ coefficients: they depend on doping, orientation and film, so they are set
 per model, `am.materials.library("silicon", tc_stiffness=[-60e-6, 0.0])`.
 A material defined with `am.Material(name, ...)` takes every property of
 this table as a keyword.
+
+For a thermoelectric study, `seebeck=[S0, slope]` gives the Seebeck coefficient in V/K at 293.15 K and its local temperature derivative in V/K². Their defaults are zero. [Transport convention](thermopile.md).
