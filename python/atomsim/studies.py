@@ -819,7 +819,13 @@ def _standalone_model():
 
 
 def search_coil(coil, frequencies, *, device="cpu"):
-    """Induced voltage and input noise for an RL coil with shunt capacitance and load."""
+    """Complex V/T and equivalent field noise for a loaded induction coil.
+
+    Optional coil["feedback"] describes an opposing winding driven by the amplifier:
+    gain (V/V), resistance (total series ohms), inductance and mutual (H), and
+    area (signed effective square metres times turns). Transfer then refers to
+    the amplifier output. Noise density is always in T/sqrt(Hz).
+    """
     return run(_standalone_model(), dict(type="search_coil", coil=coil, frequencies=list(frequencies)), device)
 
 

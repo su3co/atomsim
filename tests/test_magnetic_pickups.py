@@ -36,3 +36,26 @@ def test_uniaxial_reduction_matches_static_cell_flux():
     dynamic=am.wound_core(model,[w],[0,0,1],drive=dict(law=law,time=[0.,1.],
         signals=[[0.],[.001]],resistance=[None],external=[[0,0,0],[0,0,2]]),device="cpu")
     np.testing.assert_allclose(dynamic.flux_linkage[-1],static.flux_linkage,rtol=1e-8)
+
+
+def test_flux_feedback_signal_and_uncorrelated_sources_against_two_port():
+    fb = dict(gain=150., resistance=8300., inductance=.002, mutual=.012, area=.035)
+    coil = dict(area=2.4, resistance=70., inductance=.25, capacitance=180e-12,
+                load=1e7, temperature=295., voltage_noise=3e-9, current_noise=20e-15, feedback=fb)
+    frequencies = [30., 2000., 30000.]
+    result = am.search_coil(coil, frequencies, device="cpu")
+    thermal = 4*1.380649e-23*coil["temperature"]
+    for f, (re, im), noise in zip(frequencies, result.transfer, result.noise_density):
+        s = 2j*np.pi*f
+        # Unknowns: primary current, secondary current, input voltage, output voltage.
+        matrix = [[coil["resistance"]+s*coil["inductance"], s*fb["mutual"], 1., 0.],
+                  [s*fb["mutual"], fb["resistance"]+s*fb["inductance"], 0., -1.],
+                  [1., 0., -1/coil["load"]-s*coil["capacitance"], 0.],
+                  [0., 0., -fb["gain"], 1.]]
+        transfer = np.linalg.solve(matrix, [s*coil["area"], s*fb["area"], 0., 0.])[-1]
+        sources = [np.sqrt(thermal*coil["resistance"]), np.sqrt(thermal*fb["resistance"]),
+                   np.hypot(np.sqrt(thermal/coil["load"]), coil["current_noise"]),
+                   fb["gain"]*coil["voltage_noise"]]
+        output_noise = np.linalg.norm(np.linalg.solve(matrix, np.diag(sources))[-1])
+        assert re+1j*im == pytest.approx(transfer, rel=1e-12)
+        assert noise == pytest.approx(output_noise/abs(transfer), rel=1e-12, abs=0.)
