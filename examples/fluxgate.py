@@ -80,6 +80,9 @@ def run(device,netlist=None,sections=12):
         v=harmonic(study([-1e-7,1e-7],**opts))
         print(f"{what}: {abs(v[1]-v[0])/2e-7:.6g} V/T open peak")
     print(f"Tuned slope {read['tuned_slope']/np.sqrt(2):.5g} V/T RMS vs reported 241 V/T at {sections} sectors")
+    area = ring['height']*(ring['outer_radius']-ring['inner_radius'])
+    diameter = ring['outer_radius']+ring['inner_radius']
+    print(f"Thin-ring empirical local factor (Yağlıdere and Güneş, Eq. 10): {1.83*area/diameter**2:.8f}")
     for n in (8,12,16,24,32,48,64,96,128):
         model,coils=geometry(sections=n)
         reduction=am.wound_ring(model,coils,device=device)
