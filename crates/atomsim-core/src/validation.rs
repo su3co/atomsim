@@ -42,7 +42,7 @@ const PI: f64 = std::f64::consts::PI;
 
 /// Names of the cases.
 pub fn names() -> Vec<&'static str> {
-    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
+    vec!["cantilever-static", "cantilever-modes", "cantilever-cg", "cantilever-block-modes", "ring-down", "prestress", "pull-in", "piezo-thickness", "joule-bar", "tube-modes", "thermoelastic", "rom-losses", "planar-pickup", "acceleration-pickup", "squeeze-film", "piezo-loss", "rotating-frame", "heat-radiation", "melting-front", "self-heating", "absorbing-layer", "sound-in-flow", "narrow-slit", "porous-layer", "sound-in-time", "far-field", "ray-in-a-gradient", "room-echo", "slide-film", "perforated-film", "electrostriction", "ferroelectric-loop", "piezoresistor", "doped-bridge", "bias-response", "inclusion-radiates", "large-deflection", "yield-and-unload", "rubber-stretch", "contact-stop", "relaxation", "creep-relaxation", "switch-hysteresis", "fatigue-life", "weakest-link", "frame-suspension", "column-buckling", "plate-pressure", "membrane-modes", "bimorph", "rigid-end", "pendulum", "channel-flow", "compliant-channel", "heat-in-a-stream", "thermoviscous-slit", "thin-plate-multigrid", "poroelastic-layer"]
 }
 
 /// Run one case (see [`names`]).
@@ -765,6 +765,12 @@ fn case<D: Device>(name: &str, dev: &D, is_gpu: bool) -> Result<Vec<Check>> {
                 chk("strain of the polarization at the top of the loop", lift, q11 * p_top * p_top * tt, 1e-6, "m"),
             ]
         }
+        "doped-bridge" => {
+            // Modified Richter model, Sensors 25 (2025), Table A1, doi:10.3390/s25020332.
+            let factor = crate::material::p_silicon_factor(1e18,300.)?;
+            vec![chk("p-Si shear piezocoefficient at 300 K, 1e18 acceptors/cm^3",factor*138.1e-11,
+                     1.127751271686591e-09,1e-5,"1/Pa")]
+        }
         "piezoresistor" => {
             // a p-type silicon resistor along <110>, pulled along its length and pressed from the side with 100 MPa
             let (lb, wb) = (40e-6, 4e-6);
@@ -1454,6 +1460,6 @@ mod tests {
                 checks += 1;
             }
         }
-        assert_eq!(checks, 108);
+        assert_eq!(checks, 109);
     }
 }

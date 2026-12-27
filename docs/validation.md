@@ -346,3 +346,5 @@ in the mode of the stretched film).
 - T. Veijola et al., "Equivalent-circuit model of the squeezed gas film in a silicon accelerometer", Sens. Actuators A 48, 239 (1995).
 
 The `acceleration-pickup` case projects an axially accelerated rod onto its first sine mode. Its end-to-end capacitance changes by 16 εAρ/(π³E) per m/s².
+
+The `doped-bridge` case checks the normalized silicon shear piezocoefficient against the modified Richter fit at 300 K and 10¹⁸ acceptors/cm³.

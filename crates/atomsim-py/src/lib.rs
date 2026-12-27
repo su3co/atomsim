@@ -75,6 +75,11 @@ fn library_material(name: &str) -> PyResult<String> {
     serde_json::to_string(&m).map_err(|e| PyRuntimeError::new_err(e.to_string()))
 }
 
+#[pyfunction]
+fn p_silicon_factor(acceptors_cm3: f64, temperature: f64) -> PyResult<f64> {
+    atomsim_core::material::p_silicon_factor(acceptors_cm3,temperature).map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 /// Names of the library materials.
 #[pyfunction]
 fn library_names() -> Vec<&'static str> {
@@ -118,6 +123,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run, m)?)?;
     m.add_function(wrap_pyfunction!(devices_list, m)?)?;
     m.add_function(wrap_pyfunction!(library_material, m)?)?;
+    m.add_function(wrap_pyfunction!(p_silicon_factor, m)?)?;
     m.add_function(wrap_pyfunction!(library_names, m)?)?;
     m.add_function(wrap_pyfunction!(validate, m)?)?;
     m.add_function(wrap_pyfunction!(command, m)?)?;

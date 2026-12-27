@@ -837,6 +837,16 @@ pub fn young_along(c: &[[f64; 6]; 6], d: [f64; 3]) -> f64 {
     1.0 / s
 }
 
+/// Modified Richter factor for the p-type silicon shear piezocoefficient.
+pub fn p_silicon_factor(acceptors_cm3: f64, temperature: f64) -> Result<f64> {
+    if !(acceptors_cm3.is_finite() && acceptors_cm3 >= 0.0 && temperature.is_finite() && temperature > 0.0) {
+        bail!("give a nonnegative acceptor density in cm^-3 and a positive temperature in K");
+    }
+    let t = temperature / 300.0;
+    Ok(t.powf(-0.95) / (1.0 + (acceptors_cm3/4.9e19).powf(0.39)*t.powf(-1.35)
+                            + (acceptors_cm3/2.6e20).powf(0.94)*t.powf(-4.55)))
+}
+
 /// The built-in materials, by name.
 pub fn library(name: &str) -> Option<Material> {
     let iso = Material::isotropic;
@@ -930,6 +940,13 @@ mod tests {
         let c110 = library("si_110").unwrap().stiffness.unwrap();
         assert!((young_along(&c110, [1.0, 0.0, 0.0]) / 1e9 - 169.0).abs() < 1.0);
         assert!((young_along(&c110, [0.0, 0.0, 1.0]) / 1e9 - 130.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn piezocoefficient_dilute_limit() {
+        assert_eq!(p_silicon_factor(0.,300.).unwrap(),1.);
+        assert!(p_silicon_factor(1e18,350.).unwrap() < p_silicon_factor(1e18,300.).unwrap());
+        assert!(p_silicon_factor(-1.,300.).is_err());
     }
 
     #[test]

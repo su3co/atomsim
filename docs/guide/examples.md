@@ -458,3 +458,5 @@ self-oscillating drive, charge amplifiers and synchronous detectors.
 [Geometry, closed-form checks and comparison with a silicon-on-glass device](../modules/vibratory-gyroscope.md).
 
 The [comb accelerometer](../modules/comb-accelerometer.md) runs with `python examples/accelerometer_readout.py --device cpu` and the released circuits extra.
+
+Run `python examples/pressure_readout.py --device cpu` for the [diaphragm bridge and touch-mode capacitance](../modules/pressure-readout.md).

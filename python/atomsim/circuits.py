@@ -256,3 +256,35 @@ def rom_netlist(rom, name="mems", q=None, modes=None, rate=True, acceleration=Fa
         out.append(f"B{terms[k]}c {pins[k]} 0 Q = {' + '.join(charge)}")
     out.append(f".ends {name}")
     return "\n".join(out) + "\n"
+
+
+def pressure_bridge_netlist(resistances, supply=1., gain=10., temperature=300.):
+    """A four-active-arm bridge and a three-op-amp instrumentation amplifier.
+
+    Arms run from supply to left, left to ground, supply to right and right
+    to ground. The output is gain times the right-minus-left differential.
+    Temperature is in K and each arm resistance is in ohms.
+    """
+    r = np.asarray(resistances,dtype=float)
+    if r.shape!=(4,) or not np.all(np.isfinite(r)) or np.min(r)<=0:
+        raise ValueError("give four positive finite bridge resistances")
+    if not np.all(np.isfinite([gain,supply,temperature])) or gain<=1 or temperature<=0:
+        raise ValueError("give a finite supply, gain above one and positive temperature")
+    return f"""* Piezoresistive pressure bridge
+.temp {temperature-273.15:.12g}
+Vexc exc 0 {supply:.12g} ac 1
+Ra exc left {r[0]:.14g}
+Rb left 0 {r[1]:.14g}
+Rc exc right {r[2]:.14g}
+Rd right 0 {r[3]:.14g}
+Ea oa 0 left na 1e8
+Eb ob 0 right nb 1e8
+Rfa oa na 10k
+Rfb ob nb 10k
+Rg na nb {20000/(gain-1):.14g}
+R1 oa minus 10k
+R2 out minus 10k
+R3 ob plus 10k
+R4 plus 0 10k
+Ed out 0 plus minus 1e8
+"""

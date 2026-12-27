@@ -14,6 +14,11 @@ from . import _core
 EPS0 = 8.8541878128e-12
 
 
+def p_silicon_factor(acceptors_cm3, temperature):
+    """Shear piezocoefficient relative to dilute p-Si at 300 K (modified Richter fit)."""
+    return _core.p_silicon_factor(acceptors_cm3, temperature)
+
+
 class Material(dict):
     """A material as the solver reads it (a dict of its properties)."""
 
