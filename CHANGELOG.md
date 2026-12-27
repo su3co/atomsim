@@ -12,7 +12,7 @@
 - Added a sampled horizon crossing and a four-detector static Earth sensor with a coated germanium window, spectral film absorption and published atmospheric profiles. The example reports one-axis attitude error across altitude, season and detector noise.
 - Added open-space magnetostatics for magnetic bodies and windings: an interface-fitted scalar-potential solver with graded exterior air, saturation, permanent magnets, inductance, force and torque.
 - Added field- and flux-driven core hysteresis that follows the continuous branch through reversals and records jumps for loss integration, a comparison with a measured electrical-steel loop, classical lamination loss, annular and grid-based winding models, and multiwinding magnetic circuits.
-- Added a search-coil noise spectrum and Lorentz-force pickup on the mechanical reduced model, with comparisons against published devices.
+- Added coupled-winding flux feedback and a search-coil noise spectrum and Lorentz-force pickup on the mechanical reduced model, with comparisons against published devices.
 - Added a three-axis AMR head with a digitized readout and a satellite design example with thermal calibration and torquer disturbance.
 - Added a permalloy bridge with strip rotation, flipping and offset straps, noise and an instrumentation-amplifier circuit.
 - Added a ring-core fluxgate example with a tuned pickup, closed-loop circuit and comparisons with a six-wrap amorphous sensor and the winding measurements of a laminated ring.

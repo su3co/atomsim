@@ -25,6 +25,56 @@ Fig. 4 shows a parallel damping resistor ahead of a gain block, and §3.3 gives 
 
 Table 6 and Fig. 9 give input field amplitude spectral density. The four spreads describe measurements within ±50 Hz of each listed frequency. The 1 kHz result is **20.1 times the central value**. Using measured winding resistance or half the capacitance changes less than 0.001 pT/√Hz. Removing the damping resistor gives 0.1529. Suppressing both amplifier noise sources while keeping the physical resistor gives 0.2335. Removing both resistor and amplifier noise leaves winding Johnson noise of 0.00368. The passive-load thermal contribution with the computed inductance and area already exceeds the measurement. The preamplifier's unknown current noise alone cannot account for the discrepancy. The instrument's absolute transfer calibration, effective winding area and frequency-dependent permeability remain unresolved. [Kang et al., Table 6](https://doi.org/10.5140/JASS.2024.41.3.139).
 
+
+## Two search coils with flux feedback
+
+Run `python examples/measured_search_coils.py --device cpu`. The main winding sees the applied field and the secondary field. Its flat voltage amplifier drives an opposing secondary through a resistor. The field calculation supplies the two effective areas and the self and mutual inductances. The AC study includes thermal noise of both winding circuits and the load, and input voltage and current noise. The four independent circuit equations agree with the study for complex gain and noise from 30 Hz to 30 kHz in a synthetic test.
+
+| Input | Solar Orbiter single-band LF Y/Z | MAGIC2 laboratory head |
+|---|---|---|
+| Core length, shaft and end diameter | 100, 5, 16 mm, Jannet Table 2 | 120, 4, 14 mm, Coillot Table 2 |
+| Material, low-frequency relative permeability | 3C95, §4.2. Assumed same initial permeability as the laboratory material | 3C95, 2301 from measured susceptibility fit, Table 1 and Fig. 6 |
+| Core-end profile | Assumed 2 mm discs at the ends of the stated length, Fig. 5a omits thickness | Same approximation for Fig. 7’s flared ends |
+| Winding length, layers, turns | 79 mm, 16 × (831 main + 9 return), Table 2 | 100 mm, 4 layers and 2350 turns, Table 2 |
+| Wire and insulation | 80 µm copper, 95 µm insulated, 45 µm Kapton, 3.401 Ω/m, Table 2 | 120 µm copper, 25 µm insulation, Table 2. Assumed 145 µm radial pitch. Copper 1.7 × 10⁻⁸ Ω m at 300 K, §5.2 |
+| Capacitance | Eq. 8 with effective dielectric constant 3.4, §4.2 | 150 pF, §5.2 calculation |
+| Secondary | 29 turns, §4.1. The nine return turns belong to each primary layer | 24 turns, Table 2 |
+| Secondary placement, series R | Assumed outer single layer over main winding span, 15 kΩ feedback resistor, §4.3 | Same placement assumption, 10 kΩ, Table 2 |
+| Gain, post-filter | 50 dB first stage, 30 dB assumed flat in the comparison band, §4.3 | 50.7 dB, Table 2 |
+| Input voltage and current noise | Unreported. Set to zero for a resistor-noise floor | 3.3 nV/√Hz and 20 fA/√Hz, Table 2. White-noise model |
+| Termination, temperature, numerical approximation | Assumed high input impedance (10²⁰ Ω) and 300 K for room-temperature calibration, ideal drive, negligible secondary copper compared with series resistor. 32 representative primary turns | Same input and drive assumptions, 300 K, 25 representative primary turns |
+
+The shaft and each end piece share a fitted interface. Each representative turn has 24 segments and carries an integer number of physical turns. Changing from four to six radial subdivisions per shaft radius changes flight L from 11.123 to 11.097 H and laboratory L from 0.29779 to 0.29713 H. With four subdivisions, doubling end thickness gives 11.561 H and 0.30800 H respectively. The flight winding links 60.60 m²-turn, giving an effective permeability of 229.6 when normalized by shaft area and turns. Neither paper supplies an independent measurement of that quantity. [Jannet et al. (2021), §§4–5, Tables 2–3 and Figs. 5, 9–10](https://doi.org/10.1029/2020JA028543). [Coillot et al. (2015), §§4–5, Tables 1–2 and Figs. 6–7, 10](https://doi.org/10.5194/jsss-4-229-2015).
+
+| Quantity | Source | Measured or reference | Model | Difference |
+|---|---|---:|---:|---:|
+| Solar Orbiter primary turns | Jannet et al., Table 3 | 13554 | 13440 | -0.8% |
+| Winding outer diameter (mm) | Table 3 | 9.9 | 9.48 | -4.2% |
+| Winding R (Ω) | Table 3 | 1107 | 1033.4 | -6.6% |
+| Winding L (H) | Table 3 | 10.95 | 11.097 | +1.3% |
+| Winding C (pF) | Table 3 | 48 | 52.388 | +9.1% |
+| Unloaded LC frequency (Hz) | Derived from Table 3 measured L and C | 6942 | 6601 | -4.9% |
+| Solar Orbiter gain at 100 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | -7.4 | -8.792 | -1.39 dB |
+| Solar Orbiter gain at 500 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | 2.1 | 0.222 | -1.88 dB |
+| Solar Orbiter gain at 1000 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | 2.9 | 1.288 | -1.61 dB |
+| Solar Orbiter gain at 2000 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | 3.1 | 1.601 | -1.50 dB |
+| Solar Orbiter thermal floor at 500 Hz (fT/√Hz) | Fig. 10 blue, measured total | 23 | 21.738 | -5.5% |
+| Solar Orbiter thermal floor at 1000 Hz (fT/√Hz) | Fig. 10 blue, measured total | 14 | 10.875 | -22.3% |
+| Solar Orbiter thermal floor at 2000 Hz (fT/√Hz) | Fig. 10 blue, measured total | 9.5 | 5.449 | -42.6% |
+| MAGIC2 R (Ω) | Coillot et al., §5.2 estimate | 48 | 50.825 | +5.9% |
+| MAGIC2 L (H) | §5.2 estimate | 0.306 | 0.29713 | -2.9% |
+| MAGIC2 M (mH) | §5.2 estimate | 3 | 2.9952 | -0.2% |
+| MAGIC2 apparent permeability | §5.2 estimate | 420 | 376.11 | -10.4% |
+| MAGIC2 total at 1500 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 39 | 32.607 | -16.4% |
+| MAGIC2 total at 5000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 12.1 | 9.438 | -22.0% |
+| MAGIC2 total at 10000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 7.2 | 4.162 | -42.2% |
+| MAGIC2 total at 20000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 4.8 | 1.153 | -76.0% |
+| MAGIC2 total at 30000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 4.2 | 1.202 | -71.4% |
+
+Gain differences are in dB. Noise readings use the median blue trace in a narrow logarithmic frequency bin. Allow about 0.5 dB on gain and 0.1 decade on noise for trace width and scatter. Jannet et al. also describe a minimum of 8 fT/√Hz near 2 kHz. Their Table 3 values are averages over ten antennas. Its measured L and C imply 6.94 kHz, while the text describes the principal resonance as near 1 kHz. An unloaded frequency sweep is unavailable. The predicted MAGIC2 unloaded frequency is 23.84 kHz, versus 23.49 kHz derived from the paper’s estimated L and C.
+
+Substituting the measured flight primary RLC at fixed coupling coefficient changes 2 kHz by 0.002 dB. Doubling the primary series resistance raises its winding-noise floor from 5.45 to 7.70 fT/√Hz. The source does not give the JFET pair’s noise or the second-stage filter poles. For MAGIC2, doubling the winding’s AC resistance raises the 20 kHz prediction from 1.15 to 1.33 fT/√Hz. Substituting the authors’ own lumped estimates gives 1.00 fT/√Hz. The measured spectrum stays above all three predictions near the minimum. Frequency-dependent permeability, proximity loss and the amplifier’s excess noise are unresolved. Coillot et al. also found an excess in that band and discuss the winding and magnetic losses in §5.2.
+
 ## Resonant beam
 
 Run `python examples/resonant_magnetometer.py --device cpu`. The `lorentz` block in `am.rom` accepts an oriented current path, field direction, **peak** sinusoidal current, Q, temperature and three pickup terminal indices. The solver integrates φᵢ·(dℓ × B̂) over each mass-normalized mode and sums the complex capacitance responses. Independent one-sided thermal force powers are 4kBTωᵢ/Q. For input field noise, the reference carrier force uses Ipeak/√2. Capacitance per tesla uses the peak amplitudes. The voltage comparison uses one modulation sideband in RMS volts per peak tesla.
