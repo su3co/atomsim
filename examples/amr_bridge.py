@@ -5,8 +5,8 @@ import numpy as np
 import atomsim as am
 
 MU0 = 4e-7*np.pi
-STRIP = dict(size=[770e-6,20e-6,50e-9],ms=8e5,induced_field=600.,r0=1700.,
-             delta_r=1700.*.0152,carrier_density=8.5e28,strips_per_arm=16,hooge=.016)
+STRIP = dict(size=[770e-6,20e-6,50e-9],ms=8e5,induced_field=600.,r0=1700.*(1-.0152/2),
+             delta_r=1700.*.0152,carrier_density=17e28,strips_per_arm=16,hooge=.016)
 BRIDGE = dict(supply=5.,temperature=293.15,noise_frequency=1.)
 
 
@@ -31,6 +31,17 @@ def run(device, netlist=None):
     print("Johnson and flicker at 1 Hz, nT/sqrt(Hz)",zero.johnson_noise[0]*1e9/gain,zero.flicker_noise[0]*1e9/gain)
     for thick in [20e-9,35e-9,50e-9]:
         print(f"Film {thick*1e9:g} nm: {1e6*slope(dict(STRIP,size=[770e-6,20e-6,thick])):.4f} (mV/V)/(kA/m)")
+    # Fig. 7(a), 5 V bridge, readings from the two curves (about 1 mV).
+    h=np.array([-1810,-1500,-1000,-500,0,500,1000,1500,1810])
+    fields=np.column_stack([0*h,MU0*h,0*h])
+    observed=[[ -27.1,-24.3,-17.,-8.3,0.,8.2,15.1,19.8,21.2],
+              [20.9,19.5,14.9,8.,0.,-9.2,-17.9,-25.,-26.3]]
+    for label,strip in [('shape and assumed intrinsic field',STRIP),
+                        ('published total H0',dict(STRIP,total_field=600.))]:
+        print(f"{label}: slope {1e6*slope(strip):.3f} (mV/V)/(kA/m)")
+        for reset,measured in enumerate(observed):
+            v=solve(fields,strip,dict(BRIDGE,reversed=bool(reset))).bridge_voltage*1e3
+            print(f"{'reset' if reset else 'set'} at {h} A/m: {np.round(v,1)} vs {measured} mV")
     for ms in [0.75e6,0.86e6]:
         print(f"Ms {ms:g} A/m: {1e6*slope(dict(STRIP,ms=ms)):.4f} (mV/V)/(kA/m)")
     print("470 um strip length:",1e6*slope(dict(STRIP,size=[470e-6,20e-6,50e-9])))

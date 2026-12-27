@@ -34,7 +34,9 @@ impl SearchCoil {
 
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Lorentz {
-    pub paths:Vec<Vec<V>>, pub direction:V, pub current:f64, pub q:f64, pub temperature:f64,
+    pub paths:Vec<Vec<V>>, pub direction:V,
+    /// Peak sinusoidal carrier current in amperes.
+    pub current:f64, pub q:f64, pub temperature:f64,
     /// Moving terminal, positive pickup terminal, negative pickup terminal.
     pub pickup:[usize;3],
 }
@@ -93,7 +95,7 @@ impl Lorentz {
                 thermal+=4.*KB*self.temperature*damp*x.norm_sqr();
             }
             cap.push([signal.re,signal.im]);
-            brownian.push(if signal.norm()>0. {Some(thermal.sqrt()/signal.norm())} else {None});
+            brownian.push(if signal.norm()>0. {Some((2.*thermal).sqrt()/signal.norm())} else {None});
         }
         Ok(json!({"force_per_amp_tesla":f,"capacitance_per_tesla":cap,"brownian_field":brownian}))
     }
@@ -107,4 +109,22 @@ pub fn checks()->Result<Vec<crate::validation::Check>> {
     Ok(vec![
         crate::validation::Check{name:"search coil: Faraday sensitivity",value:transfer,reference:40.*PI,tolerance:1e-9,unit:"V/T",seconds:0.},
         crate::validation::Check{name:"Lorentz force: linear displacement mode",value:f,reference:0.5,tolerance:1e-12,unit:"m",seconds:0.}])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brownian_density_uses_rms_carrier_force() -> Result<()> {
+        let grid=Grid::uniform([0.;3],[1.;3],[2;3])?;
+        let shape=(0..grid.n_nodes()).flat_map(|_|[0.,-1.,0.]).collect();
+        let sensor=Lorentz{paths:vec![vec![[0.,0.5,0.5],[1.,0.5,0.5]]],direction:[0.,0.,1.],
+            current:2.,q:5.,temperature:300.,pickup:[0,1,2]};
+        let dc=vec![vec![vec![0.;3],vec![1.,0.,0.],vec![-1.,0.,0.]]];
+        let response=sensor.response(&grid,&[shape],&[100.],&dc,1.)?;
+        let expected=(4.*KB*300.*10./5.).sqrt()/(2./2f64.sqrt());
+        assert!((response["brownian_field"][0].as_f64().unwrap()/expected-1.).abs()<1e-12);
+        Ok(())
+    }
 }

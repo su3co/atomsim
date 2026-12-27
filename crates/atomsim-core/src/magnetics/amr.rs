@@ -4,7 +4,9 @@ use super::*;
 use serde::{Deserialize,Serialize};
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Strip {
-    pub size:V, pub ms:f64, pub induced_field:f64, pub r0:f64, pub delta_r:f64,
+    pub size:V, pub ms:f64, #[serde(default)] pub induced_field:f64,
+    /// Measured total anisotropy, including shape (A/m).
+    #[serde(default)] pub total_field:Option<f64>, pub r0:f64, pub delta_r:f64,
     pub carrier_density:f64, pub strips_per_arm:usize, pub hooge:f64,
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -39,7 +41,7 @@ pub fn compute(strip:&Strip,bridge:&Bridge,fields:&[V],straps:&[Winding],current
     ensure!(bridge.temperature>0. && bridge.noise_frequency>0. && bridge.supply>0. &&
         bridge.mismatch.iter().all(|x|*x> -1.),"invalid AMR bridge operating point");
     let demag=kernel::tensor([0.;3],size,size);
-    let hk=strip.induced_field+strip.ms*(demag[1][1]-demag[0][0]);
+    let hk=strip.total_field.unwrap_or(strip.induced_field+strip.ms*(demag[1][1]-demag[0][0]));
     ensure!(hk>0.,"strip needs an easy axis along x");
     ensure!(currents.is_empty() || (currents.len()==fields.len() && currents.iter().all(|v|v.len()==straps.len())),
             "supply one strap current per winding and field");
@@ -90,7 +92,7 @@ pub fn checks()->Result<Vec<crate::validation::Check>> {
         if branch<0. {switching=field;break;}
     }
     let astroid=(angle.cos().powf(2./3.)+angle.sin().powf(2./3.)).powf(-1.5);
-    let strip=Strip {size:[4e-4,20e-6,30e-9],ms:8e5,induced_field:600.,r0:1000.,delta_r:15.,
+    let strip=Strip {size:[4e-4,20e-6,30e-9],ms:8e5,induced_field:600.,total_field:None,r0:1000.,delta_r:15.,
         carrier_density:8.5e28,strips_per_arm:1,hooge:0.016};
     let bridge=Bridge {supply:1.,temperature:300.,noise_frequency:1.,reversed:false,mismatch:[0.;4]};
     let r=compute(&strip,&bridge,&[[0.,-MU0,0.],[0.,MU0,0.]],&[],&[])?;

@@ -8,7 +8,7 @@ UM=1e-6
 
 
 def reduce(device, spring_length, current):
-    t=10*UM
+    t=10*UM  # Assumed silicon thickness.
     length=1120*UM
     width=6.8e-9/(2330.*t*length)
     half=width/2
@@ -54,6 +54,18 @@ def run(device):
         print(f"Equivalent guide length {l:.3f} um, current {current*1e3:g} mA peak, in-plane mode {mode+1}: {f:.4f} Hz vs 8468 Hz ({100*(f/8468-1):+.2f}%)")
         print(f"Capacitance {cs*1e15:.4f} fF per side vs 150 fF, carrier slope {dcap*1e15:.4f} fF/T")
         print(f"Brownian field {noise*1e9:.4f} nT/sqrt(Hz), published high-current estimate 155; single sideband {sensitivity*1e3:.4f} mVrms/Tpeak vs measured {reference*1e3:g} ({100*(sensitivity/reference-1):+.2f}%)")
+        # Independent lumped diagnostic using the paper's nominal C, gap,
+        # stiffness and Q. Include both the near and far finger gaps.
+        g1,g2=10*UM,29*UM
+        x_per_b=48.8*current*870*UM/19.5
+        cap_slope=2*150e-15*(1/g1-1/g2)*x_per_b
+        nominal=bias*cap_slope/(17.2e-12+150e-15)/(2*np.sqrt(2))
+        ratio=8459./f
+        detuning=1/np.hypot(48.8*(1-ratio**2),ratio)
+        measured_ratio=8459./8468.
+        source_detuning=1/np.hypot(48.8*(1-measured_ratio**2),measured_ratio)
+        print(f"Source two-gap lumped slope {cap_slope*1e15:.3f} fF/T, {nominal*1e3:.3f} mV/T at resonance; measured carrier factor {source_detuning:.4f}")
+        print(f"Driving the approximated mode at 8459 Hz gives {sensitivity*detuning*1e3:.3f} mV/T; if the high mover bias were +10 V the electrode difference would be 7.5 V")
     return r
 
 

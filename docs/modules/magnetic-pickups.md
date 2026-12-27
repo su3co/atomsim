@@ -2,33 +2,44 @@
 
 ## Inductive rod
 
-Run `python examples/search_coil.py --device cpu`. Kang et al. give a 200 × 6.35 mm annealed Ni-alloy rod, upper permeability of 400,000, five 2,400-turn sections, 150 mm coil length, 8.5/12 mm inner/outer diameters and 0.127 mm copper. The model uses the upper permeability, a 4 × 4 × 51 brick grid and 60 winding packs at the mean radius. The finite rod gives a volume-mean apparent permeability of 269 and an effective winding area of 115.2 m²-turn. The actual wire geometry gives 526 Ω versus the measured 534 Ω. The biased winding matrix gives 10.38 H with the rod. The air-coil inductance of 96 mH and its measured 23.7 kHz resonance independently give 470 pF. Reusing this capacitance with the rod predicts an unloaded resonance of 2.28 kHz versus 2.60 kHz measured (−12.3%). [Kang et al. (2024), Tables 2, 3 and 6](https://doi.org/10.5140/JASS.2024.41.3.139).
+Run `python examples/search_coil.py --device cpu`. Kang et al. describe a 200 × 6.35 mm annealed Ni-alloy rod, permeability up to 400,000, five 2,400-turn sections, 150 mm winding length, 8.5/12 mm inner/outer diameters and 0.127 mm copper. The model uses the upper permeability, 60 winding packs and the mean turn radius. Volume-integrated B/(μ₀Happlied), effective area and inductance converge as follows. Padding is the number of additional air cells on each side before the graded exterior. [Kang et al. (2024), §§3.1–3.3 and Tables 2–3, CC BY-NC 4.0](https://doi.org/10.5140/JASS.2024.41.3.139).
 
-The voltage amplifier sees a 2.4 kΩ damping resistor in parallel with the self-capacitance. The study uses the full complex RLC transfer, winding and load Johnson noise and uncorrelated input voltage and current noise. Its output is the complex input voltage per tesla and field noise. The frequency-independent 1.1 nV/√Hz and 1.7 pA/√Hz are representative OPA211 values. Low-frequency excess amplifier noise and the core's complex permeability are outside this budget. [TI OPA211 data sheet](https://www.ti.com/lit/ds/symlink/opa211.pdf).
+| Rod grid | Padding | Mean apparent permeability | m²-turn | H |
+|---|---:|---:|---:|---:|
+| 4 × 4 × 51 | 0 | 302.65 | 128.92 | 11.555 |
+| 8 × 8 × 81 | 4 | 287.12 | 126.74 | 11.382 |
+| 12 × 12 × 129 | 6 | 283.91 | 126.18 | 11.342 |
 
-| Frequency | Predicted pT/√Hz | Measured pT/√Hz |
+Wire geometry gives 525.9 Ω versus 534 Ω measured. The 96 mH in Table 2 is attributed here to the air winding by inference. With the 23.7 kHz air resonance it gives 469.8 pF. Reusing this capacitance gives 2.180 kHz for the rod versus 2.600 kHz measured (−16.2%). Both measured resonances appear in §5.1 beside Fig. 7(a). Another discrepancy appears in Table 4. At 10 Hz, 126.18 m²-turn divided by the air winding's nominal 0.99 m²-turn gives a voltage ratio around 128, compared with the published 661. The paper gives 159 at 100 Hz. A constant permeability cannot reproduce this frequency variation. The rod diameter in §3.2 gives 31.7 mm². The discussion of Fig. 7 interchanges the rod and stacked-core areas relative to their stated dimensions. This model uses the dimensions.
+
+Fig. 4 shows a 2.4 kΩ parallel damping resistor ahead of a gain block. The amplifier has 70 dB gain and a low-pass filter. The authors also tested an oppositely wound 3 Ω feedback coil at the end of the rod. They selected passive damping because the feedback method introduced a high-frequency pole and extra wiring. Fig. 4 and the text give neither a part number nor an amplifier input-current noise spectrum. We therefore use an explicitly assumed OPA211, with 2 nV/√Hz and 3.2 pA/√Hz at 10 Hz and 1.1 nV/√Hz and 1.7 pA/√Hz at 1 kHz. The example uses the latter pair from 100 Hz up. The transfer and uncorrelated input noises are evaluated at the same preamplifier input node, so the common subsequent gain cancels in field units. [Kang et al., §§3.3–5.2 and Figs. 4, 6–9](https://www.janss.kr/archive/view_article?pid=jass-41-3-139). [TI OPA211 data sheet](https://www.ti.com/lit/ds/symlink/opa211.pdf).
+
+| Frequency | Calculated pT/√Hz | Measured rod NEMI, pT/√Hz |
 |---:|---:|---:|
-| 10 Hz | 0.5722 | 0.20 |
-| 100 Hz | 0.2869 | 0.014 |
-| 500 Hz | 0.2827 | 0.013 |
-| 1 kHz | 0.2826 | 0.014 |
-| 10 kHz | 0.2826 | 0.015 |
-| 20 kHz | 0.2826 | 0.019 |
+| 10 Hz | 0.66905 | 0.20 |
+| 100 Hz | 0.28568 | 0.014 ± 0.019 |
+| 500 Hz | 0.28219 | 0.013 ± 0.013 |
+| 1 kHz | 0.28208 | 0.014 ± 0.014 |
+| 10 kHz | 0.28206 | 0.015 ± 0.015 |
+| 20 kHz | 0.28210 | 0.019 |
 
-At 1 kHz the design estimate is **20.2 times the reported noise**. Substituting measured resistance or halving capacitance changes less than 0.001 pT/√Hz. Removing the damping resistor reduces the prediction to 0.153 pT/√Hz. The rod's frequency-dependent response and the actual preamplifier input current noise remain material uncertainties. No parameter was fitted to the noise data.
+Table 6 and Fig. 9 give input field amplitude spectral density. The four spreads are printed in the table. The 1 kHz result is **20.1 times the central value**. Using measured winding resistance or half the capacitance changes less than 0.001 pT/√Hz. Removing the damping resistor gives 0.1529. Suppressing both amplifier noise sources while keeping the physical resistor gives 0.2335. Removing both resistor and amplifier noise leaves winding Johnson noise of 0.00368. The passive-load thermal contribution with the computed inductance and area already exceeds the measurement. The preamplifier's unknown current noise alone cannot account for the discrepancy. The instrument's absolute transfer calibration, effective winding area and frequency-dependent permeability remain unresolved. [Kang et al., Table 6](https://doi.org/10.5140/JASS.2024.41.3.139).
 
 ## Resonant beam
 
-Run `python examples/resonant_magnetometer.py --device cpu`. An optional `lorentz` block in `am.rom` gives the oriented current path, unit field direction, AC current amplitude, Q, temperature and the moving, positive and negative pickup terminal indices. The package evaluates ∫φᵢ·(dℓ × B̂) for each mass-normalized mode, splitting the path at cell faces and integrating the trilinear interpolant with two Gauss points per interval. It sums the complex modal responses with the existing differential capacitance derivatives. The one-sided Brownian limit follows by summing independent modal force noise powers 4kBTωᵢ/Q at the readout. Results are evaluated at each retained mode's frequency. One validation integrates a linearly varying test mode exactly.
+Run `python examples/resonant_magnetometer.py --device cpu`. The `lorentz` block in `am.rom` accepts an oriented current path, field direction, **peak** sinusoidal current, Q, temperature and three pickup terminal indices. The solver integrates φᵢ·(dℓ × B̂) over each mass-normalized mode and sums the complex capacitance responses. Independent one-sided thermal force powers are 4kBTωᵢ/Q. For input field noise, the reference carrier force uses Ipeak/√2. Capacitance per tesla uses the peak amplitudes. The voltage comparison uses one modulation sideband in RMS volts per peak tesla.
 
-Thompson and Horsley report 1120 µm central beam length, 870 µm effective current length including the return flexures, 300 µm end guides, 6 µm beam width, 6.8 µg moving mass, 32 capacitors per side, 400 µm overlap and 10 µm gaps. Their measured Q of 48.8 and inferred 17.2 pF parasitic are inputs. The approximation uses a 10 µm Si shuttle with the reported mass and four equivalent straight guides. Two 300 µm guided springs in series have the bending compliance of a 378 µm guide. The field solution for one plate pair is repeated 32 times, without the real array's inter-pair shielding. The 2.6 mA number is interpreted as peak current. The high-bias calculation uses a 12.5 V electrode difference assuming the doubled mover bias retains its original negative polarity. Output is one low-frequency modulation sideband, in RMS volts per peak tesla. [Thompson and Horsley (2009), Table I and sections III.A–D](https://warwick.ac.uk/fac/sci/eng/research/grouplist/sensorsanddevices/mbl/database/ieeesensors09/PDFs/Papers/227_6028.pdf).
+Thompson and Horsley's Eq. 2 multiplies the quoted current by cos(ωt), which motivates the peak-current reading. They give 1,120 µm central beam length, 870 µm effective current length, 300 µm end guides, 6.8 µg structure mass, 32 capacitors per side, 400 µm overlap, 10 and 29 µm gaps, 48.8 measured Q and 17.2 pF inferred parasitic. The 10 µm silicon thickness is an assumption. Four equivalent straight guides replace the folded suspensions, with a 378 µm effective length for the series compliance. A representative plate field is repeated 32 times. [Thompson and Horsley (2009), Table I and §§III.A–D](https://warwick.ac.uk/fac/sci/eng/research/grouplist/sensorsanddevices/mbl/database/ieeesensors09/PDFs/Papers/227_6028.pdf).
 
-| Quantity | Equivalent folded guides | Source |
+| Observable | Folded-guide approximation | Paper |
 |---|---:|---:|
-| In-plane resonance | 8883 Hz | 8468 Hz measured (+4.90%) |
-| Capacitance per side | 226 fF | 150 fF nominal (+50.8%) |
-| Sideband voltage at 1.3 mA | 15.27 mV/T | 9.68 mV/T measured (+57.7%) |
-| Sideband voltage at 2.6 mA | 50.90 mV/T | 31.4 mV/T measured (+62.1%) |
-| Brownian field at 2.6 mA | 157.7 nT/√Hz | authors' estimate 155 nT/√Hz (+1.75%) |
+| In-plane resonance | 8,883 Hz | 8,468 Hz measured (+4.90%) |
+| Capacitance per side | 226.3 fF | 150 fF nominal (+50.8%) |
+| Sideband at 1.3 mA | 15.27 mV/T | 9.68 mV/T measured (+57.7%) |
+| Sideband at 2.6 mA | 50.90 mV/T | 31.4 mV/T measured (+62.1%) |
+| Brownian field at 2.6 mA | 223.0 nT/√Hz | 155 nT/√Hz authors' calculation |
+| Measured electrical field noise | — | 3.18 and 1.01 µT/√Hz at low and high current |
 
-Using 300 µm straight guides changes resonance to 12.62 kHz, the high-current output to 25.26 mV/T and Brownian field to 187.8 nT/√Hz. The sideband comparison also depends on the amplitude convention, carrier detuning, bias, buffer gain and capacitive feedthrough. The source reports a measured electrical noise floor as well as its calculated Brownian limit.
+Treating the quoted current as RMS would recover 157.7 nT/√Hz. The source estimate uses the same Q, mass, current and length. It provides a convention check. At high current the modeled differential capacitance slope is 200.7 fF/T. Using the nominal capacitance and both finger gaps gives dCdiff/dx = 2Cside(1/g₁−1/g₂). With QIpeakℓ/k and the source's k = 19.5 N/m, this yields 111.3 fF/T and 28.34 mV/T (−9.7%). The corresponding low-current estimate is 8.50 mV/T (−12.2%). This points to the representative capacitor and mechanical compliance as a significant part of the overprediction.
+
+At the measured drive of 8,459 Hz, the *measured* resonance and Q give a 0.996 amplitude factor. The same drive on the model's 8,883 Hz mode gives only 10.96 mV/T at high current. Straight 300 µm guides give 12.62 kHz and 25.26 mV/T on resonance. The high-bias model assumes the mover changes from −5 to −10 V relative to a +2.5 V pickup. Reading the high mover bias as +10 V gives a 7.5 V difference and 30.54 mV/T. That ambiguity, parasitics and folded-guide geometry prevent unique attribution of the measured voltage difference.
