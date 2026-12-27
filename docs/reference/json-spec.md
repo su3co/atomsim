@@ -80,7 +80,7 @@ optional.
 | `fluxgate` | `ring`, three `windings`, `law`, and `excitation` with frequency, peak current, fields, sample count and periods |
 | `amr` | `strip`, `bridge`, `fields`, optional `straps` and `currents` |
 | `magnetic_head` | `strip`, `bridge`, `head` axis geometry and converter, `fields` |
-| `search_coil` | `coil` area-turns, circuit and noise properties, `frequencies` in Hz |
+| `search_coil` | `coil` area-turns, circuit and noise properties, `frequencies` in Hz. Optional `coil.feedback` takes `gain` (V/V), `resistance` (total series Ω), `inductance` and `mutual` (H), and signed `area` (m²-turn). With feedback, `transfer` is the amplifier output in complex V/T. |
 | `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `preconditioner` of the iterative method (`multigrid`, `jacobi`), `tol` (1e-8), `max_iter`, `connectors`, `joints` |
 | `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `preconditioner`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s), `connectors`, `joints` |
 | `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml`, `connectors`, `joints` |
