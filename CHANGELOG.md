@@ -1,25 +1,16 @@
 # Changelog
 
 ## Unreleased
-- Added a four-detector infrared Earth sensor with optical and seasonal atmospheric data. Validation covers a circular field of view and a measured doped-silicon shear coefficient.
-- Added a 16 g accelerometer design with a fabrication-tolerance study, a temperature-compensated one-bar pressure bridge and a packaged gyro performance comparison.
-- Added harmonic solid-of-revolution modes, angular gain and pair splitting. The birdbath example reads sixteen charge amplifiers.
-- Added coherent absorbing film stacks and resistive sheets. The vacuum strip example now solves coupled thermoelectric fields with radiation from both faces.
-- Added a perforated capacitive accelerometer comparison with separate etch-profile and release-slot calculations.
-- Added a fused-silica whole-angle gyroscope comparison using published shell and electrode geometry.
-- Added the measured vacuum strip thermopile with separate electrical and infrared responsivity comparisons.
-- Fixed the frame solver for sub-micron beams. A threshold that compared rotational with translational stiffness removed bending rotations, so a finely divided or folded flexure came out too stiff, by a factor of 4 to several hundred in 0.3 µm beams. It shows when beams are about a micrometre wide or less, or share a frame with very short members.
-- Added static diaphragm deflection about a prestressed equilibrium and a deposited nitride pressure bridge compared with measurement.
 
-- Added conservative thermoelectric transport with floating electrodes, a pressure-dependent thermopile detector and a sampled infrared horizon crossing.
-
-- Added a four-arm pressure bridge, doped-silicon piezocoefficient factor and touch-mode capacitive readout.
-
-- Added differential accelerometer readout and the zero-bias capacitance response to frame acceleration.
-
-- Added a gyroscope readout with regulated drive, quadrature detection, frequency tuning and overlapping Allan deviation. Planar pickups project full stiffness and mass onto the measured axes.
-
-- Reduced models project material, thermoelastic, anchor and gas-film losses onto their circuit modes. Package pressure and temperature set damping, Brownian noise, resonance and electrode dilation.
+- Fixed the frame solver for sub-micron beams. A stiffness threshold discarded bending rotations when a beam was finely divided or shared a frame with very short members. It made 0.3 µm flexures four to several hundred times too stiff.
+- Reduced circuit models now project material, thermoelastic, anchor and gas-film losses onto each mode. Package pressure and temperature set damping, Brownian noise, resonance and electrode dilation.
+- Added gyroscope drive regulation, quadrature detection, frequency tuning and overlapping Allan deviation. Planar pickups project full stiffness and mass onto the measured axes.
+- Added a solid-of-revolution study for harmonic modes, signed angular gain and first-order frequency splitting. A fused-silica birdbath example compares resonance and turntable scale with measurements and reads sixteen charge amplifiers. A separate example compares a packaged gyro with a spacecraft rate budget.
+- Added differential accelerometer readout and frame acceleration pickup. A perforated array example compares resonance and sensitivity with measurements and varies the etched gaps, spring sections and release slots. A ±16 g design sizes the springs and reports noise, bandwidth and yield over fabrication variations.
+- Added prestressed diaphragm statics, four-arm piezoresistive bridges, doping and temperature dependence, and touch-mode capacitive readout. Examples compare a deposited nitride bridge with measurement and exercise temperature compensation in a one-bar absolute pressure circuit.
+- Added thermoelectric transport with floating electrodes and a pressure-dependent thermopile detector. Coherent optics for absorbing films and resistive sheets set the two-face radiation and incident heating in a vacuum strip compared with electrical and infrared measurements.
+- Added a sampled horizon crossing and a four-detector static Earth sensor with a coated germanium window, spectral film absorption and published atmospheric profiles. The example reports one-axis attitude error across altitude, season and detector noise.
+- CPU validation includes ring and hemispherical modes, film and sheet absorption, a spherical viewing cone and a measured silicon shear piezocoefficient. The validation figures group all 123 checks by deviation from reference.
 
 ## 0.1.2
 
