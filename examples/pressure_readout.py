@@ -116,19 +116,19 @@ def pressure_figures(device="cpu"):
     return rows
 
 
-def deformed(p,device,stop=None,gauges=False):
+def deformed(p,device,stop=None,gauges=False, thickness=H):
     # One quarter of the diaphragm, symmetry planes at x=y=0.
     a = SIDE/2
-    m = am.Model(cell=[a/12,a/12,H/2])
-    m.add(am.Box([0,0,0],[a,a,H]),am.Material("plate",young=E,poisson=NU,density=2329.))
+    m = am.Model(cell=[a/12,a/12,thickness/2])
+    m.add(am.Box([0,0,0],[a,a,thickness]),am.Material("plate",young=E,poisson=NU,density=2329.))
     if gauges:
         # Resolve both footprints in the quarter model, including their depths.
         marks = [0,L/2,W/2,a-3*U-L/2,a-3*U-W/2,a-3*U+W/2,a-3*U+L/2,a]
         coords = lines(marks,a/16)
-        m.set_grid(coords,coords,[0,DEPTH,H/2,H-DEPTH,H])
+        m.set_grid(coords,coords,[0,DEPTH,thickness/2,thickness-DEPTH,thickness])
     fixed = [am.Fixed(am.where(x=a)),am.Fixed(am.where(y=a)),am.Fixed(am.where(x=0),"x"),am.Fixed(am.where(y=0),"y")]
     stops = [] if stop is None else [am.Stop(am.where(z=0),"z-",stop)]
-    return am.nonlinear(m,fixed,[am.Pressure(am.where(z=H),"z+",p)],large=True,steps=4,stops=stops,device=device)
+    return am.nonlinear(m,fixed,[am.Pressure(am.where(z=thickness),"z+",p)],large=True,steps=4,stops=stops,device=device)
 
 
 def capacitive(p,device):

@@ -472,3 +472,5 @@ Run `python examples/measured_birdbath_gyroscope.py --device cpu` with the circu
 Run `python examples/measured_accelerometer_array.py --device cpu` for the [perforated SOI array](../modules/comb-accelerometer.md), including separate changes to the etched gaps, beam section and rotor slots.
 
 Run `python scripts/sensor_assumptions.py` for the one-at-a-time geometry, material and readout sweeps of all four published devices.
+
+`design_accelerometer.py` sizes a frame and checks the carrier electronics and fabrication spread for ±16 g. `design_pressure_bridge.py` exercises a one-bar temperature-compensated bridge. `spacecraft_gyro_budget.py` checks packaged gyro specifications and white rate statistics. Use `--device cpu` for each.

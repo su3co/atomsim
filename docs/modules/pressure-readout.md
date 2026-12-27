@@ -64,3 +64,9 @@ The last column gives one change at a time from 48.053 mV/MPa. The ranges on ass
 | Polysilicon stress zero | Estimate | −100 to +100 MPa gives 48.20 to 47.91 |
 | Meander layout and long-axis positions | Estimated from Fig. 2. The table reports 16 µm for the turning part without the turn coordinates | Shifting all gauges −24 or +24 µm gives 46.92 or 46.97. Changing the connecting lengths from 4 to 3 or 5 µm gives 46.82 or 49.14 |
 | Longitudinal and transverse piezocoefficients | Ni quotes another film in Table 1, ref. 19 | Varying longitudinal π from 1.25 to 1.87 × 10⁻¹⁰/Pa gives 38.11 to 57.99. Varying transverse π from −0.35 to −0.53 × 10⁻¹⁰/Pa gives 48.45 to 47.65 |
+
+## Compensated one-bar absolute bridge
+
+`python examples/design_pressure_bridge.py --device cpu` uses a 400 µm square, 12 µm thick silicon diaphragm over an evacuated reference cavity. A finite-strain quarter plate gives the stress in each implanted footprint at nine pressures up to 100 kPa. Equal ⟨110⟩ implants at 10¹⁸ cm⁻³, a common 1000 ppm/K resistance coefficient and one arm with 0.1% imbalance and additional 20 ppm/K are design assumptions. The circuit includes the 3.3 V bridge and gain-ten instrumentation amplifier.
+
+A temperature pin drives behavioral voltage sources implementing (Vout−offset(T))/span(T). Quadratic voltage coefficients are calibrated at zero and one bar at −40, 42.5 and 125 °C. The 17-temperature verification sweep includes separate between-trim temperatures, nine pressures and thermometer errors of −1, 0 and +1 °C. The predicted maximum is **287.53 Pa (0.288% FS)** against the stated ±1% FS accuracy target. This is static accuracy with ideal trim electronics, vacuum reference and uniform die temperature. Long-term stress relaxation, reference leakage, the voltage reference and amplifier drift are outside that budget.
