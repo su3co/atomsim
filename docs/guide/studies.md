@@ -412,6 +412,7 @@ its terminals. With modal coordinates `q` of unit modal mass it returns:
 |---|---|
 | `frequencies`, `meta["lambda"]` | the modes without field: `lambda = omega^2` |
 | `coriolis[i][j]` | the vector `g = integral rho (phi_i x phi_j) dV`: a rotation rate `W` of the chip puts the force `2 W . g dq_j/dt` on mode `i`. For the two modes of a gyroscope its length is the angular gain. |
+| `acceleration_capacitance[k][l][axis]` | Static derivative of terminal capacitance with respect to frame acceleration, F/(m/s²), for the retained stable modes |
 | `participation[i]` | `integral rho phi_i dV` along x, y, z: an acceleration `a` of the chip puts the force `-a . participation` on mode `i` |
 | `capacitance` | the capacitance matrix of the terminals, undeformed |
 | `dcapacitance[i]`, `d2capacitance[i]` | its first and second derivatives along mode `i` |

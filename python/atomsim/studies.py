@@ -465,7 +465,9 @@ def rom(model, fixed, terminals, n_modes=6, domain=None, step=0.02, device="auto
     participation[i]`), and the capacitance matrix of the terminals with
     its first and second derivatives along each mode (`capacitance`,
     `dcapacitance[mode]`, `d2capacitance[mode]`). The modal coordinates
-    have unit modal mass. `atomsim.circuits.rom_netlist` turns the result
+    have unit modal mass. `acceleration_capacitance[i][j][axis]` gives
+    zero-bias static F/(m/s²) in the retained modes (None for an unstable
+    or unrestrained mode). `atomsim.circuits.rom_netlist` turns the result
     into a SPICE subcircuit.
 
     Pass `losses=True` or supply an environment argument to project the
