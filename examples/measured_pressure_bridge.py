@@ -40,7 +40,7 @@ def gauge_stress(forces, moments):
 
 def sensitivity(stress=100e6, step=3., device="cpu"):
     """Small-signal bridge mV/MPa under 3.3 V excitation."""
-    if device != "cpu":
+    if device not in ("auto", "cpu"):
         raise ValueError("the layered plate study runs on the CPU")
     import electronsim as es
     gauges = meanders()
