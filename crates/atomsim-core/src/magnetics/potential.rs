@@ -212,7 +212,7 @@ impl Potential {
             r.sort_unstable_by_key(|x|x.0);r.into_iter().unzip()
         }).collect();
         let matrix=Csr::from_rows(count,count,rows);
-        
+
         Ok(Self {vacuum:matrix,boundary:mesh.boundary,elements:mesh.elements,volume:mesh.volume,positions:mesh.positions})
     }
     fn system(&self,slope:&[T])->Csr<f64> {
