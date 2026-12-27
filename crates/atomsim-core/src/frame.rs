@@ -497,9 +497,10 @@ impl Frame {
         let (map0, n0) = number(&independent);
         let k0 = assemble(&|b| &b.k, &|_| 1.0, true, &map0, n0);
         let diag = k0.diagonal();
-        let top = diag.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        // Translational and rotational diagonals have different units. A small,
+        // positive rotational stiffness still carries a physical bending mode.
         for d in 0..6 * nn {
-            if map0[d] >= 0 && diag[map0[d] as usize].abs() <= 1e-14 * top {
+            if map0[d] >= 0 && diag[map0[d] as usize] == 0.0 {
                 independent[d] = false;
             }
         }
@@ -927,6 +928,25 @@ mod tests {
             shear: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_submicron_flexure_retains_its_free_rotations() {
+        let (l, w, t) = (25e-6, 0.3e-6, 5e-6);
+        let mut spec = straight(l, 6, w, t);
+        spec.shear = false;
+        // The much shorter return beam has a large axial diagonal in N/m.
+        // Its presence must not constrain rotations of the long member in N m/rad.
+        spec.nodes.push([l, 0.2e-6, 0.0]);
+        let mut end = spec.beams[0].clone();
+        end.nodes = [6, 7];
+        spec.beams.push(end);
+        spec.supports = vec![Support { node: 0, dofs: "xyzabc".into() }];
+        let u = Frame::new(&spec).unwrap().solve_static(&[FrameLoad::Force {
+            node: 6, force: [0.0, 1e-9, 0.0], moment: [0.0; 3],
+        }]).unwrap().u;
+        let exact = 4e-9*l.powi(3)/(E*t*w.powi(3));
+        assert!((u[6*6+1]/exact - 1.0).abs() < 1e-6);
     }
 
     #[test]
