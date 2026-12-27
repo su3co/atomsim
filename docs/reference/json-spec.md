@@ -60,7 +60,7 @@ of the melting range), `heat_ratio`, `narrow`, `porous`, `electrostriction`
 (two values), `ferroelectric`, `piezoresistive` (6 x 6), `plasticity`,
 `hyperelastic`, `viscoelastic` (pairs of share and time), `creep`, `fatigue`,
 `weibull`. The [materials page](../modules/materials.md) has
-units and meaning.
+units and meaning. A `magnetic` block supplies relative scalar or tensor `permeability`, a `remanence` vector in tesla, or a reversible saturation `curve`. [Magnetic material laws](../modules/magnetostatics.md).
 
 A model may have a `temperature` (K): the materials are then taken at that
 temperature through their temperature coefficients.
@@ -72,6 +72,15 @@ optional.
 
 | `type` | Fields (defaults in parentheses) |
 |---|---|
+| `magnetostatic` | Uniform `applied` H (zero), `windings` (empty), `axis` (z) for the demagnetizing factor |
+| `magnetic_history` | `law`, ordered `values`, `flux_driven` (false) |
+| `tape_loss` | `thickness`, `resistivity`, `mu_r`, `frequency`, `peak_b` |
+| `wound_core` | Grid model, `direction`, `windings`, optional transient `drive` |
+| `wound_ring` | `ring` dimensions and sectors, `windings`, optional transient `drive` |
+| `fluxgate` | `ring`, three `windings`, `law`, and `excitation` with frequency, peak current, fields, sample count and periods |
+| `amr` | `strip`, `bridge`, `fields`, optional `straps` and `currents` |
+| `magnetic_head` | `strip`, `bridge`, `head` axis geometry and converter, `fields` |
+| `search_coil` | `coil` area-turns, circuit and noise properties, `frequencies` in Hz |
 | `static` | `fixed`, `loads`, `method` (`auto`, `direct`, `iterative`), `preconditioner` of the iterative method (`multigrid`, `jacobi`), `tol` (1e-8), `max_iter`, `connectors`, `joints` |
 | `modal` | `fixed`, `n_modes` (6), `shift_hz`, `prestress` (loads), `method`, `preconditioner`, `thermoelastic` (false), `temperature` (293.15), `film` (with `perforation`: `{"pitch", "radius", "thickness"}`), `slide` (list of `{"region", "face", "gap", "pressure", "viscosity", "density", "mean_free_path"}`), `pml`, `rotation` (three rates in rad/s), `connectors`, `joints` |
 | `harmonic` | `fixed`, `loads`, `freqs`, `damping` (`{"alpha", "beta"}`), `n_modes`, `q`, `probes`, `fields`, `pml`, `connectors`, `joints` |
@@ -84,7 +93,7 @@ optional.
 | `electrostatics` | `terminals`, `domain` |
 | `pull_in` | `fixed`, `terminals`, `domain`, `travel`, `steps` (30), `control`, `loads` |
 | `bias` | `fixed`, `terminals`, `domain`, `scales`, `n_modes` (0), `motional` (`[mode, terminal]`), `q`, `loads`, `stops`, `contacts` |
-| `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells), optional `planar` pickup region for the first two modes and `environment` with `temperature` (K), `pressure` (Pa), `pressures` (sweep grid), lists `film` and `slide`, `thermoelastic`, `pml` and common `expansion` (1/K). [Loss budget](../modules/resonator-losses.md) |
+| `rom` | `fixed`, `terminals`, `domain`, `n_modes`, `step` (0.02: the mode displacement of the capacitance differences, in cells), optional [`lorentz` current paths and pickup](../modules/magnetic-pickups.md), optional `planar` pickup region for the first two modes and `environment` with `temperature` (K), `pressure` (Pa), `pressures` (sweep grid), lists `film` and `slide`, `thermoelastic`, `pml` and common `expansion` (1/K). [Loss budget](../modules/resonator-losses.md) |
 | `bias_response` | `fixed`, `terminals`, `domain`, `scale` (1), `terminal` (index), `freqs`, `n_modes` (6), `q`, `loads`, `probes` |
 | `electrostriction` | `fixed`, `terminals`, `domain`, `loads` |
 | `ferroelectric` | `terminals`, `domain`, `scales`, `fixed`, `probes` |
