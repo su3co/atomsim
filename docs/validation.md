@@ -379,9 +379,11 @@ in the mode of the stretched film).
   the layers the wave returns from the faces of the block and the field is
   another.
 
+The coupled search-coil check sets angular frequency to 1 rad/s and solves the two winding equations with a finite load and capacitance. The output phasor is $(2+10j)/(3+3.5j)$ V/T. Its in-phase component is checked to relative tolerance $10^{-9}$. Unit tests also check quadrature, resistor noise and independent amplifier noise sources.
+
 ## Further checks in the unit tests
 
-`cargo test -p atomsim-core` runs 163 unit tests and one integration test. They also cover the following cases.
+`cargo test -p atomsim-core` runs 164 unit tests and one integration test. They also cover the following cases.
 
 | Subject | Check |
 |---|---|

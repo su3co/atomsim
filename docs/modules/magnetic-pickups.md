@@ -28,7 +28,13 @@ Table 6 and Fig. 9 give input field amplitude spectral density. The four spreads
 
 ## Two search coils with flux feedback
 
-Run `python examples/measured_search_coils.py --device cpu`. The main winding sees the applied field and the secondary field. Its flat voltage amplifier drives an opposing secondary through a resistor. The field calculation supplies the two effective areas and the self and mutual inductances. The AC study includes thermal noise of both winding circuits and the load, and input voltage and current noise. The four independent circuit equations agree with the study for complex gain and noise from 30 Hz to 30 kHz in a synthetic test.
+Run `python examples/measured_search_coils.py --device cpu`. The main winding sees the applied field and the secondary field. Its flat voltage amplifier drives an opposing secondary through a resistor. The field calculation supplies the two effective areas and the self and mutual inductances. The AC study includes thermal noise of both winding circuits and the load, and input voltage and current noise. An independent solution of the four circuit equations agrees with the study for complex gain and noise from 30 Hz to 30 kHz in a synthetic test.
+
+With $s=j2\pi f$, define $Z_i=R_i+sL_i$, $q=sM/Z_2$, $Z=Z_1-q sM$, $Y=1/R_{load}+sC$, and $P=1+ZY$. For effective area-turns $A_1,A_2$ and flat gain $G$, the output per tesla is $G s(A_1-qA_2)/(P+Gq)$. Independent input-noise powers give the equivalent field density squared
+
+$$
+S_B = \frac{4 k_B T (R_1+|q|^2 R_2) + |Z|^2(4 k_B T/R_{load}+i_n^2) + |P|^2 e_n^2}{|s(A_1-q A_2)|^2}.
+$$
 
 | Input | Solar Orbiter single-band LF Y/Z | MAGIC2 laboratory head |
 |---|---|---|
