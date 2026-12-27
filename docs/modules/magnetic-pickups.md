@@ -60,6 +60,8 @@ The shaft and each end piece share a fitted interface. Each representative turn 
 | Winding L (H) | Table 3 | 10.95 | 11.097 | +1.3% |
 | Winding C (pF) | Table 3 | 48 | 52.388 | +9.1% |
 | Unloaded LC frequency (Hz) | Derived from Table 3 measured L and C | 6942 | 6601 | -4.9% |
+| Solar Orbiter winding-apparent permeability | Jannet et al., §4, no absolute value reported | — | 229.6 | — |
+| Solar Orbiter principal resonance (kHz) | §4.2 text estimate; direct unloaded sweep absent | near 1 | 6.60 unloaded | approximately 6.6× |
 | Solar Orbiter apparent-permeability increase from end collectors | Jannet et al., §4.2, calculation | 1.5 | 1.5012 | +0.08% |
 | Solar Orbiter gain at 100 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | -7.4 | -8.792 | -1.39 dB |
 | Solar Orbiter gain at 500 Hz (dBV/nT) | Jannet et al., Fig. 9 blue | 2.1 | 0.222 | -1.88 dB |
@@ -68,15 +70,17 @@ The shaft and each end piece share a fitted interface. Each representative turn 
 | Solar Orbiter thermal floor at 500 Hz (fT/√Hz) | Fig. 10 blue, measured total | 23 | 21.738 | -5.5% |
 | Solar Orbiter thermal floor at 1000 Hz (fT/√Hz) | Fig. 10 blue, measured total | 14 | 10.875 | -22.3% |
 | Solar Orbiter thermal floor at 2000 Hz (fT/√Hz) | Fig. 10 blue, measured total | 9.5 | 5.449 | -42.6% |
+| Solar Orbiter thermal floor at the stated 2 kHz optimum (fT/√Hz) | Jannet et al., §5, measured total | 8 | 5.449 | −31.9% |
 | MAGIC2 R (Ω) | Coillot et al., §5.2 estimate | 48 | 50.825 | +5.9% |
 | MAGIC2 L (H) | §5.2 estimate | 0.306 | 0.29713 | -2.9% |
+| MAGIC2 unloaded LC frequency (kHz) | From §5.2 estimated L and C; no measured sweep | 23.49 | 23.84 | +1.5% |
 | MAGIC2 M (mH) | §5.2 estimate | 3 | 2.9952 | -0.2% |
 | MAGIC2 apparent permeability | §5.2 estimate | 420 | 376.11 | -10.4% |
-| MAGIC2 total at 1500 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 39 | 32.607 | -16.4% |
-| MAGIC2 total at 5000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 12.1 | 9.438 | -22.0% |
-| MAGIC2 total at 10000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 7.2 | 4.162 | -42.2% |
-| MAGIC2 total at 20000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 4.8 | 1.153 | -76.0% |
-| MAGIC2 total at 30000 Hz (fT/√Hz) | Coillot et al., Fig. 10 unshielded | 4.2 | 1.202 | -71.4% |
+| MAGIC2 total at 1500 Hz (fT/√Hz) | Coillot et al., Fig. 10, without sensor electrostatic shield | 39 | 32.607 | -16.4% |
+| MAGIC2 total at 5000 Hz (fT/√Hz) | Coillot et al., Fig. 10, without sensor electrostatic shield | 12.1 | 9.438 | -22.0% |
+| MAGIC2 total at 10000 Hz (fT/√Hz) | Coillot et al., Fig. 10, without sensor electrostatic shield | 7.2 | 4.162 | -42.2% |
+| MAGIC2 total at 20000 Hz (fT/√Hz) | Coillot et al., Fig. 10, without sensor electrostatic shield | 4.8 | 1.153 | -76.0% |
+| MAGIC2 total at 30000 Hz (fT/√Hz) | Coillot et al., Fig. 10, without sensor electrostatic shield | 4.2 | 1.202 | -71.4% |
 
 Gain differences are in dB. Noise readings use the median blue trace in a narrow logarithmic frequency bin. Allow about 0.5 dB on gain and 0.1 decade on noise for trace width and scatter. Jannet et al. also describe a minimum of 8 fT/√Hz near 2 kHz. Their Table 3 values are averages over ten antennas. Its measured L and C imply 6.94 kHz, while the text describes the principal resonance as near 1 kHz. An unloaded frequency sweep is unavailable. The predicted MAGIC2 unloaded frequency is 23.84 kHz, versus 23.49 kHz derived from the paper’s estimated L and C.
 
