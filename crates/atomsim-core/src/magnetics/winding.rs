@@ -55,6 +55,34 @@ pub(super) fn field(w: &Winding, segments: &[Segment], p: V) -> V {
 // The geometric mean distance of a solid round wire is a exp(-1/4).
 pub(super) fn inductance(a: &Winding, sa: &[Segment], b: &Winding, sb: &[Segment], same: bool) -> f64 {
     let radius = if same { a.wire_radius*(-0.25_f64).exp() } else { 0. };
+    let total=if same && is_translated_array(a) {
+        // All pairs with a given axial separation are translations. Keep
+        // both quadrature directions, as in the full Neumann sum.
+        let count=a.paths.len();
+        let group=a.paths[0].len()-1;
+        let first=&sa[..group];
+        let mut value=count as f64*segment_sum(first,first,radius,true);
+        for lag in 1..count {
+            let other=&sa[lag*group..(lag+1)*group];
+            value+=(count-lag) as f64*(segment_sum(first,other,radius,false)+segment_sum(other,first,radius,false));
+        }
+        value
+    } else {segment_sum(sa,sb,radius,same)};
+    total * MU0/(4.*PI)*a.turns as f64*b.turns as f64
+}
+
+fn is_translated_array(w:&Winding)->bool {
+    if w.paths.len()<2 {return false;}
+    let first=&w.paths[0];
+    let pitch=sub(w.paths[1][0],first[0]);
+    let scale=first.iter().map(|&p|norm(sub(p,first[0]))).fold(norm(pitch),f64::max);
+    w.paths.iter().enumerate().all(|(i,path)|{
+        let offset=mul(pitch,i as f64);
+        path.len()==first.len() && path.iter().zip(first).all(|(&p,&q)|norm(sub(sub(p,q),offset))<=1e-11*scale)
+    })
+}
+
+fn segment_sum(sa:&[Segment],sb:&[Segment],radius:f64,same:bool)->f64 {
     let mut total = 0.;
     for s in sa {
         for t in sb {
@@ -78,5 +106,45 @@ pub(super) fn inductance(a: &Winding, sa: &[Segment], b: &Winding, sb: &[Segment
             }
         }
     }
-    total * MU0/(4.*PI)*a.turns as f64*b.turns as f64
+    total
+}
+
+/// An oriented spanning surface of a closed filament. Its solid angle is
+/// the magnetic scalar potential modulo one ampere-turn. Crossing the cut
+/// adds the signed linking number to a potential difference.
+pub(super) struct Cut { a:V, b:V, c:V, normal:V, min:V, max:V }
+impl Cut {
+    pub(super) fn surface(w:&Winding)->Option<Vec<Self>> {
+        let mut cut=vec![];
+        for p in &w.paths {
+            if p.first()!=p.last() {return None;}
+            let a=p[0];
+            for pair in p[1..p.len()-1].windows(2) {
+                let (b,c)=(pair[0],pair[1]);
+                let normal=cross(sub(b,a),sub(c,a));
+                if norm(normal)==0. {continue;}
+                cut.push(Self {a,b,c,normal,min:std::array::from_fn(|j|a[j].min(b[j]).min(c[j])),
+                              max:std::array::from_fn(|j|a[j].max(b[j]).max(c[j]))});
+            }
+        }
+        Some(cut)
+    }
+    pub(super) fn angle(&self,p:V)->f64 {
+        let [a,b,c]=[self.a,self.b,self.c].map(|q|sub(q,p));
+        let (x,y,z)=(norm(a),norm(b),norm(c));
+        2.*dot(a,cross(b,c)).atan2(x*y*z+dot(a,b)*z+dot(b,c)*x+dot(c,a)*y)
+    }
+    pub(super) fn crossing(&self,p:V,q:V)->f64 {
+        if (0..3).any(|j|p[j].min(q[j])>self.max[j] || p[j].max(q[j])<self.min[j]) {return 0.;}
+        let d=sub(q,p);
+        let den=dot(self.normal,d);
+        if den==0. {return 0.;}
+        let t=dot(self.normal,sub(self.a,p))/den;
+        if !(0. ..1.).contains(&t) {return 0.;}
+        let u=add(p,mul(d,t));
+        for (a,b) in [(self.a,self.b),(self.b,self.c),(self.c,self.a)] {
+            if dot(self.normal,cross(sub(b,a),sub(u,a)))<0. {return 0.;}
+        }
+        den.signum()
+    }
 }

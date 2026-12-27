@@ -41,3 +41,20 @@ def test_tabulated_saturation_and_air():
     for paths in [am.magnetics.solenoid([0,0,0],1,1,4),am.magnetics.toroid([0,0,0],1,2,.2,8)]:
         r = am.magnetostatic(empty,windings=[dict(paths=paths,wire_radius=.001,current=1)],device="cpu")
         assert r.energy == pytest.approx(r.inductance[0][0]/2)
+
+
+def test_closed_core_and_reciprocal_ports_on_rectilinear_grid():
+    # University Physics II, Ling et al., section 12.6, Eq. 12.27,
+    # https://openstax.org/books/university-physics-volume-2/pages/12-6-solenoids-and-toroids
+    x = np.linspace(-5, 5, 41).tolist()
+    model = dict(grid=dict(x=x, y=x, z=[-.5, -.15, .5]),
+                 materials={"ring": {"magnetic": {"permeability": 100000.}}},
+                 bodies=[dict(am.Cylinder([0, 0], 4.5, [-.5, .5], inner_radius=3), material="ring")])
+    w = dict(paths=am.magnetics.toroid([0, 0, 0], 2.95, 4.55, 1.1, 80), wire_radius=.025, current=.5)
+    args = dict(applied=[0, 0, 0], windings=[w], device="cpu")
+    result = am.magnetostatic(model, **args)
+    air = am.magnetostatic(dict(grid={a: [-5, 5] for a in "xyz"}, bodies=[]), **args)
+    exact = 2e-7*80**2*99999*np.log(1.5)
+    assert result.inductance[0][0]-air.inductance[0][0] == pytest.approx(exact, rel=.02)
+    assert result.flux_linkage[0] == pytest.approx(.5*result.inductance[0][0], rel=1e-7)
+    assert result.coenergy == pytest.approx(.25*result.flux_linkage[0], rel=1e-7)

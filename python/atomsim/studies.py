@@ -874,14 +874,15 @@ def wound_ring(ring, windings, *, drive=None, device="cpu"):
     return run(_standalone_model(), dict(type="wound_ring", ring=ring, windings=list(windings), drive=drive), device)
 
 
-def magnetostatic(model, *, applied=(0., 0., 0.), windings=(), axis=(0., 0., 1.), device="cpu"):
+def magnetostatic(model, *, applied=(0., 0., 0.), windings=(), axis=(0., 0., 1.), exterior_scale=6., device="cpu"):
     """Open-space static H (A/m), B (T) and M (A/m) averaged over grid cells.
 
     Each winding gives oriented paths (m), wire_radius (m), turns and current (A).
     Axis selects the component used for each body's magnetometric factor.
+    exterior_scale sets the graded air extent in multiples of the largest grid span.
     """
     return run(model, {"type": "magnetostatic", "applied": list(applied), "windings": list(windings),
-                       "axis": list(axis)}, device)
+                       "axis": list(axis), "exterior_scale": exterior_scale}, device)
 
 
 __all__ = sorted(name for name, value in list(globals().items()) if not name.startswith("_") and callable(value) and getattr(value, "__module__", None) == __name__)

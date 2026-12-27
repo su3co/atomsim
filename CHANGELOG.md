@@ -10,6 +10,7 @@
 - Added prestressed diaphragm statics, four-arm piezoresistive bridges, doping and temperature dependence, and touch-mode capacitive readout. Examples compare a deposited nitride bridge with measurement and exercise temperature compensation in a one-bar absolute pressure circuit.
 - Added thermoelectric transport with floating electrodes and a pressure-dependent thermopile detector. Coherent optics for absorbing films and resistive sheets set the two-face radiation and incident heating in a vacuum strip compared with electrical and infrared measurements.
 - Added a sampled horizon crossing and a four-detector static Earth sensor with a coated germanium window, spectral film absorption and published atmospheric profiles. The example reports one-axis attitude error across altitude, season and detector noise.
+- Fixed high-permeability closed cores with an interface-fitted scalar-potential solver, graded exterior air and winding circulation integrated along mesh edges. Magnetic models can exceed 2,400 cells.
 - Added open-space magnetostatics for magnetic bodies and windings, with saturation, permanent magnets, inductance, force and torque.
 - Added field- and flux-driven core hysteresis, classical lamination loss, annular and grid-based winding models, and multiwinding magnetic circuits.
 - Added a search-coil noise spectrum and Lorentz-force pickup on the mechanical reduced model, with measured device comparisons.

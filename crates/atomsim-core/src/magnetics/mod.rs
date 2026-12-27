@@ -3,6 +3,7 @@
 //! infinite space, including its finite self field.
 pub(crate) mod checks;
 mod kernel;
+mod potential;
 mod material;
 pub mod history;
 pub mod amr;
@@ -107,7 +108,14 @@ fn air_matrix(windings:&[Winding],seg:&[Vec<winding::Segment>])->Result<Vec<Vec<
 
 pub struct Fields { pub h: Vec<V>, pub b: Vec<V>, pub m:Vec<V>, pub meta:Value }
 
+pub(crate) fn exterior_scale()->f64 {6.}
+
 pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields> {
+    solve_geometry(model,applied,windings,axis,&[],exterior_scale())
+}
+
+pub(crate) fn solve_geometry(model:&Model,applied:V,windings:&[Winding],axis:V,bodies:&[crate::model::Body],extent:f64)->Result<Fields> {
+    ensure!(extent.is_finite() && extent>0.,"exterior_scale must be positive and finite");
     ensure!(norm(axis)>0.,"demagnetizing axis must be nonzero");
     let axis=mul(axis,1./norm(axis));
     let grid=&model.grid;
@@ -116,16 +124,31 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
     let excitation=|p:V|windings.iter().enumerate().fold(applied,|s,(i,w)|add(s,mul(unit_field(i,p),w.current)));
     let mut cells=vec![];
     for mat in &model.materials { if let Some(law)=&mat.magnetic { law.check()?; } }
+    let mut lower=grid.ne();
+    let mut upper=[0;3];
+    let mut full=true;
     for (e,&mat) in model.mat.iter().enumerate() {
-        if mat==0 || model.fill[e]<0.5 { continue; }
+        if mat==0 || model.fill[e]==0. {continue;}
         let id=mat as usize-1;
         if let Some(law)=&model.materials[id].magnetic {
-            cells.push(Cell { e,id,law,center:grid.elem_center(e),size:grid.elem_size(e),volume:grid.elem_volume(e) });
+            let ijk=grid.elem_ijk(e);
+            for a in 0..3 {lower[a]=lower[a].min(ijk[a]); upper[a]=upper[a].max(ijk[a]);}
+            full &= model.fill[e]==1.;
+            cells.push(Cell { e,id,law,center:grid.elem_center(e),size:grid.elem_size(e),
+                              volume:grid.elem_volume(e)*model.fill[e] as f64 });
         }
     }
+    // Retain the integrated brick kernel for compact, exactly aligned
+    // rectangular samples and permanent magnets, including their self field.
+    let block=!cells.is_empty() && full &&
+        (0..3).map(|a|upper[a]-lower[a]+1).product::<usize>()==cells.len();
+    let permanent=cells.iter().all(|c|c.law.curve.is_none() && matches!(c.law.permeability,None|Some(Permeability::Scalar(1.))));
+    if cells.len()>2400 || (!cells.is_empty() && !block && !permanent) || (cells.len()>1 && !windings.is_empty() && !permanent) {
+        return potential::solve(model,applied,windings,axis,&seg,cells,&excitation,bodies,extent);
+    }
+    cells.retain(|c|model.fill[c.e]>=0.5);
+    for c in &mut cells {c.volume=grid.elem_volume(c.e);}
     let n=cells.len();
-    // Dense volume integral pilot solver. Fail before an oversized dense allocation.
-    ensure!(n<=2400,"dense magnetostatics supports up to 2400 magnetic cells (got {n})");
     let mut kernel=Kernel::new(model);
     let mut d=Mat::zeros(3*n,3*n);
     for (i,a) in cells.iter().enumerate() { for (j,b) in cells.iter().enumerate() {
@@ -181,6 +204,14 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
         }
     }
     let energy=linkage.iter().zip(&currents).map(|(l,i)|l*i).sum::<f64>()-coenergy;
+    let bodies=body_results(model,&cells,&source,&inner,&m,axis,windings,&excitation);
+    Ok(Fields { h,b,m,meta:json!({"magnetic_bodies":bodies,"flux_linkage":linkage,"inductance":apparent,
+        "incremental_inductance":incremental,"incremental_area":area,"energy":energy,"coenergy":coenergy}) })
+}
+
+fn body_results(model:&Model,cells:&[Cell],source:&[V],inner:&[V],m:&[V],axis:V,
+                windings:&[Winding],excitation:&impl Fn(V)->V)->serde_json::Map<String,Value> {
+    let nw=windings.len();
     let mut bodies=serde_json::Map::new();
     for (id,mat) in model.materials.iter().enumerate().filter(|(_,m)|m.magnetic.is_some()) {
         let group:Vec<_>=cells.iter().enumerate().filter(|(_,c)|c.id==id).collect();
@@ -194,6 +225,7 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
             demag=add(demag,mul(sub(source[i],inner[i]),c.volume));
             let other_field=|p| {
                 let mut field=excitation(p);
+                if group.len()==cells.len() {return field;}
                 for other in cells.iter().filter(|x|x.id!=id) {
                     field=sub(field,apply(kernel::tensor(sub(p,other.center),c.size,other.size),m[other.e]));
                 }
@@ -214,8 +246,7 @@ pub fn solve(model:&Model,applied:V,windings:&[Winding],axis:V) -> Result<Fields
         bodies.insert(mat.name.clone(),json!({"volume":volume,"center":center,"moment":moment,"force":force,"torque":torque,
             "demagnetizing_factor":if denom!=0. {Some(dot(demag,axis)/denom)} else {None}}));
     }
-    Ok(Fields { h,b,m,meta:json!({"magnetic_bodies":bodies,"flux_linkage":linkage,"inductance":apparent,
-        "incremental_inductance":incremental,"incremental_area":area,"energy":energy,"coenergy":coenergy}) })
+    bodies
 }
 
 #[cfg(test)]

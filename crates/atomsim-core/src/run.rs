@@ -128,6 +128,8 @@ pub enum Study {
         #[serde(default)] drive:Option<crate::magnetics::ring::RingDrive>,
     },
     Magnetostatic {
+        #[serde(default="crate::magnetics::exterior_scale")]
+        exterior_scale: f64,
         #[serde(default)]
         applied: [f64;3],
         #[serde(default)]
@@ -894,8 +896,8 @@ pub fn run<D: Device>(spec: &Spec, dev: &D, is_gpu: bool) -> Result<Output> {
             let rom=crate::magnetics::ring::reduce_grid(&model,windings,*direction)?;
             core_outputs(rom,drive,&mut out.meta,&mut out.arrays)?;
         }
-        Study::Magnetostatic { applied, windings, axis } => {
-            let fields=crate::magnetics::solve(&model,*applied,windings,*axis)?;
+        Study::Magnetostatic { applied, windings, axis, exterior_scale } => {
+            let fields=crate::magnetics::solve_geometry(&model,*applied,windings,*axis,&spec.model.bodies,*exterior_scale)?;
             out.elemental("H",&fields.h);
             out.elemental("B",&fields.b);
             out.elemental("M",&fields.m);
